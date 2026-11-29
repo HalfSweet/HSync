@@ -6,6 +6,7 @@
 mod args;
 mod commands;
 mod error;
+mod mcp;
 mod open;
 mod pipeline;
 mod resources;
@@ -25,6 +26,7 @@ hsync-cli — standalone command-line interface for HSync logic analyzers
     hsync-cli doctor                  Diagnose USB devices, firmware files and permissions
     hsync-cli devices [info <id>]     List connected analyzers or inspect one device's options
     hsync-cli catalog [show <proto>]  Browse built-in and custom uiharu protocol decoders
+    hsync-cli mcp                     Start stateful stdio MCP (JSON-RPC 2.0) server for agents
 
   Capture & analysis:
     hsync-cli capture [options]       Capture from hardware or --demo (with timeout & --exec)
@@ -60,6 +62,7 @@ fn subcommand_usage(command: Option<&str>) -> &'static str {
         Some("measure") => commands::measure::USAGE,
         Some("search") => commands::search::USAGE,
         Some("export") => commands::export::USAGE,
+        Some("mcp") => mcp::USAGE,
         _ => USAGE,
     }
 }
@@ -171,6 +174,7 @@ fn dispatch(raw: Vec<String>) -> (bool, Result<(), CliError>) {
         Some("measure") => commands::measure::run(&args, json),
         Some("search") => commands::search::run(&args, json),
         Some("export") => commands::export::run(&args, json),
+        Some("mcp") => mcp::run(&args, &resources),
         Some(other) => Err(CliError::usage(format!(
             "unknown command '{other}' (run `hsync-cli --help` for commands)"
         ))),
