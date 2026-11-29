@@ -1,0 +1,667 @@
+//! `hsync-cli assert`: declarative verification checks over a capture's signal profiles,
+//! timing bounds and decoded protocol events for automated agent & HIL regression loops.
+
+use std::fs;
+use std::path::Path;
+
+use hsync_capture::{ChannelActivity, ProfileOptions};
+use hsync_session::{EventFilter, Workspace};
+use hsync_uiharu::Needle;
+use serde::{Deserialize, Serialize};
+
+use crate::args::Args;
+use crate::commands::decode::collect_summaries;
+use crate::commands::inspect;
+use crate::commands::measure::parse_delta_spec;
+use crate::error::CliError;
+use crate::open::{channel_name_map, open_capture_file};
+use crate::pipeline::{load_graph_file, parse_decoder_spec};
+use crate::units::{
+    Timestamp, format_freq_hz, format_ns_clean, parse_frequency_hz, parse_span_samples,
+    parse_span_samples_floor, resolve_channel,
+};
+
+pub const FLAGS: &[&str] = &["no-errors"];
+
+pub const USAGE: &str = "\
+hsync-cli assert <file> [checks...] [options]
+
+  Evaluates declarative assertions against a capture (.hsync, .dsl, .vcd, .fst, .ghw).
+  Exits 0 if every assertion passes, or 4 if any assertion fails.
+
+  Checks (repeatable, or load a JSON array with --rules <file.json>):
+      --no-errors                 Assert 0 decoded error events across all (or --stream) streams
+      --min-events <stream>=<N>   Assert stream produced at least N decoded events
+      --max-events <stream>=<N>   Assert stream produced at most N decoded events
+      --expect-event <q>          Assert at least one decoded event matches query (or stream:query)
+      --forbid-event <q>          Assert no decoded event matches query (or stream:query)
+      --freq <ch>=<min>..<max>    Assert channel frequency lies in [min, max] (e.g. SCL=95kHz..105kHz)
+      --active <ch>               Assert channel has transitions
+      --constant-high <ch>        Assert channel stays high (1)
+      --constant-low <ch>         Assert channel stays low (0)
+      --no-glitches <ch>:<width>  Assert no pulse on <ch> is <= <width> (e.g. D0:200ns)
+      --delta-bound <spec>=<min>..<max>
+                                  Assert cross-channel delta stays within [min, max]
+                                  (e.g. CS:fall..CLK:rise=100ns..50us)
+      --rules <file.json>         Load assertions from a JSON array of AssertionSpec objects
+
+  Shared options:
+      --decoder <spec>            Attach decoder shorthand before asserting (repeatable)
+      --graph <file>              Attach decoder pipeline JSON file (repeatable)
+      --ir <file>                 Load custom uiharu DSL IR JSON module (repeatable)
+      --stream <name>             Limit --no-errors to this stream (repeatable)
+      --json                      Emit structured JSON report
+";
+
+/// One declarative assertion check (usable via CLI flags, `--rules` JSON or MCP).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AssertionSpec {
+    NoErrors {
+        #[serde(default)]
+        stream: Option<String>,
+    },
+    MinEvents {
+        stream: String,
+        min: u64,
+    },
+    MaxEvents {
+        stream: String,
+        max: u64,
+    },
+    ExpectEvent {
+        #[serde(default)]
+        stream: Option<String>,
+        query: String,
+    },
+    ForbidEvent {
+        #[serde(default)]
+        stream: Option<String>,
+        query: String,
+    },
+    FrequencyRange {
+        channel: String,
+        min_hz: f64,
+        max_hz: f64,
+    },
+    ChannelActivity {
+        channel: String,
+        expected: String,
+    },
+    NoGlitches {
+        channel: String,
+        max_width: String,
+    },
+    DeltaBound {
+        delta: String,
+        min: String,
+        max: String,
+    },
+}
+
+/// Evaluation outcome of one [`AssertionSpec`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssertionOutcome {
+    pub check: String,
+    pub passed: bool,
+    pub expected: String,
+    pub actual: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<serde_json::Value>,
+}
+
+/// Aggregate report returned by `hsync-cli assert` and MCP `capture_assert`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssertReport {
+    pub passed: bool,
+    pub passed_count: usize,
+    pub failed_count: usize,
+    pub checks: Vec<AssertionOutcome>,
+}
+
+pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
+    args.only(&[
+        "no-errors",
+        "min-events",
+        "max-events",
+        "expect-event",
+        "forbid-event",
+        "freq",
+        "active",
+        "constant-high",
+        "constant-low",
+        "no-glitches",
+        "delta-bound",
+        "rules",
+        "decoder",
+        "graph",
+        "ir",
+        "stream",
+    ])?;
+    let file = args
+        .positional()
+        .get(1)
+        .ok_or_else(|| CliError::usage("assert requires <file>"))?;
+
+    let specs = collect_cli_specs(args)?;
+    if specs.is_empty() {
+        return Err(CliError::usage(
+            "assert requires at least one check flag (e.g. --no-errors, --freq, --expect-event) or --rules <file.json>",
+        ));
+    }
+
+    let mut workspace = Workspace::new();
+    for ir in args.values("ir") {
+        workspace.load_module(Path::new(ir))?;
+    }
+    let summary = open_capture_file(&mut workspace, Path::new(file))?;
+    let names = channel_name_map(&summary);
+    let catalog = workspace.catalog();
+
+    let dec_specs = args.values("decoder");
+    let graphs = args.values("graph");
+    if !dec_specs.is_empty() || !graphs.is_empty() {
+        let mut entries = Vec::new();
+        for s in dec_specs {
+            entries.push(parse_decoder_spec(s, &catalog, &names)?);
+        }
+        for p in graphs {
+            entries.push(load_graph_file(Path::new(p))?);
+        }
+        let values: Vec<serde_json::Value> = entries
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
+        workspace.set_decoders(summary.id, serde_json::Value::Array(values))?;
+    }
+
+    let report = evaluate_assertions(&workspace, summary.id, &specs)?;
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
+                "cli.json",
+                e.to_string(),
+                false,
+                None
+            ))?
+        );
+    } else {
+        println!(
+            "Assertions: {} ({} passed, {} failed)",
+            if report.passed { "PASS" } else { "FAIL" },
+            report.passed_count,
+            report.failed_count
+        );
+        for c in &report.checks {
+            let mark = if c.passed { "PASS" } else { "FAIL" };
+            println!(
+                "  [{mark}] {}: expected {}, actual {}",
+                c.check, c.expected, c.actual
+            );
+        }
+    }
+
+    if report.passed {
+        Ok(())
+    } else {
+        Err(CliError::assertion_failed(report.failed_count))
+    }
+}
+
+/// Evaluates `specs` against capture `capture_id` inside `workspace`.
+pub fn evaluate_assertions(
+    workspace: &Workspace,
+    capture_id: u64,
+    specs: &[AssertionSpec],
+) -> Result<AssertReport, CliError> {
+    let summary = workspace.summary().ok_or_else(|| {
+        CliError::runtime("error.session.noCapture", "capture missing", false, None)
+    })?;
+    let cap_arc = workspace.capture(capture_id)?;
+    let capture = cap_arc.read();
+    let names = channel_name_map(&summary);
+    let rate = capture.samplerate();
+    let trig = capture.trigger_sample();
+    let decoding = workspace.decoding(capture_id)?;
+    decoding.wait();
+    let decoder_summaries = collect_summaries(&decoding, &summary, 5);
+
+    let mut checks = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let outcome = match spec {
+            AssertionSpec::NoErrors { stream } => {
+                let mut total_errors = 0u64;
+                let mut first_error = None;
+                let mut matched_any_stream = false;
+                for dec in &decoder_summaries {
+                    for st in &dec.streams {
+                        if let Some(want) = stream
+                            && !want.eq_ignore_ascii_case(&st.name)
+                        {
+                            continue;
+                        }
+                        matched_any_stream = true;
+                        total_errors += st.error_count;
+                        if first_error.is_none()
+                            && let Some(err) = st.sample_errors.first()
+                        {
+                            first_error = Some(serde_json::json!({
+                                "stream": st.name,
+                                "event": err,
+                            }));
+                        }
+                    }
+                }
+                let label = match stream {
+                    Some(s) => format!("noErrors({s})"),
+                    None => "noErrors".into(),
+                };
+                if !matched_any_stream {
+                    AssertionOutcome {
+                        check: label,
+                        passed: false,
+                        expected: "at least one decoded stream with 0 errors".into(),
+                        actual: "no matching decoded stream found".into(),
+                        evidence: None,
+                    }
+                } else {
+                    AssertionOutcome {
+                        check: label,
+                        passed: total_errors == 0,
+                        expected: "0 errors".into(),
+                        actual: format!("{total_errors} errors"),
+                        evidence: first_error,
+                    }
+                }
+            }
+            AssertionSpec::MinEvents { stream, min } => {
+                let actual = stream_event_count(&decoder_summaries, stream);
+                AssertionOutcome {
+                    check: format!("minEvents({stream})"),
+                    passed: actual.is_some_and(|n| n >= *min),
+                    expected: format!(">= {min} events"),
+                    actual: actual
+                        .map(|n| format!("{n} events"))
+                        .unwrap_or_else(|| "stream not found".into()),
+                    evidence: None,
+                }
+            }
+            AssertionSpec::MaxEvents { stream, max } => {
+                let actual = stream_event_count(&decoder_summaries, stream);
+                AssertionOutcome {
+                    check: format!("maxEvents({stream})"),
+                    passed: actual.is_some_and(|n| n <= *max),
+                    expected: format!("<= {max} events"),
+                    actual: actual
+                        .map(|n| format!("{n} events"))
+                        .unwrap_or_else(|| "stream not found".into()),
+                    evidence: None,
+                }
+            }
+            AssertionSpec::ExpectEvent { stream, query } => {
+                let hit = find_first_matching_event(
+                    &decoding,
+                    &decoder_summaries,
+                    stream.as_deref(),
+                    query,
+                    rate,
+                    trig,
+                )?;
+                AssertionOutcome {
+                    check: format!("expectEvent({query})"),
+                    passed: hit.is_some(),
+                    expected: format!("at least 1 event matching '{query}'"),
+                    actual: if hit.is_some() {
+                        "matched".into()
+                    } else {
+                        "0 matches".into()
+                    },
+                    evidence: hit,
+                }
+            }
+            AssertionSpec::ForbidEvent { stream, query } => {
+                let hit = find_first_matching_event(
+                    &decoding,
+                    &decoder_summaries,
+                    stream.as_deref(),
+                    query,
+                    rate,
+                    trig,
+                )?;
+                AssertionOutcome {
+                    check: format!("forbidEvent({query})"),
+                    passed: hit.is_none(),
+                    expected: format!("0 events matching '{query}'"),
+                    actual: if hit.is_some() {
+                        "found forbidden event".into()
+                    } else {
+                        "0 matches".into()
+                    },
+                    evidence: hit,
+                }
+            }
+            AssertionSpec::FrequencyRange {
+                channel,
+                min_hz,
+                max_hz,
+            } => {
+                let ch = resolve_channel(channel, &names)?;
+                let profile = capture
+                    .profile_channel(ch, 0..capture.len(), ProfileOptions::default())
+                    .ok_or_else(|| {
+                        CliError::config(
+                            "error.session.unknownChannel",
+                            format!("capture has no channel D{ch}"),
+                            None,
+                        )
+                    })?;
+                let actual_hz = profile.estimated_frequency_hz;
+                let passed = actual_hz.is_some_and(|f| f >= *min_hz && f <= *max_hz);
+                AssertionOutcome {
+                    check: format!("freq({channel})"),
+                    passed,
+                    expected: format!("{}..{}", format_freq_hz(*min_hz), format_freq_hz(*max_hz)),
+                    actual: actual_hz
+                        .map(format_freq_hz)
+                        .unwrap_or_else(|| "no periodic clock".into()),
+                    evidence: actual_hz.map(|f| serde_json::json!({ "channel": ch, "hz": f })),
+                }
+            }
+            AssertionSpec::ChannelActivity { channel, expected } => {
+                let ch = resolve_channel(channel, &names)?;
+                let report = inspect::build_report(
+                    &capture,
+                    &summary,
+                    Some(&[ch]),
+                    0..capture.len(),
+                    ProfileOptions::default(),
+                );
+                let act = report
+                    .channels
+                    .first()
+                    .map(|c| c.activity)
+                    .unwrap_or(ChannelActivity::Empty);
+                let actual_str = match act {
+                    ChannelActivity::Empty => "empty",
+                    ChannelActivity::ConstantLow => "constantLow",
+                    ChannelActivity::ConstantHigh => "constantHigh",
+                    ChannelActivity::Active => "active",
+                };
+                AssertionOutcome {
+                    check: format!("activity({channel})"),
+                    passed: actual_str.eq_ignore_ascii_case(expected),
+                    expected: expected.clone(),
+                    actual: actual_str.into(),
+                    evidence: report
+                        .channels
+                        .first()
+                        .map(|c| serde_json::json!({ "rising": c.rising, "falling": c.falling })),
+                }
+            }
+            AssertionSpec::NoGlitches { channel, max_width } => {
+                let ch = resolve_channel(channel, &names)?;
+                let max_samples = parse_span_samples_floor(max_width, rate)?;
+                let data = capture.channel(ch).ok_or_else(|| {
+                    CliError::config(
+                        "error.session.unknownChannel",
+                        format!("capture has no channel D{ch}"),
+                        None,
+                    )
+                })?;
+                let (hits, truncated) = data.find_glitches(0..capture.len(), max_samples, 5);
+                let passed = hits.is_empty();
+                let evidence = hits.first().map(|g| {
+                    serde_json::json!({
+                        "start": Timestamp::of(g.start, rate, trig),
+                        "widthSamples": g.width,
+                        "widthNs": (rate > 0).then(|| g.width as f64 * 1e9 / rate as f64),
+                        "high": g.high,
+                        "more": truncated,
+                    })
+                });
+                AssertionOutcome {
+                    check: format!("noGlitches({channel}<={max_width})"),
+                    passed,
+                    expected: "0 glitches".into(),
+                    actual: if passed {
+                        "0 glitches".into()
+                    } else if truncated {
+                        format!(">{} glitches", hits.len())
+                    } else {
+                        format!("{} glitch(es)", hits.len())
+                    },
+                    evidence,
+                }
+            }
+            AssertionSpec::DeltaBound { delta, min, max } => {
+                let (ch_a, edge_a, ch_b, edge_b) = parse_delta_spec(delta, &names)?;
+                let min_s = parse_span_samples(min, rate)?;
+                let max_s = parse_span_samples(max, rate)?;
+                let stats = capture
+                    .measure_edge_deltas((ch_a, edge_a), (ch_b, edge_b), 0..capture.len(), None, 5)
+                    .ok_or_else(|| {
+                        CliError::config(
+                            "error.session.unknownChannel",
+                            "one of the channels in deltaBound does not exist in capture",
+                            None,
+                        )
+                    })?;
+                let passed = stats.count > 0
+                    && stats.min.is_some_and(|v| v >= min_s)
+                    && stats.max.is_some_and(|v| v <= max_s);
+                let fmt = |s: u64| {
+                    if rate > 0 {
+                        format_ns_clean(s as f64 * 1e9 / rate as f64)
+                    } else {
+                        format!("@{s}")
+                    }
+                };
+                let actual = match (stats.min, stats.max) {
+                    (Some(lo), Some(hi)) => {
+                        format!("{}..{} ({} pairs)", fmt(lo), fmt(hi), stats.count)
+                    }
+                    _ => "0 edge pairs measured".into(),
+                };
+                AssertionOutcome {
+                    check: format!("deltaBound({delta})"),
+                    passed,
+                    expected: format!("{min}..{max}"),
+                    actual,
+                    evidence: serde_json::to_value(&stats).ok(),
+                }
+            }
+        };
+        checks.push(outcome);
+    }
+
+    let passed_count = checks.iter().filter(|c| c.passed).count();
+    let failed_count = checks.len() - passed_count;
+    Ok(AssertReport {
+        passed: failed_count == 0,
+        passed_count,
+        failed_count,
+        checks,
+    })
+}
+
+fn stream_event_count(
+    decoders: &[crate::commands::decode::DecoderSummaryReport],
+    stream: &str,
+) -> Option<u64> {
+    for dec in decoders {
+        for st in &dec.streams {
+            if st.name.eq_ignore_ascii_case(stream) {
+                return Some(st.total);
+            }
+        }
+    }
+    None
+}
+
+fn find_first_matching_event(
+    decoding: &hsync_session::DecodeSet,
+    decoders: &[crate::commands::decode::DecoderSummaryReport],
+    stream_filter: Option<&str>,
+    query: &str,
+    rate: u64,
+    trig: Option<u64>,
+) -> Result<Option<serde_json::Value>, CliError> {
+    let needle = Needle::parse(query)
+        .ok_or_else(|| CliError::usage(format!("blank event query '{query}'")))?;
+    let filter = EventFilter {
+        needle: Some(needle),
+        ..EventFilter::default()
+    };
+    for dec in decoders {
+        for st in &dec.streams {
+            if let Some(want) = stream_filter
+                && !want.eq_ignore_ascii_case(&st.name)
+            {
+                continue;
+            }
+            if let Some(page) = decoding.filter(dec.index, st.index, &filter, 0, 1)
+                && let Some(row) = page.rows.into_iter().next()
+            {
+                return Ok(Some(serde_json::json!({
+                    "stream": st.name,
+                    "row": row.index,
+                    "start": Timestamp::of(row.start, rate, trig),
+                    "end": Timestamp::of(row.end, rate, trig),
+                    "kind": row.kind,
+                    "role": row.role,
+                    "payload": row.payload,
+                })));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn collect_cli_specs(args: &Args) -> Result<Vec<AssertionSpec>, CliError> {
+    let mut specs = Vec::new();
+    if let Some(path) = args.value("rules") {
+        let text = fs::read_to_string(path)?;
+        let loaded: Vec<AssertionSpec> = serde_json::from_str(&text)
+            .map_err(|e| CliError::usage(format!("invalid --rules '{path}': {e}")))?;
+        specs.extend(loaded);
+    }
+    let streams = args.values("stream");
+    if args.flag("no-errors") {
+        if streams.is_empty() {
+            specs.push(AssertionSpec::NoErrors { stream: None });
+        } else {
+            for s in &streams {
+                specs.push(AssertionSpec::NoErrors {
+                    stream: Some((*s).to_owned()),
+                });
+            }
+        }
+    }
+    for raw in args.values("min-events") {
+        let (st, n) = parse_stream_count(raw, "--min-events")?;
+        specs.push(AssertionSpec::MinEvents { stream: st, min: n });
+    }
+    for raw in args.values("max-events") {
+        let (st, n) = parse_stream_count(raw, "--max-events")?;
+        specs.push(AssertionSpec::MaxEvents { stream: st, max: n });
+    }
+    for raw in args.values("expect-event") {
+        let (stream, query) = split_optional_stream(raw);
+        specs.push(AssertionSpec::ExpectEvent { stream, query });
+    }
+    for raw in args.values("forbid-event") {
+        let (stream, query) = split_optional_stream(raw);
+        specs.push(AssertionSpec::ForbidEvent { stream, query });
+    }
+    for raw in args.values("freq") {
+        let (ch, range) = raw.split_once('=').ok_or_else(|| {
+            CliError::usage(format!(
+                "invalid --freq '{raw}': expected CH=MIN..MAX (e.g. SCL=95kHz..105kHz)"
+            ))
+        })?;
+        let (min_s, max_s) = range.split_once("..").ok_or_else(|| {
+            CliError::usage(format!("invalid --freq range '{range}': expected MIN..MAX"))
+        })?;
+        let min_hz = parse_frequency_hz(min_s)? as f64;
+        let max_hz = parse_frequency_hz(max_s)? as f64;
+        specs.push(AssertionSpec::FrequencyRange {
+            channel: ch.trim().to_owned(),
+            min_hz: min_hz.min(max_hz),
+            max_hz: min_hz.max(max_hz),
+        });
+    }
+    for ch in args.values("active") {
+        specs.push(AssertionSpec::ChannelActivity {
+            channel: ch.to_owned(),
+            expected: "active".into(),
+        });
+    }
+    for ch in args.values("constant-high") {
+        specs.push(AssertionSpec::ChannelActivity {
+            channel: ch.to_owned(),
+            expected: "constantHigh".into(),
+        });
+    }
+    for ch in args.values("constant-low") {
+        specs.push(AssertionSpec::ChannelActivity {
+            channel: ch.to_owned(),
+            expected: "constantLow".into(),
+        });
+    }
+    for raw in args.values("no-glitches") {
+        let (ch, w) = raw.split_once(':').ok_or_else(|| {
+            CliError::usage(format!(
+                "invalid --no-glitches '{raw}': expected CH:MAX_WIDTH (e.g. D0:200ns)"
+            ))
+        })?;
+        specs.push(AssertionSpec::NoGlitches {
+            channel: ch.trim().to_owned(),
+            max_width: w.trim().to_owned(),
+        });
+    }
+    for raw in args.values("delta-bound") {
+        let (delta, range) = raw.split_once('=').ok_or_else(|| {
+            CliError::usage(format!(
+                "invalid --delta-bound '{raw}': expected CH_A:EDGE..CH_B:EDGE=MIN..MAX"
+            ))
+        })?;
+        let (min, max) = range.split_once("..").ok_or_else(|| {
+            CliError::usage(format!(
+                "invalid --delta-bound range '{range}': expected MIN..MAX"
+            ))
+        })?;
+        specs.push(AssertionSpec::DeltaBound {
+            delta: delta.trim().to_owned(),
+            min: min.trim().to_owned(),
+            max: max.trim().to_owned(),
+        });
+    }
+    Ok(specs)
+}
+
+fn parse_stream_count(raw: &str, flag: &str) -> Result<(String, u64), CliError> {
+    let (st, num) = raw
+        .split_once('=')
+        .ok_or_else(|| CliError::usage(format!("invalid {flag} '{raw}': expected STREAM=COUNT")))?;
+    let count: u64 = num
+        .trim()
+        .parse()
+        .map_err(|_| CliError::usage(format!("invalid count '{num}' in {flag}")))?;
+    Ok((st.trim().to_owned(), count))
+}
+
+fn split_optional_stream(raw: &str) -> (Option<String>, String) {
+    if let Some((left, right)) = raw.split_once(':')
+        && !left.trim().is_empty()
+        && !left.contains(' ')
+        && !right.trim().is_empty()
+    {
+        return (Some(left.trim().to_owned()), right.trim().to_owned());
+    }
+    (None, raw.trim().to_owned())
+}

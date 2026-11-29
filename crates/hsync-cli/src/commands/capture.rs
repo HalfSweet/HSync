@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 
 use hsync_capture::ProfileOptions;
 use hsync_core::{ANALOG_BASE, ChannelIndex};
-use hsync_driver::{AdvancedTrigger, OptionKey, OptionKind, OptionValue};
+use hsync_driver::{AdvancedTrigger, CapturePreset, OptionKey, OptionKind, OptionValue};
 use hsync_session::{
     CaptureRequest, DeviceState, EndKind, EventSink, ExportKind, ExportRequest, Instrument,
     LivePhase, LiveStatus, SessionEvent, Workspace,
@@ -30,6 +30,7 @@ use crate::commands::inspect::{self, InspectReport};
 use crate::error::CliError;
 use crate::pipeline::{load_graph_file, parse_decoder_spec};
 use crate::resources::Resources;
+use crate::stop_on::{ProtocolStopHit, ProtocolStopMatcher, ProtocolStopSpec};
 use crate::units::{
     Timestamp, format_bytes, format_freq_hz, format_samples_time, parse_bytes, parse_channel_list,
     parse_count, parse_duration, parse_duration_ns, parse_frequency_hz, parse_trigger_spec,
@@ -49,6 +50,7 @@ pub const FLAGS: &[&str] = &[
     "inspect",
     "fallback-instant",
     "every-sample",
+    "stop-on-error",
 ];
 
 pub const USAGE: &str = "\
@@ -79,6 +81,12 @@ hsync-cli capture [options]
       --timeout <time>          Maximum total wall-clock capture time (default 60s)
       --fallback-instant        On trigger timeout, take a short instant snapshot to inspect idle levels
       --exec <command>          Arm-then-act: run shell command once capture is armed/started
+      --stop-on-error           Software protocol trigger: stop once live decoding sees an error
+      --stop-on-event <query>   Software protocol trigger: stop once a decoded event matches <query>
+      --stop-where <expr>       Software protocol trigger field filter (repeatable, e.g. address=0x62)
+      --stop-after-events <N>   Stop once a matching decoded stream reaches N events
+      --stop-stream <name>      Restrict software protocol trigger to this exposed stream
+      --post-trigger <time>     Trailing capture duration after protocol trigger hits (default 0s)
 
   Guardrails & outputs:
       --max-memory <size>       Refuse captures estimated above this RAM limit (default 512M)
@@ -156,6 +164,8 @@ struct CaptureReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     exec: Option<ExecResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    protocol_trigger: Option<ProtocolStopHit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     inspect: Option<InspectReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     decoders: Vec<DecoderSummaryReport>,
@@ -184,6 +194,12 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         "timeout",
         "fallback-instant",
         "exec",
+        "stop-on-error",
+        "stop-on-event",
+        "stop-where",
+        "stop-after-events",
+        "stop-stream",
+        "post-trigger",
         "max-memory",
         "dry-run",
         "out",
@@ -283,8 +299,33 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let instant = args.flag("instant") || (triggers.is_empty() && advanced.is_none());
     let has_trigger = !instant;
 
+    let post_trigger = match args.value("post-trigger") {
+        Some(raw) => parse_duration(raw)?,
+        None => Duration::ZERO,
+    };
+    let stop_after_events = match args.value("stop-after-events") {
+        Some(raw) => Some(parse_count(raw)?),
+        None => None,
+    };
+    let stop_matcher = ProtocolStopMatcher::compile(ProtocolStopSpec {
+        on_error: args.flag("stop-on-error"),
+        query: args.value("stop-on-event").map(str::to_owned),
+        where_exprs: args
+            .values("stop-where")
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        after_events: stop_after_events,
+        stream: args.value("stop-stream").map(str::to_owned),
+        post_trigger,
+    })?;
+
     // Validate custom IR & decoders BEFORE starting hardware capture so bad syntax fails fast.
-    let mut workspace = Workspace::new();
+    let (tx, rx) = crossbeam_channel::unbounded::<SessionEvent>();
+    let sink: EventSink = Arc::new(move |event| {
+        let _ = tx.send(event);
+    });
+    let mut workspace = Workspace::with_events(Arc::clone(&sink));
     for ir_path in args.values("ir") {
         workspace.load_module(Path::new(ir_path))?;
     }
@@ -295,6 +336,16 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     }
     for graph_path in args.values("graph") {
         decoder_entries.push(load_graph_file(Path::new(graph_path))?);
+    }
+    if stop_matcher.is_some()
+        && decoder_entries.is_empty()
+        && state.info.driver != hsync_demo::DRIVER_NAME
+    {
+        return Err(CliError::config(
+            "cli.stopRequiresDecoder",
+            "protocol stop conditions (--stop-on-error / --stop-on-event / --stop-after-events) require at least one --decoder or --graph",
+            Some("Pass --decoder 'i2c(scl=0,sda=1)' alongside --stop-on-event.".into()),
+        ));
     }
 
     if args.flag("dry-run") {
@@ -347,27 +398,39 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         return Ok(());
     }
 
+    let live_decoders = if !decoder_entries.is_empty() {
+        let values: Vec<serde_json::Value> = decoder_entries
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
+        Some(serde_json::Value::Array(values))
+    } else {
+        None
+    };
+    // Only attach a CapturePreset when explicit live decoders are supplied; leaving `preset` as
+    // `None` otherwise preserves `DemoDevice::preset()` (and `rename_channel` applies `--name`
+    // overrides right after acquisition).
+    let preset = live_decoders.as_ref().map(|decoders| CapturePreset {
+        channel_names: channel_names.clone(),
+        decoders: Some(decoders.clone()),
+    });
+    let looping = stop_matcher.is_some() && state.can_loop;
     let request = CaptureRequest {
         triggers,
         trigger_position: trigger_pos.min(state.trigger.max_position),
         instant,
         advanced,
-        looping: false,
+        looping,
         hold: false,
         keep_stopped: false,
-        preset: None,
+        preset,
     };
 
-    let (tx, rx) = crossbeam_channel::unbounded::<LiveStatus>();
-    let sink: EventSink = Arc::new(move |event| {
-        if let SessionEvent::Live(status) = event {
-            let _ = tx.send(status);
-        }
-    });
-
     let started = Instant::now();
-    let summary = instrument.start(&mut workspace, request, sink)?;
+    let summary = instrument.start(&mut workspace, request, Arc::clone(&sink))?;
     let capture_id = summary.id;
+    let live_decoding = workspace.decoding(capture_id)?;
 
     let exec_cmd = args.value("exec").map(str::to_owned);
     let mut exec_handle: Option<ExecHandle> = None;
@@ -391,10 +454,12 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let mut trigger_timed_out = false;
     let mut total_timed_out = false;
     let mut stop_sent = false;
+    let mut protocol_hit: Option<ProtocolStopHit> = None;
+    let mut protocol_hit_at: Option<Instant> = None;
 
     loop {
         match rx.recv_timeout(Duration::from_millis(25)) {
-            Ok(status) => {
+            Ok(SessionEvent::Live(status)) => {
                 latest = status;
                 // Spawn `--exec` stimulus as soon as hardware is armed (Waiting) or capturing.
                 if exec_handle.is_none()
@@ -407,8 +472,28 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
                     break;
                 }
             }
+            Ok(
+                SessionEvent::DecodeProgress { .. }
+                | SessionEvent::Decoded { .. }
+                | SessionEvent::ModulesChanged,
+            ) => {}
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+        if let Some(matcher) = &stop_matcher {
+            if protocol_hit.is_none()
+                && let Some(hit) = matcher.check(&live_decoding, samplerate, latest.trigger_sample)
+            {
+                protocol_hit = Some(hit);
+                protocol_hit_at = Some(Instant::now());
+            }
+            if !stop_sent
+                && let Some(hit_at) = protocol_hit_at
+                && hit_at.elapsed() >= matcher.post_trigger()
+            {
+                stop_sent = true;
+                instrument.stop();
+            }
         }
         let elapsed = started.elapsed();
         if !stop_sent && latest.phase == LivePhase::Waiting && elapsed >= trigger_timeout {
@@ -424,6 +509,21 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
 
     let exec_result = exec_handle
         .and_then(|h| h.finish(trigger_timed_out || total_timed_out, Duration::from_secs(2)));
+    live_decoding.wait();
+    if let Some(matcher) = &stop_matcher
+        && protocol_hit.is_none()
+    {
+        protocol_hit = matcher.check(&live_decoding, samplerate, latest.trigger_sample);
+        if protocol_hit.is_none() && !trigger_timed_out {
+            return Err(CliError::trigger_timeout(
+                total_timeout.as_millis() as u64,
+                Some(
+                    "No decoded event matched the protocol stop condition before the capture ended; check channel mapping, decoder config, or raise --timeout."
+                        .into(),
+                ),
+            ));
+        }
+    }
 
     if trigger_timed_out {
         let timeout_ms = trigger_timeout.as_millis() as u64;
@@ -450,6 +550,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
                 analog: Vec::new(),
                 output_file: args.value("out").map(str::to_owned),
                 exec: exec_result,
+                protocol_trigger: None,
                 inspect: None,
                 decoders: Vec::new(),
                 fallback_snapshot: Some(fallback),
@@ -509,15 +610,9 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         let _ = workspace.rename_channel(capture_id, ch, name);
     }
 
-    // Attach requested decoders and wait for completion.
+    // Collect live decoder summaries (decoders already ran during capture when attached via preset).
     let mut decoder_reports = Vec::new();
-    if !decoder_entries.is_empty() {
-        let values: Vec<serde_json::Value> = decoder_entries
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
-        workspace.set_decoders(capture_id, serde_json::Value::Array(values))?;
+    if !decoder_entries.is_empty() || protocol_hit.is_some() {
         let decoding = workspace.decoding(capture_id)?;
         decoding.wait();
         let cap_summary = workspace.summary().ok_or_else(|| {
@@ -555,7 +650,9 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let end_reason = match latest.end {
         Some(EndKind::Completed) => "completed",
         Some(EndKind::Stopped) => {
-            if total_timed_out {
+            if protocol_hit.is_some() {
+                "protocolTrigger"
+            } else if total_timed_out {
                 "timeout"
             } else {
                 "stopped"
@@ -570,7 +667,8 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         device: state.info.id.clone(),
         driver: state.info.driver.clone(),
         model: state.info.model.clone(),
-        triggered: !has_trigger || latest.trigger_sample.is_some(),
+        triggered: (!has_trigger || latest.trigger_sample.is_some())
+            && (stop_matcher.is_none() || protocol_hit.is_some()),
         end_reason: end_reason.into(),
         overflow: latest.overflow,
         samplerate: final_summary.info.samplerate,
@@ -589,6 +687,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         analog: final_summary.analog.clone(),
         output_file,
         exec: exec_result,
+        protocol_trigger: protocol_hit,
         inspect: inspect_report,
         decoders: decoder_reports,
         fallback_snapshot: None,

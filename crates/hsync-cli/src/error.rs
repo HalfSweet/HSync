@@ -22,6 +22,8 @@ pub enum ErrorKind {
     Runtime,
     /// Capture armed but trigger never fired within the timeout (exit code 3).
     TriggerTimeout,
+    /// One or more declarative assertions failed (exit code 4).
+    AssertionFailed,
 }
 
 impl ErrorKind {
@@ -31,6 +33,7 @@ impl ErrorKind {
             Self::Runtime => ExitCode::from(1),
             Self::Usage => ExitCode::from(2),
             Self::TriggerTimeout => ExitCode::from(3),
+            Self::AssertionFailed => ExitCode::from(4),
         }
     }
 }
@@ -107,6 +110,20 @@ impl CliError {
             params,
             retryable: true,
             hint: hint.into(),
+        }
+    }
+
+    /// Assertion failure (exit code 4).
+    pub fn assertion_failed(failed_count: usize) -> Self {
+        let mut params = BTreeMap::new();
+        params.insert("failedCount".into(), Value::from(failed_count));
+        Self {
+            kind: ErrorKind::AssertionFailed,
+            code: "cli.assertionFailed".into(),
+            message: format!("{failed_count} assertion(s) failed"),
+            params,
+            retryable: false,
+            hint: None,
         }
     }
 

@@ -10,6 +10,7 @@ mod mcp;
 mod open;
 mod pipeline;
 mod resources;
+mod stop_on;
 mod transcript;
 mod units;
 
@@ -36,6 +37,8 @@ hsync-cli — standalone command-line interface for HSync logic analyzers
     hsync-cli wave <file>             L3 compact Unicode timing diagram over a window
     hsync-cli measure <file>          L3 pulse, edge counts, glitches and cross-channel deltas
     hsync-cli search <file>           Find raw logic/edge patterns or decoded protocol events
+    hsync-cli diff <before> <after>   Compare two captures (signal metrics + first decode divergence)
+    hsync-cli assert <file> [checks]  Evaluate declarative pass/fail assertions (exit 4 on failure)
     hsync-cli export <file> -o <out>  Slice and convert captures (.hsync/.dsl/.csv/.vcd/.fst/.sr/.bin)
 
   Global options (valid on every command):
@@ -46,7 +49,8 @@ hsync-cli — standalone command-line interface for HSync logic analyzers
     -V, --version                     Show version
 
   Exit codes:
-    0 = success, 1 = runtime/hardware/IO error, 2 = usage/config error, 3 = trigger timeout
+    0 = success, 1 = runtime/hardware/IO error, 2 = usage/config error,
+    3 = trigger timeout, 4 = assertion failed
 ";
 
 fn subcommand_usage(command: Option<&str>) -> &'static str {
@@ -61,6 +65,8 @@ fn subcommand_usage(command: Option<&str>) -> &'static str {
         Some("wave") => commands::wave::WAVE_USAGE,
         Some("measure") => commands::measure::USAGE,
         Some("search") => commands::search::USAGE,
+        Some("diff") => commands::diff::USAGE,
+        Some("assert") => commands::assert::USAGE,
         Some("export") => commands::export::USAGE,
         Some("mcp") => mcp::USAGE,
         _ => USAGE,
@@ -74,6 +80,7 @@ fn flags_for(command: Option<&str>) -> Vec<&'static str> {
         Some("decode") => flags.extend_from_slice(commands::decode::FLAGS),
         Some("measure") => flags.extend_from_slice(commands::measure::FLAGS),
         Some("search") => flags.extend_from_slice(commands::search::FLAGS),
+        Some("assert") => flags.extend_from_slice(commands::assert::FLAGS),
         Some("export") => flags.extend_from_slice(commands::export::FLAGS),
         _ => {}
     }
@@ -100,6 +107,11 @@ fn options_for(command: Option<&str>) -> &'static [&'static str] {
             "trigger-timeout",
             "timeout",
             "exec",
+            "stop-on-event",
+            "stop-where",
+            "stop-after-events",
+            "stop-stream",
+            "post-trigger",
             "max-memory",
             "out",
             "decoder",
@@ -126,6 +138,24 @@ fn options_for(command: Option<&str>) -> &'static [&'static str] {
         ],
         Some("search") => &[
             "pattern", "query", "from", "to", "decoder", "graph", "ir", "limit",
+        ],
+        Some("diff") => &["channels", "decoder", "graph", "ir", "stream", "context"],
+        Some("assert") => &[
+            "min-events",
+            "max-events",
+            "expect-event",
+            "forbid-event",
+            "freq",
+            "active",
+            "constant-high",
+            "constant-low",
+            "no-glitches",
+            "delta-bound",
+            "rules",
+            "decoder",
+            "graph",
+            "ir",
+            "stream",
         ],
         Some("export") => &["out", "format", "channels", "from", "to"],
         _ => &[],
@@ -173,6 +203,8 @@ fn dispatch(raw: Vec<String>) -> (bool, Result<(), CliError>) {
         Some("wave") => commands::wave::run_wave(&args, json),
         Some("measure") => commands::measure::run(&args, json),
         Some("search") => commands::search::run(&args, json),
+        Some("diff") => commands::diff::run(&args, json),
+        Some("assert") => commands::assert::run(&args, json),
         Some("export") => commands::export::run(&args, json),
         Some("mcp") => mcp::run(&args, &resources),
         Some(other) => Err(CliError::usage(format!(
