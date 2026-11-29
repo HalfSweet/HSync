@@ -346,3 +346,132 @@ fn mcp_batch_strict_validation_and_recoverable_arm_collect() {
             .is_empty()
     );
 }
+
+#[test]
+fn mcp_diff_assert_and_live_protocol_stop() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    let tools_resp = client.request("tools/list", json!({}));
+    let tools = tools_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    assert!(tools.iter().any(|t| t["name"] == "capture_diff"));
+    assert!(tools.iter().any(|t| t["name"] == "capture_assert"));
+
+    let dsl = demo_protocol_dsl();
+    let dsl_str = dsl.to_str().expect("utf8");
+
+    let open_a = client.call_tool("capture_open", json!({ "path": dsl_str }));
+    assert_eq!(open_a["isError"], false);
+    let cap_a = open_a["structuredContent"]["captureId"]
+        .as_str()
+        .expect("cap_a")
+        .to_owned();
+
+    let open_b = client.call_tool("capture_open", json!({ "path": dsl_str }));
+    assert_eq!(open_b["isError"], false);
+    let cap_b = open_b["structuredContent"]["captureId"]
+        .as_str()
+        .expect("cap_b")
+        .to_owned();
+
+    // Identical diff
+    let diff_same = client.call_tool(
+        "capture_diff",
+        json!({
+            "beforeCaptureId": cap_a,
+            "afterCaptureId": cap_b,
+        }),
+    );
+    assert_eq!(diff_same["isError"], false);
+    assert_eq!(diff_same["structuredContent"]["identical"], true);
+    assert_eq!(diff_same["structuredContent"]["streamsDiverged"], 0);
+
+    // Shorter capture via virtual-demo -> diverged diff
+    let short_cap = client.call_tool(
+        "capture",
+        json!({
+            "demo": true,
+            "samples": "32768",
+        }),
+    );
+    assert_eq!(short_cap["isError"], false);
+    let cap_short = short_cap["structuredContent"]["captureId"]
+        .as_str()
+        .expect("cap_short")
+        .to_owned();
+
+    let diff_short = client.call_tool(
+        "capture_diff",
+        json!({
+            "beforeCaptureId": cap_a,
+            "afterCaptureId": cap_short,
+            "streams": ["i2c"],
+        }),
+    );
+    assert_eq!(diff_short["isError"], false);
+    assert_eq!(diff_short["structuredContent"]["identical"], false);
+    assert!(
+        diff_short["structuredContent"]["streamsDiverged"]
+            .as_u64()
+            .expect("streamsDiverged")
+            >= 1
+    );
+    assert!(diff_short["structuredContent"]["streams"][0]["firstDivergence"].is_object());
+
+    // Assertions: passing + failing
+    let pass_assert = client.call_tool(
+        "capture_assert",
+        json!({
+            "captureId": cap_a,
+            "assertions": [
+                { "kind": "expectEvent", "stream": "i2c", "query": "address 0x62" },
+                { "kind": "forbidEvent", "stream": "i2c", "query": "address 0x7F" },
+                { "kind": "minEvents", "stream": "i2c", "min": 5 }
+            ]
+        }),
+    );
+    assert_eq!(pass_assert["isError"], false);
+    assert_eq!(pass_assert["structuredContent"]["passed"], true);
+    assert_eq!(pass_assert["structuredContent"]["failedCount"], 0);
+
+    let fail_assert = client.call_tool(
+        "capture_assert",
+        json!({
+            "captureId": cap_a,
+            "assertions": [
+                { "kind": "forbidEvent", "stream": "i2c", "query": "address 0x62" }
+            ]
+        }),
+    );
+    assert_eq!(fail_assert["isError"], false);
+    assert_eq!(fail_assert["structuredContent"]["passed"], false);
+    assert_eq!(fail_assert["structuredContent"]["failedCount"], 1);
+
+    // Live software protocol-event early stop
+    let proto_cap = client.call_tool(
+        "capture",
+        json!({
+            "demo": true,
+            "stopOnEvent": "address 0x62",
+            "postTrigger": "5ms",
+            "timeout": "5s",
+        }),
+    );
+    assert_eq!(proto_cap["isError"], false);
+    assert_eq!(proto_cap["structuredContent"]["triggered"], true);
+    assert_eq!(
+        proto_cap["structuredContent"]["endReason"],
+        "protocolTrigger"
+    );
+    assert_eq!(
+        proto_cap["structuredContent"]["protocolTrigger"]["reason"],
+        "event"
+    );
+    assert_eq!(
+        proto_cap["structuredContent"]["protocolTrigger"]["stream"],
+        "i2c"
+    );
+    assert!(proto_cap["structuredContent"]["protocolTrigger"]["matchedEvent"].is_object());
+}

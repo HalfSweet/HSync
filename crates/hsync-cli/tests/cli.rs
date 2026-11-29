@@ -520,3 +520,236 @@ fn cli_rejects_unknown_flags_invalid_channels_and_respects_query_bounds() {
     ]);
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn diff_reports_identical_and_diverged_captures() {
+    let dsl = demo_protocol_dsl();
+    let dsl_str = dsl.to_str().expect("utf-8 path");
+
+    // Identical comparison
+    let out = run_cli(&["diff", dsl_str, dsl_str, "--json"]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let same = parse_json(&out);
+    assert_eq!(same["identical"], true);
+    assert_eq!(same["channelsChanged"], 0);
+    assert_eq!(same["streamsDiverged"], 0);
+
+    // Diverged comparison: capture a shorter replay of the protocol pattern
+    let short_file = temp_path("protocol-short.hsync");
+    let short_str = short_file.to_str().expect("utf8");
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--samples",
+        "32768",
+        "-o",
+        short_str,
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let out = run_cli(&["diff", dsl_str, short_str, "--stream", "i2c", "--json"]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let diff = parse_json(&out);
+    assert_eq!(diff["identical"], false);
+    assert!(diff["channelsChanged"].as_u64().expect("changed") > 0);
+    assert!(diff["streamsDiverged"].as_u64().expect("diverged") >= 1);
+    let i2c = &diff["streams"][0];
+    assert_eq!(i2c["stream"], "i2c");
+    assert_eq!(i2c["identical"], false);
+    assert!(i2c["firstDivergence"].is_object());
+
+    let _ = std::fs::remove_file(&short_file);
+}
+
+#[test]
+fn assert_validates_signal_and_protocol_rules_and_exits_4_on_failure() {
+    let counter_file = temp_path("assert-counter.hsync");
+    let counter_str = counter_file.to_str().expect("utf8");
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--option",
+        "pattern=counter",
+        "--rate",
+        "1MHz",
+        "--samples",
+        "4096",
+        "--channels",
+        "0-3",
+        "--name",
+        "0=CLK",
+        "-o",
+        counter_str,
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Signal checks pass -> exit 0
+    let out = run_cli(&[
+        "assert",
+        counter_str,
+        "--active",
+        "CLK",
+        "--freq",
+        "CLK=490kHz..510kHz",
+        "--no-glitches",
+        "CLK:500ns",
+        "--no-glitches",
+        "D1:1500ns",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let pass = parse_json(&out);
+    assert_eq!(pass["passed"], true);
+    assert_eq!(pass["passedCount"], 4);
+    assert_eq!(pass["failedCount"], 0);
+
+    // Signal checks fail -> exit 4 with structured report on stdout
+    let out = run_cli(&[
+        "assert",
+        counter_str,
+        "--constant-high",
+        "CLK",
+        "--freq",
+        "CLK=10kHz..20kHz",
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let fail = parse_json(&out);
+    assert_eq!(fail["passed"], false);
+    assert_eq!(fail["failedCount"], 2);
+
+    // Protocol assertions via --rules JSON file on protocol.dsl
+    let dsl = demo_protocol_dsl();
+    let dsl_str = dsl.to_str().expect("utf-8 path");
+    let rules_file = temp_path("rules.json");
+    let rules_str = rules_file.to_str().expect("utf8");
+    std::fs::write(
+        &rules_file,
+        r#"[
+            {"kind": "expectEvent", "stream": "i2c", "query": "address 0x62"},
+            {"kind": "forbidEvent", "stream": "i2c", "query": "address 0x7F"},
+            {"kind": "minEvents", "stream": "i2c", "min": 5}
+        ]"#,
+    )
+    .expect("write rules");
+
+    let out = run_cli(&["assert", dsl_str, "--rules", rules_str, "--json"]);
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let proto_pass = parse_json(&out);
+    assert_eq!(proto_pass["passed"], true);
+    assert_eq!(proto_pass["passedCount"], 3);
+
+    let _ = std::fs::remove_file(&counter_file);
+    let _ = std::fs::remove_file(&rules_file);
+}
+
+#[test]
+fn capture_live_protocol_stop_triggers_early_and_times_out_when_unmet() {
+    // 1. Stop on decoded event match
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--stop-on-event",
+        "address 0x62",
+        "--post-trigger",
+        "5ms",
+        "--timeout",
+        "5s",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let hit = parse_json(&out);
+    assert_eq!(hit["triggered"], true);
+    assert_eq!(hit["endReason"], "protocolTrigger");
+    assert_eq!(hit["protocolTrigger"]["reason"], "event");
+    assert_eq!(hit["protocolTrigger"]["stream"], "i2c");
+    assert!(hit["protocolTrigger"]["matchedEvent"].is_object());
+
+    // 2. Stop after N decoded events
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--stop-after-events",
+        "5",
+        "--timeout",
+        "5s",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let count_hit = parse_json(&out);
+    assert_eq!(count_hit["triggered"], true);
+    assert_eq!(count_hit["endReason"], "protocolTrigger");
+    assert_eq!(count_hit["protocolTrigger"]["reason"], "eventCount");
+    assert!(
+        count_hit["protocolTrigger"]["eventCount"]
+            .as_u64()
+            .expect("eventCount")
+            >= 5
+    );
+
+    // 3. Unmet structured protocol stop times out with exit code 3
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--stop-stream",
+        "i2c",
+        "--stop-where",
+        "address=0x7F",
+        "--timeout",
+        "400ms",
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err_json: Value = serde_json::from_slice(&out.stderr).expect("json error");
+    assert_eq!(err_json["error"]["code"], "cli.triggerTimeout");
+}
