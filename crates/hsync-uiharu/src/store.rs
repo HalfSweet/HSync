@@ -381,6 +381,24 @@ impl Store {
         &self.text[entry.offset..entry.offset + entry.len as usize]
     }
 
+    /// Lightweight metadata of event `index` without JSON parsing.
+    pub(crate) fn entry_meta(&self, index: usize) -> Option<(u64, u64, &str, EventRole)> {
+        let entry = self.entries.get(index)?;
+        Some((
+            entry.start,
+            entry.end,
+            self.kinds[usize::from(entry.kind)].as_str(),
+            entry.role,
+        ))
+    }
+
+    /// Whether the compact JSON payload of event `index` matches `needle`.
+    pub(crate) fn entry_matches_needle(&self, index: usize, needle: &Needle) -> bool {
+        self.entries
+            .get(index)
+            .is_some_and(|entry| needle.matches(self.payload_text(entry)))
+    }
+
     /// The positions of the events overlapping `range`, in time order.
     pub fn overlapping(&self, range: TickRange) -> impl Iterator<Item = usize> + '_ {
         let first = self

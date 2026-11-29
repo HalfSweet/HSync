@@ -1,0 +1,325 @@
+//! Structured filtering and summarization over a decoded stream's [`Store`].
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use hsync_core::SampleIndex;
+use serde::Serialize;
+use serde_json::Value;
+use uiharu_core::TickRange;
+
+use crate::roles::EventRole;
+use crate::search::Needle;
+use crate::store::{EventPage, EventRow, Store};
+
+/// Comparison operator for a structured field filter on an event payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldOp {
+    Eq,
+    Ne,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+    /// Case-insensitive substring match against string values (or JSON text representation).
+    Contains,
+}
+
+/// A predicate tested against one field of a decoded event's JSON payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldFilter {
+    /// Dot-separated field path inside the event payload (e.g. `address` or `header.id`).
+    pub field: String,
+    pub op: FieldOp,
+    pub value: Value,
+}
+
+impl FieldFilter {
+    /// Evaluates this predicate against `payload`.
+    pub fn matches(&self, payload: &Value) -> bool {
+        let mut current = payload;
+        for segment in self.field.split('.') {
+            let Some(next) = current.get(segment) else {
+                return false;
+            };
+            current = next;
+        }
+        match self.op {
+            FieldOp::Eq => values_equal(current, &self.value),
+            FieldOp::Ne => !values_equal(current, &self.value),
+            FieldOp::Gt => compare_numbers(current, &self.value).is_some_and(|ord| ord.is_gt()),
+            FieldOp::Ge => compare_numbers(current, &self.value).is_some_and(|ord| ord.is_ge()),
+            FieldOp::Lt => compare_numbers(current, &self.value).is_some_and(|ord| ord.is_lt()),
+            FieldOp::Le => compare_numbers(current, &self.value).is_some_and(|ord| ord.is_le()),
+            FieldOp::Contains => {
+                let needle = match &self.value {
+                    Value::String(s) => s.to_lowercase(),
+                    other => other.to_string().to_lowercase(),
+                };
+                match current {
+                    Value::String(s) => s.to_lowercase().contains(&needle),
+                    other => other.to_string().to_lowercase().contains(&needle),
+                }
+            }
+        }
+    }
+}
+
+fn as_number(value: &Value) -> Option<f64> {
+    value.as_f64()
+}
+
+fn values_equal(a: &Value, b: &Value) -> bool {
+    if a == b {
+        return true;
+    }
+    if let (Some(x), Some(y)) = (as_number(a), as_number(b)) {
+        return x == y;
+    }
+    if let (Value::String(x), Value::String(y)) = (a, b) {
+        return x.eq_ignore_ascii_case(y);
+    }
+    false
+}
+
+fn compare_numbers(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
+    let x = as_number(a)?;
+    let y = as_number(b)?;
+    x.partial_cmp(&y)
+}
+
+/// Structured filter over events of a decoded stream.
+#[derive(Debug, Clone, Default)]
+pub struct EventFilter {
+    /// Only consider events overlapping this sample range.
+    pub range: Option<Range<SampleIndex>>,
+    /// Keep events whose `kind` matches any of these (case-insensitive); empty keeps all.
+    pub kinds: Vec<String>,
+    /// Keep events whose [`EventRole`] is in this list; empty keeps all.
+    pub roles: Vec<EventRole>,
+    /// Optional free-text / byte-sequence [`Needle`] query.
+    pub needle: Option<Needle>,
+    /// Field-level predicates; every predicate must match.
+    pub fields: Vec<FieldFilter>,
+}
+
+impl EventFilter {
+    /// Whether no filtering criterion is active.
+    pub fn is_empty(&self) -> bool {
+        self.range.is_none()
+            && self.kinds.is_empty()
+            && self.roles.is_empty()
+            && self.needle.is_none()
+            && self.fields.is_empty()
+    }
+}
+
+/// Compact summary of a decoded stream: counts by kind and role, activity span, gaps and
+/// leading error events.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamSummary {
+    pub total: u64,
+    pub settled: SampleIndex,
+    pub ended: bool,
+    pub first_sample: Option<SampleIndex>,
+    pub last_sample: Option<SampleIndex>,
+    pub gaps: Vec<(SampleIndex, SampleIndex)>,
+    pub by_kind: BTreeMap<String, u64>,
+    pub by_role: BTreeMap<EventRole, u64>,
+    pub error_count: u64,
+    pub sample_errors: Vec<EventRow>,
+}
+
+impl Store {
+    /// Summarizes all events held in this store, collecting up to `error_limit` leading error rows.
+    pub fn summary(&self, error_limit: usize) -> StreamSummary {
+        let mut by_kind: BTreeMap<String, u64> = BTreeMap::new();
+        let mut by_role: BTreeMap<EventRole, u64> = BTreeMap::new();
+        let mut error_count = 0u64;
+        let mut sample_errors = Vec::new();
+        let mut first_sample: Option<SampleIndex> = None;
+        let mut last_sample: Option<SampleIndex> = None;
+
+        for index in 0..self.len() {
+            let Some((start, end, kind, role)) = self.entry_meta(index) else {
+                continue;
+            };
+            first_sample = Some(first_sample.map_or(start, |cur| cur.min(start)));
+            last_sample = Some(last_sample.map_or(end, |cur| cur.max(end)));
+            *by_kind.entry(kind.to_owned()).or_insert(0) += 1;
+            *by_role.entry(role).or_insert(0) += 1;
+            if role == EventRole::Error {
+                error_count += 1;
+                if sample_errors.len() < error_limit
+                    && let Some(row) = self.row(index)
+                {
+                    sample_errors.push(row);
+                }
+            }
+        }
+
+        StreamSummary {
+            total: self.len() as u64,
+            settled: self.settled().0,
+            ended: self.ended().is_some(),
+            first_sample,
+            last_sample,
+            gaps: self.gaps().iter().map(|g| (g.start.0, g.end.0)).collect(),
+            by_kind,
+            by_role,
+            error_count,
+            sample_errors,
+        }
+    }
+
+    /// Returns a page of events matching `filter` over `scope` (already shifted into store ticks).
+    pub fn filter(
+        &self,
+        scope: Option<TickRange>,
+        filter: &EventFilter,
+        offset: usize,
+        limit: usize,
+    ) -> EventPage {
+        let mut total = 0usize;
+        let mut rows = Vec::with_capacity(limit.min(256));
+        let check_index = |index: usize, total: &mut usize, rows: &mut Vec<EventRow>| {
+            let Some((_, _, kind, role)) = self.entry_meta(index) else {
+                return;
+            };
+            if !filter.roles.is_empty() && !filter.roles.contains(&role) {
+                return;
+            }
+            if !filter.kinds.is_empty()
+                && !filter.kinds.iter().any(|k| k.eq_ignore_ascii_case(kind))
+            {
+                return;
+            }
+            if let Some(needle) = &filter.needle
+                && !self.entry_matches_needle(index, needle)
+            {
+                return;
+            }
+            let row_opt = if !filter.fields.is_empty() {
+                let Some(row) = self.row(index) else {
+                    return;
+                };
+                if !filter.fields.iter().all(|f| f.matches(&row.payload)) {
+                    return;
+                }
+                Some(row)
+            } else {
+                None
+            };
+            let matched = *total;
+            *total += 1;
+            if matched >= offset
+                && rows.len() < limit
+                && let Some(row) = row_opt.or_else(|| self.row(index))
+            {
+                rows.push(row);
+            }
+        };
+
+        match scope {
+            Some(range) => {
+                for index in self.overlapping(range) {
+                    check_index(index, &mut total, &mut rows);
+                }
+            }
+            None => {
+                for index in 0..self.len() {
+                    check_index(index, &mut total, &mut rows);
+                }
+            }
+        }
+
+        EventPage {
+            total: total as u32,
+            offset: offset.min(total) as u32,
+            rows,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use uiharu_core::{SchemaId, Tick, TickRange};
+    use uiharu_registry::{EventKind, Role};
+
+    use super::*;
+
+    fn range(start: u64, end: u64) -> TickRange {
+        TickRange::new(Tick(start), Tick(end))
+    }
+
+    #[test]
+    fn summarizes_and_filters_events_by_role_kind_and_fields() {
+        let events = vec![
+            EventKind {
+                kind: "address".into(),
+                role: Role::Address,
+                fields: vec!["address".into(), "acked".into()],
+                error_when: vec![],
+            },
+            EventKind {
+                kind: "data".into(),
+                role: Role::Data,
+                fields: vec!["byte".into()],
+                error_when: vec![],
+            },
+            EventKind {
+                kind: "error".into(),
+                role: Role::Error,
+                fields: vec!["reason".into()],
+                error_when: vec![],
+            },
+        ];
+        let mut store = Store::for_stream(SchemaId::new("i2c.events", 1), events);
+        store.push_event(
+            range(10, 20),
+            &json!({ "kind": "address", "address": 80, "acked": true }),
+        );
+        store.push_event(range(20, 30), &json!({ "kind": "data", "byte": 0x4f }));
+        store.push_event(
+            range(30, 40),
+            &json!({ "kind": "error", "reason": "nack-address" }),
+        );
+        store.push_end(Tick(50));
+
+        let summary = store.summary(5);
+        assert_eq!(summary.total, 3);
+        assert_eq!(summary.error_count, 1);
+        assert_eq!(summary.sample_errors.len(), 1);
+        assert_eq!(summary.first_sample, Some(10));
+        assert_eq!(summary.last_sample, Some(40));
+        assert_eq!(summary.by_kind.get("address"), Some(&1));
+        assert_eq!(summary.by_role.get(&EventRole::Error), Some(&1));
+
+        let filter = EventFilter {
+            fields: vec![FieldFilter {
+                field: "address".into(),
+                op: FieldOp::Eq,
+                value: json!(80),
+            }],
+            ..EventFilter::default()
+        };
+        let page = store.filter(None, &filter, 0, 10);
+        assert_eq!(page.total, 1);
+        assert_eq!(page.rows[0].kind, "address");
+
+        let err_filter = EventFilter {
+            roles: vec![EventRole::Error],
+            fields: vec![FieldFilter {
+                field: "reason".into(),
+                op: FieldOp::Contains,
+                value: json!("nack"),
+            }],
+            ..EventFilter::default()
+        };
+        let page = store.filter(None, &err_filter, 0, 10);
+        assert_eq!(page.total, 1);
+        assert_eq!(page.rows[0].index, 2);
+    }
+}

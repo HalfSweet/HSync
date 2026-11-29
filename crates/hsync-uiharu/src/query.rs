@@ -9,6 +9,7 @@ use serde::Serialize;
 use ts_rs::TS;
 use uiharu_core::{Tick, TickRange};
 
+use crate::filter::{EventFilter, StreamSummary};
 use crate::roles::RolePart;
 use crate::run::Decoder;
 use crate::search::Needle;
@@ -176,6 +177,46 @@ impl Decoder {
                     ..part
                 })
                 .collect()
+        })
+    }
+
+    /// Summary of stream `stream`, shifted to the capture's sample positions.
+    pub fn summary(&self, stream: usize, error_limit: usize) -> Option<StreamSummary> {
+        self.with_store(stream, |store, dropped| {
+            let mut summary = store.summary(error_limit);
+            summary.settled = summary.settled.saturating_sub(dropped);
+            summary.first_sample = summary.first_sample.map(|s| s.saturating_sub(dropped));
+            summary.last_sample = summary.last_sample.map(|s| s.saturating_sub(dropped));
+            for (start, end) in &mut summary.gaps {
+                *start = start.saturating_sub(dropped);
+                *end = end.saturating_sub(dropped);
+            }
+            for row in &mut summary.sample_errors {
+                shift_row(row, dropped);
+            }
+            summary
+        })
+    }
+
+    /// Paginated events of stream `stream` matching `filter`, shifted to the capture's sample
+    /// positions.
+    pub fn filter(
+        &self,
+        stream: usize,
+        filter: &EventFilter,
+        offset: usize,
+        limit: usize,
+    ) -> Option<EventPage> {
+        self.with_store(stream, |store, dropped| {
+            let scope = filter
+                .range
+                .clone()
+                .map(|range| Self::absolute(range, dropped));
+            let mut page = store.filter(scope, filter, offset, limit);
+            for row in &mut page.rows {
+                shift_row(row, dropped);
+            }
+            page
         })
     }
 }
