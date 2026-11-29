@@ -101,8 +101,8 @@ SLogic 系列逻辑分析仪的适配得到了矽速科技（Sipeed）的大力�
 
 ### 命令行与自动化（`hsync-cli`）
 
-- **独立无头命令行工具（`hsync-cli`）**，面向脚本、硬件在环测试与 AI Agent：涵盖 `doctor`、`devices`、`catalog`、声明式 `capture`（支持 `--trigger-timeout`、`--fallback-instant`、内存护栏与 `--exec` 先武装后激励协同）、L0 信号体检 `inspect`、L1/L2 `decode`（简写流水线、解码摘要、结构化 `--where` 过滤、紧凑协议视图与 NDJSON）、L3 `transitions` / Unicode `wave` / `measure`（脉宽、边沿、毛刺、跨通道延迟）、`search` 与 `export`。
-- **内置有状态 MCP 服务器（`hsync-cli mcp`）**（stdio JSON-RPC 2.0）：在多轮 Agent 会话期间保持 USB 逻辑分析仪常驻与采集数据驻留内存，提供两阶段 `capture_arm` / `capture_collect` 与自定义 `uiharu` DSL IR 模块热加载。
+- **独立无头命令行工具（`hsync-cli`）**，面向脚本、硬件在环测试与 AI Agent：涵盖 `doctor`、`devices`、`catalog`、声明式 `capture`（支持 `--trigger-timeout`、`--fallback-instant`、内存护栏、`--exec` 先武装后激励协同，以及基于 `--stop-on-error` / `--stop-on-event` / `--post-trigger` 的实时协议事件软件触发早停）、L0 信号体检 `inspect`、L1/L2 `decode`（简写流水线、解码摘要、结构化 `--where` 过滤、紧凑协议视图与 NDJSON）、L3 `transitions` / Unicode `wave` / `measure`（脉宽、边沿、毛刺、跨通道延迟）、`search`、前后对照 `diff`、声明式断言 `assert` 与 `export`。
+- **内置有状态 MCP 服务器（`hsync-cli mcp`）**（stdio JSON-RPC 2.0）：在多轮 Agent 会话期间保持 USB 逻辑分析仪常驻与采集数据驻留内存，提供两阶段 `capture_arm` / `capture_collect`、实时协议事件早停、`capture_diff`、`capture_assert` 与自定义 `uiharu` DSL IR 模块热加载。
 - **全局 `--json` 结构化输出**（统一双坐标系与可恢复错误提示），并在 [skills/hsync-cli/SKILL.md](skills/hsync-cli/SKILL.md) 提供官方 Agent Skill。参见[命令行指南（英文）](docs/cli.md)。
 
 ## 下载
