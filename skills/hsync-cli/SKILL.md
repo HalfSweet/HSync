@@ -74,3 +74,11 @@ When decoding shows framing errors, NACKs, wrong CPOL/CPHA, or glitches, inspect
 ## 4. Custom Protocols (`--ir`)
 
 If the DUT uses a proprietary protocol, compile a `uiharu` TypeScript DSL decoder to IR JSON and pass `--ir <module.json>` to `catalog`, `capture`, or `decode` (and `--save` to embed the custom module inside the `.hsync` file).
+
+## 5. Stateful MCP Mode (`hsync-cli mcp`)
+
+When connected via MCP (`hsync-cli mcp`), prefer the stateful workflow:
+
+- Call `device_open` once at the start of debugging so firmware/bitstreams stay resident across captures, and `device_close` when finished to release the USB interface.
+- For complex DUT stimulation (flashing firmware, resetting via OpenOCD, sending serial commands), use two-phase `capture_arm` → stimulate DUT → `capture_collect` instead of stuffing everything into a shell command.
+- Keep captures in memory (`captureId`) while running `capture_inspect`, `decode_set`, `decode_summary`, `decode_query`, `capture_wave`, and `capture_measure`; call `capture_save` to persist `.hsync` artifacts for human review and `capture_close` to free RAM when done.

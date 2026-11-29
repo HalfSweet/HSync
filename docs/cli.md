@@ -186,3 +186,28 @@ hsync-cli export capture.hsync -o slice.vcd --channels 0-3 --from 10ms --to 15ms
 hsync-cli export capture.dsl -o capture.hsync
 hsync-cli export capture.hsync -o raw.bin --channels 0-3
 ```
+
+### `mcp` (stateful MCP server)
+
+```sh
+hsync-cli mcp [--firmware-dir <dir>] [--demo-file <file>]
+```
+
+Starts a stateful Model Context Protocol (MCP) server over stdio JSON-RPC 2.0 (supporting protocol versions `2025-03-26` and `2024-11-05`). Unlike stateless CLI invocations, `hsync-cli mcp`:
+
+- Keeps the opened USB logic analyzer open across captures so DSLogic/PXLogic firmware and FPGA bitstreams stay loaded without re-enumerating.
+- Holds opened or captured waveforms in memory under handles (`cap-1`, `cap-2`, ...) so repeated L0/L1/L2/L3 queries avoid reloading large `.hsync` files from disk.
+- Exposes two-phase Arm-then-Act tools (`capture_arm` → stimulate DUT externally → `capture_collect` / `capture_stop`) alongside one-shot `capture`, `module_load` (hot-loading custom `uiharu` DSL IR JSON modules) and MCP resources (`hsync://skill/hsync-cli`, `hsync://docs/cli`).
+
+Example MCP client configuration (Claude Code, Cursor, Antigravity, etc.):
+
+```json
+{
+  "mcpServers": {
+    "hsync": {
+      "command": "/path/to/hsync-cli",
+      "args": ["mcp"]
+    }
+  }
+}
+```
