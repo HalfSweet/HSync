@@ -8,8 +8,8 @@ use std::sync::Arc;
 use hsync_capture::LogicCapture;
 use hsync_core::{SampleIndex, UiError};
 use hsync_uiharu::{
-    DecodeError, Decoder, EventRole, EventRow, Needle, Position, RolePart, StreamProgress,
-    StreamView, Update,
+    DecodeError, Decoder, EventFilter, EventRole, EventRow, Needle, Position, RolePart,
+    StreamProgress, StreamSummary, StreamView, Update,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -342,6 +342,47 @@ impl DecodeSet {
                 decoder.cancel();
             }
         }
+    }
+
+    /// Waits until every started decoder has finished (or failed). Only call after the capture
+    /// has finished (`Position::finishing = true`) or [`Self::cancel`] has been called.
+    pub fn wait(&self) {
+        for entry in self.entries.write().iter_mut() {
+            if let Some(decoder) = &mut entry.decoder {
+                decoder.join();
+            }
+        }
+    }
+
+    /// Summarizes stream `stream` of decoder `index`, collecting at most `error_limit` leading
+    /// error events.
+    pub fn summary(&self, index: u32, stream: u32, error_limit: usize) -> Option<StreamSummary> {
+        self.with_decoder(index, |decoder| {
+            decoder.summary(stream as usize, error_limit)
+        })
+    }
+
+    /// Returns a page of rows from stream `stream` of decoder `index` matching `filter`.
+    pub fn filter(
+        &self,
+        index: u32,
+        stream: u32,
+        filter: &EventFilter,
+        offset: u32,
+        limit: u32,
+    ) -> Option<StreamPage> {
+        self.with_decoder(index, |decoder| {
+            let stream = stream as usize;
+            let page = decoder.filter(stream, filter, offset as usize, limit as usize)?;
+            let progress = decoder.progress(stream)?;
+            Some(StreamPage {
+                total: page.total,
+                offset: page.offset,
+                rows: page.rows,
+                events: progress.events,
+                inside: None,
+            })
+        })
     }
 
     pub fn statuses(&self) -> Vec<DecoderStatus> {

@@ -41,13 +41,18 @@ pub use entry::{
 };
 pub use error::SessionError;
 pub use files::{ExportKind, ExportRequest, ExportSource, read_text, write_text};
-pub use hsync_capture::{PatternCondition, PatternLevel};
+pub use hsync_capture::{
+    AnalogProfile, BurstInterval, ChannelActivity, ChannelProfile, DEFAULT_MAX_BURSTS,
+    DEFAULT_PROFILE_EDGE_LIMIT, EdgeDeltaHit, EdgeDeltaSummary, EdgeKind, GlitchHit,
+    PatternCondition, PatternLevel, ProfileOptions, PulseDistribution, TransitionRow,
+};
 pub use hsync_fileio::{
     ImportRequest, Waveform, WaveformFormat, WaveformItem, WaveformItemKind, WaveformSummary,
     read_waveform_file,
 };
 pub use hsync_uiharu::{
-    EventRole, EventRow, LaneBlock, Position, RolePart, StreamProgress, StreamView,
+    EventFilter, EventRole, EventRow, FieldFilter, FieldOp, LaneBlock, Position, RolePart,
+    StreamProgress, StreamSummary, StreamView,
 };
 pub use instrument::{
     CaptureRequest, DeviceState, EndKind, EventSink, Instrument, LivePhase, LiveStatus,
