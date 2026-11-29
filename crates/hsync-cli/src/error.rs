@@ -1,0 +1,478 @@
+//! Machine-readable CLI errors with English messages, retryability and actionable recovery hints.
+//!
+//! Library crates (`hsync-session`, `hsync-driver`, `hsync-fileio`) emit i18n keys (`UiError`);
+//! this module translates those keys for CLI and agent callers without putting natural language
+//! into the library crates.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::process::ExitCode;
+
+use hsync_core::UiError;
+use hsync_session::SessionError;
+use serde::Serialize;
+use serde_json::Value;
+
+/// High-level exit classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// Invalid arguments, syntax, pipeline description or hardware setting (exit code 2).
+    Usage,
+    /// Operational, I/O or hardware failure (exit code 1).
+    Runtime,
+    /// Capture armed but trigger never fired within the timeout (exit code 3).
+    TriggerTimeout,
+}
+
+impl ErrorKind {
+    /// Exit code returned to the calling shell or agent.
+    pub fn exit_code(self) -> ExitCode {
+        match self {
+            Self::Runtime => ExitCode::from(1),
+            Self::Usage => ExitCode::from(2),
+            Self::TriggerTimeout => ExitCode::from(3),
+        }
+    }
+}
+
+/// Structured error rendered either as readable stderr text or as JSON (`--json`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliError {
+    #[serde(skip)]
+    pub kind: ErrorKind,
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, Value>,
+    pub retryable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+impl CliError {
+    /// Usage or argument error (exit code 2).
+    pub fn usage(message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Usage,
+            code: "cli.usage".into(),
+            message: message.into(),
+            params: BTreeMap::new(),
+            retryable: false,
+            hint: None,
+        }
+    }
+
+    /// Configuration / validation error with a specific machine code and recovery hint.
+    pub fn config(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        hint: impl Into<Option<String>>,
+    ) -> Self {
+        Self {
+            kind: ErrorKind::Usage,
+            code: code.into(),
+            message: message.into(),
+            params: BTreeMap::new(),
+            retryable: false,
+            hint: hint.into(),
+        }
+    }
+
+    /// Runtime / I/O / operational error (exit code 1).
+    pub fn runtime(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        retryable: bool,
+        hint: impl Into<Option<String>>,
+    ) -> Self {
+        Self {
+            kind: ErrorKind::Runtime,
+            code: code.into(),
+            message: message.into(),
+            params: BTreeMap::new(),
+            retryable,
+            hint: hint.into(),
+        }
+    }
+
+    /// Trigger timeout error (exit code 3).
+    pub fn trigger_timeout(timeout_ms: u64, hint: impl Into<Option<String>>) -> Self {
+        let mut params = BTreeMap::new();
+        params.insert("timeoutMs".into(), Value::from(timeout_ms));
+        Self {
+            kind: ErrorKind::TriggerTimeout,
+            code: "cli.triggerTimeout".into(),
+            message: format!("trigger did not fire within {timeout_ms} ms"),
+            params,
+            retryable: true,
+            hint: hint.into(),
+        }
+    }
+
+    /// Translates a [`UiError`] into a [`CliError`] with English text and recovery guidance.
+    pub fn from_ui_error(error: &UiError) -> Self {
+        let (kind, template, retryable, hint) = describe_ui_code(&error.code);
+        let message = interpolate(template, &error.params);
+        let hint = hint.map(|h| interpolate(h, &error.params));
+        Self {
+            kind,
+            code: error.code.clone(),
+            message,
+            params: error.params.clone(),
+            retryable,
+            hint,
+        }
+    }
+
+    /// Emits this error to stderr, as JSON when `json` is true.
+    pub fn print(&self, json: bool) {
+        if json {
+            let envelope = serde_json::json!({ "error": self });
+            eprintln!("{envelope}");
+        } else {
+            eprintln!("error [{}]: {}", self.code, self.message);
+            if let Some(hint) = &self.hint {
+                eprintln!("hint: {hint}");
+            }
+        }
+    }
+}
+
+impl fmt::Display for CliError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[{}] {}", self.code, self.message)
+    }
+}
+
+impl From<SessionError> for CliError {
+    fn from(error: SessionError) -> Self {
+        let ui = UiError::from(&error);
+        Self::from_ui_error(&ui)
+    }
+}
+
+impl From<std::io::Error> for CliError {
+    fn from(error: std::io::Error) -> Self {
+        Self::runtime("error.file.io", format!("I/O error: {error}"), false, None)
+    }
+}
+
+fn interpolate(template: &str, params: &BTreeMap<String, Value>) -> String {
+    let mut out = template.to_owned();
+    for (key, value) in params {
+        let placeholder = format!("{{{key}}}");
+        let text = match value {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        out = out.replace(&placeholder, &text);
+    }
+    out
+}
+
+fn describe_ui_code(code: &str) -> (ErrorKind, &'static str, bool, Option<&'static str>) {
+    match code {
+        "error.session.noCapture" => (
+            ErrorKind::Usage,
+            "No capture is open",
+            false,
+            Some("Provide a capture file path (.hsync, .dsl, .vcd, .fst, .ghw)."),
+        ),
+        "error.session.staleCapture" => {
+            (ErrorKind::Runtime, "The capture was replaced", true, None)
+        }
+        "error.session.unknownChannel" => (
+            ErrorKind::Usage,
+            "The capture has no channel {channel}",
+            false,
+            Some("Run `hsync-cli inspect <file>` to list available channel indices and names."),
+        ),
+        "error.session.invalidRange" => (
+            ErrorKind::Usage,
+            "Invalid sample range",
+            false,
+            Some("Ensure --from is less than --to and within the capture bounds."),
+        ),
+        "error.session.noDevice" => (
+            ErrorKind::Runtime,
+            "No device is open",
+            false,
+            Some("Run `hsync-cli devices` to list connected logic analyzers or use --demo."),
+        ),
+        "error.session.unknownDevice" => (
+            ErrorKind::Usage,
+            "Device {id} was not found",
+            false,
+            Some("Run `hsync-cli devices` to inspect current device IDs, or pass --demo."),
+        ),
+        "error.session.busy" => (
+            ErrorKind::Runtime,
+            "A capture is already running",
+            true,
+            Some("Wait for the active capture to finish or stop it first."),
+        ),
+        "error.session.nothingToExport" => (
+            ErrorKind::Usage,
+            "No channel matched the export request",
+            false,
+            Some("Verify --channels against `hsync-cli inspect <file>`."),
+        ),
+        "error.device.usb" => (
+            ErrorKind::Runtime,
+            "USB communication failed: {detail}",
+            true,
+            Some(
+                "Check USB cable/permissions (`hsync-cli doctor`). On Linux, ensure udev rules grant access; on Windows, ensure WinUSB is installed.",
+            ),
+        ),
+        "error.device.usbMemory" => (
+            ErrorKind::Runtime,
+            "Not enough memory for USB transfers",
+            true,
+            Some(
+                "On Linux, raise /sys/module/usbcore/parameters/usbfs_memory_mb (e.g. 256 or 1024), or lower sample rate/duration.",
+            ),
+        ),
+        "error.device.firmwareMissing" => (
+            ErrorKind::Runtime,
+            "Firmware file {file} is missing",
+            false,
+            Some(
+                "Pass --firmware-dir <dir> or set HSYNC_FIRMWARE_DIR to the folder containing HSync device firmware. Run `hsync-cli doctor` to check.",
+            ),
+        ),
+        "error.device.firmwareIncompatible" => (
+            ErrorKind::Runtime,
+            "Incompatible device firmware ({version})",
+            false,
+            Some("Update the analyzer firmware using the vendor's tool."),
+        ),
+        "error.device.restarting" => (
+            ErrorKind::Runtime,
+            "The device is restarting after firmware upload",
+            true,
+            Some("Retry the command in a few seconds once USB re-enumeration finishes."),
+        ),
+        "error.device.firmwareUpdate" => (
+            ErrorKind::Runtime,
+            "Update the device firmware with {tool} first",
+            false,
+            None,
+        ),
+        "error.device.fault" => (
+            ErrorKind::Runtime,
+            "The device reported a hardware fault",
+            true,
+            Some("Unplug the logic analyzer, plug it back in, and retry."),
+        ),
+        "error.device.busy" => (
+            ErrorKind::Runtime,
+            "Another program is using the USB device",
+            true,
+            Some(
+                "Close HSync GUI, DSView, PulseView, or any other process holding the logic analyzer, then retry.",
+            ),
+        ),
+        "error.device.noDriver" => (
+            ErrorKind::Runtime,
+            "No usable USB driver for the device",
+            false,
+            Some("On Windows, install the WinUSB driver for the device using Zadig."),
+        ),
+        "error.device.timeout" => (
+            ErrorKind::Runtime,
+            "The device did not respond in time: {detail}",
+            true,
+            Some("Check the USB connection and retry; if the device is stuck, replug it."),
+        ),
+        "error.device.protocol" => (
+            ErrorKind::Runtime,
+            "Unexpected response from device: {detail}",
+            true,
+            Some("Check USB cable quality and firmware version (`hsync-cli doctor`)."),
+        ),
+        "error.device.invalidRequest" => (
+            ErrorKind::Usage,
+            "The device rejected this setting: {detail}",
+            false,
+            Some(
+                "Run `hsync-cli devices info <id>` to inspect allowed rate tiers, channels and option ranges.",
+            ),
+        ),
+        "error.device.unsupported" => (
+            ErrorKind::Usage,
+            "This device is not supported by HSync",
+            false,
+            None,
+        ),
+        "error.device.overflow" => (
+            ErrorKind::Runtime,
+            "USB bandwidth exceeded during capture (overflow)",
+            true,
+            Some(
+                "Lower --rate, enable fewer --channels, switch to --mode buffer (if supported), or use a faster USB 3 port.",
+            ),
+        ),
+        "error.device.memoryFull" => (
+            ErrorKind::Runtime,
+            "Captured data exceeded device hardware memory",
+            true,
+            Some(
+                "Reduce --duration/--samples, enable RLE (--option rle=true), or switch to --mode stream.",
+            ),
+        ),
+        "error.device.rleOverrun" => (
+            ErrorKind::Runtime,
+            "Signals changed too quickly for RLE compression",
+            true,
+            Some("Reduce --duration/--samples to fit hardware memory, or switch to --mode stream."),
+        ),
+        "error.device.detached" | "error.device.lost" => (
+            ErrorKind::Runtime,
+            "The logic analyzer was disconnected during capture",
+            true,
+            Some("Check the USB cable and run `hsync-cli devices`."),
+        ),
+        "error.device.slogic.samplerate" => (
+            ErrorKind::Usage,
+            "Requested sample rate is unavailable for the enabled channels and USB link speed",
+            false,
+            Some(
+                "Run `hsync-cli devices info <id>` to check rate tiers (fewer low channels allow higher rates).",
+            ),
+        ),
+        "error.device.slogic.sampleLimit" => (
+            ErrorKind::Usage,
+            "Sample limit must be between {min} and {max} in steps of {step}",
+            false,
+            None,
+        ),
+        "error.device.slogic.threshold" => (
+            ErrorKind::Usage,
+            "SLogic threshold voltage must be between 0 and 6 V",
+            false,
+            None,
+        ),
+        "error.device.slogic.noChannels" => (
+            ErrorKind::Usage,
+            "Enable at least one channel before capturing",
+            false,
+            None,
+        ),
+        "error.device.slogic.triggerType" => (
+            ErrorKind::Usage,
+            "SLogic supports simple edge and level triggers only",
+            false,
+            Some("Use --trigger CH=R|F|C|1|0 instead of --trigger-json."),
+        ),
+        "error.device.slogic.triggerChannel" => (
+            ErrorKind::Usage,
+            "Trigger channel {channel} does not exist on this SLogic device",
+            false,
+            None,
+        ),
+        "error.file.io" => (
+            ErrorKind::Runtime,
+            "File access failed: {detail}",
+            false,
+            None,
+        ),
+        "error.file.notCapture" => (
+            ErrorKind::Usage,
+            "File is not a recognized HSync (.hsync) or DSView (.dsl) capture",
+            false,
+            Some("Supported input formats: .hsync, .dsl, .vcd, .fst, .ghw."),
+        ),
+        "error.file.corrupt" => (
+            ErrorKind::Runtime,
+            "Capture file is damaged or malformed: {detail}",
+            false,
+            None,
+        ),
+        "error.file.unsupportedVersion" => (
+            ErrorKind::Usage,
+            "Unsupported capture file version {version}",
+            false,
+            None,
+        ),
+        "error.file.unsupportedMode" => (
+            ErrorKind::Usage,
+            "Oscilloscope (DSO) and DAQ captures are not supported",
+            false,
+            None,
+        ),
+        "error.file.notWaveform" => (
+            ErrorKind::Usage,
+            "File is not a valid VCD, FST, or GHW waveform",
+            false,
+            None,
+        ),
+        "error.file.waveform" => (
+            ErrorKind::Runtime,
+            "Failed to read waveform file: {detail}",
+            false,
+            None,
+        ),
+        "error.file.emptyWaveform" => (
+            ErrorKind::Usage,
+            "Waveform file contains no samples",
+            false,
+            None,
+        ),
+        "error.file.noSignal" => (
+            ErrorKind::Usage,
+            "No waveform signals selected for import",
+            false,
+            None,
+        ),
+        "error.file.tooManyChannels" => (
+            ErrorKind::Usage,
+            "Too many channels ({count}); maximum supported is {limit}",
+            false,
+            Some("Pass --channels to import a subset of signals."),
+        ),
+        "error.decode.missingChannels" => (
+            ErrorKind::Usage,
+            "Decoder requires channel(s) not present in capture: {channels}",
+            false,
+            Some(
+                "Check channel indices with `hsync-cli inspect <file>` and map channels explicitly in --decoder.",
+            ),
+        ),
+        "error.decode.invalid" => (
+            ErrorKind::Usage,
+            "Invalid decoder pipeline: {detail}",
+            false,
+            Some(
+                "Run `hsync-cli catalog show <protocol>` to inspect valid configuration fields and port names.",
+            ),
+        ),
+        "error.decode.failed" => (ErrorKind::Runtime, "Decoder failed: {detail}", false, None),
+        "error.decode.module" => (
+            ErrorKind::Usage,
+            "Failed to load decoder IR module {path}: {detail}",
+            false,
+            Some("Ensure the file is valid uiharu IR JSON compiled from the TypeScript DSL."),
+        ),
+        _ => (ErrorKind::Runtime, "Operation failed ({code})", false, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translates_ui_error_with_params_and_hint() {
+        let ui = UiError::new("error.device.firmwareMissing").with("file", "DSLogicU2Pro16.bin");
+        let err = CliError::from_ui_error(&ui);
+        assert_eq!(err.code, "error.device.firmwareMissing");
+        assert!(err.message.contains("DSLogicU2Pro16.bin"));
+        assert!(
+            err.hint
+                .as_deref()
+                .is_some_and(|h| h.contains("HSYNC_FIRMWARE_DIR"))
+        );
+    }
+}

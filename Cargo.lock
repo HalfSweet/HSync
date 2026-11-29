@@ -1631,6 +1631,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "hsync-cli"
+version = "0.2.9"
+dependencies = [
+ "crossbeam-channel",
+ "hsync-atklogic",
+ "hsync-capture",
+ "hsync-core",
+ "hsync-demo",
+ "hsync-driver",
+ "hsync-dslogic",
+ "hsync-fileio",
+ "hsync-pxlogic",
+ "hsync-session",
+ "hsync-slogic",
+ "hsync-uiharu",
+ "indexmap 2.14.2",
+ "log",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "uiharu-registry",
+]
+
+[[package]]
 name = "hsync-core"
 version = "0.2.9"
 dependencies = [
