@@ -37,9 +37,9 @@ use crate::units::{
 };
 
 /// Default memory guardrail (512 MiB) so an agent cannot accidentally allocate gigabytes.
-const DEFAULT_MAX_MEMORY: u64 = 512 * 1024 * 1024;
-const DEFAULT_TRIGGER_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
+pub const DEFAULT_MAX_MEMORY: u64 = 512 * 1024 * 1024;
+pub const DEFAULT_TRIGGER_TIMEOUT: Duration = Duration::from_secs(10);
+pub const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 const EXEC_OUTPUT_CAP: usize = 4096;
 
 pub const FLAGS: &[&str] = &[
@@ -115,12 +115,25 @@ struct DryRunReport {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecResult {
-    command: String,
-    exit_code: Option<i32>,
-    success: bool,
-    stdout: String,
-    stderr: String,
-    truncated: bool,
+    pub command: String,
+    pub exit_code: Option<i32>,
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+}
+
+/// Declarative device configuration parameters shared by the CLI and MCP server.
+#[derive(Debug, Default, Clone)]
+pub struct DeviceConfigInput {
+    pub mode: Option<String>,
+    pub analog: Option<String>,
+    pub channels: Option<String>,
+    pub rate: Option<String>,
+    pub samples: Option<String>,
+    pub duration: Option<String>,
+    pub threshold: Option<String>,
+    pub options: Vec<(String, String)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -646,14 +659,49 @@ fn parse_name_bindings(raw_names: &[&str]) -> Result<BTreeMap<ChannelIndex, Stri
 
 fn apply_declarative_config(
     instrument: &mut Instrument,
-    mut state: DeviceState,
+    state: DeviceState,
     args: &Args,
     names: &BTreeMap<ChannelIndex, String>,
 ) -> Result<DeviceState, CliError> {
-    let raw_options = parse_raw_options(&args.values("option"))?;
+    let mut options = Vec::new();
+    for raw in args.values("option") {
+        let (k, v) = raw.split_once('=').ok_or_else(|| {
+            CliError::usage(format!("invalid --option '{raw}': expected key=value"))
+        })?;
+        options.push((k.trim().to_owned(), v.trim().to_owned()));
+    }
+    configure_device(
+        instrument,
+        state,
+        &DeviceConfigInput {
+            mode: args.value("mode").map(str::to_owned),
+            analog: args.value("analog").map(str::to_owned),
+            channels: args.value("channels").map(str::to_owned),
+            rate: args.value("rate").map(str::to_owned),
+            samples: args.value("samples").map(str::to_owned),
+            duration: args.value("duration").map(str::to_owned),
+            threshold: args.value("threshold").map(str::to_owned),
+            options,
+        },
+        names,
+    )
+}
+
+/// Applies declarative hardware/demo settings in dependency order (mode -> early options ->
+/// analog -> channels & rate tiers -> sample rate -> sample limit -> threshold -> extra options).
+pub fn configure_device(
+    instrument: &mut Instrument,
+    mut state: DeviceState,
+    input: &DeviceConfigInput,
+    names: &BTreeMap<ChannelIndex, String>,
+) -> Result<DeviceState, CliError> {
+    let mut raw_options = Vec::with_capacity(input.options.len());
+    for (k, v) in &input.options {
+        raw_options.push((parse_option_key(k)?, v.clone()));
+    }
 
     // 1. Operation mode first (changes available rate tiers, depth, and triggers).
-    if let Some(mode) = args.value("mode") {
+    if let Some(mode) = input.mode.as_deref() {
         state = set_choice_option(instrument, &state, OptionKey::OperationMode, mode)?;
     }
 
@@ -668,7 +716,7 @@ fn apply_declarative_config(
     }
 
     // 3. Analog inputs (e.g. SLogic32U3 ADC modules).
-    if let Some(analog_raw) = args.value("analog") {
+    if let Some(analog_raw) = input.analog.as_deref() {
         let requested = parse_analog_list(analog_raw)?;
         for input in state.analog_inputs.clone() {
             let want = requested.contains(&input.index);
@@ -679,11 +727,11 @@ fn apply_declarative_config(
     }
 
     // 4. Channels + Rate tier resolution.
-    let requested_channels = match args.value("channels") {
+    let requested_channels = match input.channels.as_deref() {
         Some(raw) => Some(parse_channel_list(raw, names)?),
         None => None,
     };
-    let requested_rate = match args.value("rate") {
+    let requested_rate = match input.rate.as_deref() {
         Some(raw) => Some(parse_frequency_hz(raw)?),
         None => None,
     };
@@ -774,9 +822,9 @@ fn apply_declarative_config(
 
     // 6. Sample limit from --samples or --duration.
     let effective_rate = current_integer_option(&state, OptionKey::Samplerate).unwrap_or(0);
-    let requested_samples = if let Some(raw) = args.value("samples") {
+    let requested_samples = if let Some(raw) = input.samples.as_deref() {
         Some(parse_count(raw)?)
-    } else if let Some(raw) = args.value("duration") {
+    } else if let Some(raw) = input.duration.as_deref() {
         if effective_rate == 0 {
             return Err(CliError::usage(
                 "--duration requires a non-zero sample rate; pass --samples instead",
@@ -798,7 +846,7 @@ fn apply_declarative_config(
     }
 
     // 7. Threshold voltage.
-    if let Some(raw) = args.value("threshold") {
+    if let Some(raw) = input.threshold.as_deref() {
         let volts: f64 = raw
             .trim()
             .trim_end_matches(['v', 'V'])
@@ -862,7 +910,7 @@ fn apply_declarative_config(
     Ok(state)
 }
 
-fn align_sample_limit(state: &DeviceState, samples: u64) -> u64 {
+pub fn align_sample_limit(state: &DeviceState, samples: u64) -> u64 {
     if let Some(opt) = state
         .options
         .iter()
@@ -943,18 +991,6 @@ fn parse_analog_list(raw: &str) -> Result<Vec<ChannelIndex>, CliError> {
         if !out.contains(&full) {
             out.push(full);
         }
-    }
-    Ok(out)
-}
-
-fn parse_raw_options(raw_list: &[&str]) -> Result<Vec<(OptionKey, String)>, CliError> {
-    let mut out = Vec::new();
-    for raw in raw_list {
-        let (k, v) = raw.split_once('=').ok_or_else(|| {
-            CliError::usage(format!("invalid --option '{raw}': expected key=value"))
-        })?;
-        let key = parse_option_key(k.trim())?;
-        out.push((key, v.trim().to_owned()));
     }
     Ok(out)
 }
@@ -1073,7 +1109,7 @@ fn set_parsed_option(
     instrument.set_option(key, &val).map_err(Into::into)
 }
 
-fn current_integer_option(state: &DeviceState, key: OptionKey) -> Option<u64> {
+pub fn current_integer_option(state: &DeviceState, key: OptionKey) -> Option<u64> {
     state
         .options
         .iter()
@@ -1081,7 +1117,7 @@ fn current_integer_option(state: &DeviceState, key: OptionKey) -> Option<u64> {
         .and_then(|o| o.value.as_integer())
 }
 
-fn current_choice_option(state: &DeviceState, key: OptionKey) -> Option<String> {
+pub fn current_choice_option(state: &DeviceState, key: OptionKey) -> Option<String> {
     state
         .options
         .iter()
@@ -1089,7 +1125,7 @@ fn current_choice_option(state: &DeviceState, key: OptionKey) -> Option<String> 
         .and_then(|o| o.value.as_choice().map(str::to_owned))
 }
 
-fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channels: usize) -> u64 {
+pub fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channels: usize) -> u64 {
     let logic_bytes = samples.div_ceil(8).saturating_mul(logic_channels as u64);
     let analog_bytes = samples
         .saturating_mul(2)
@@ -1156,7 +1192,7 @@ fn parse_threshold_choice_volts(id: &str) -> Option<f64> {
     lower.trim_end_matches('v').parse::<f64>().ok()
 }
 
-fn spawn_exec(command: String) -> ExecHandle {
+pub fn spawn_exec(command: String) -> ExecHandle {
     let kill_flag = Arc::new(AtomicBool::new(false));
     let flag_bg = Arc::clone(&kill_flag);
     let thread = std::thread::spawn(move || {
@@ -1251,7 +1287,7 @@ fn truncate_utf8(bytes: &[u8], cap: usize) -> (String, bool) {
     }
 }
 
-fn take_fallback_snapshot(
+pub fn take_fallback_snapshot(
     instrument: &mut Instrument,
     workspace: &mut Workspace,
     state: &DeviceState,

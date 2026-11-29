@@ -467,7 +467,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-fn parse_delta_spec(
+pub fn parse_delta_spec(
     raw: &str,
     names: &BTreeMap<ChannelIndex, String>,
 ) -> Result<(ChannelIndex, EdgeKind, ChannelIndex, EdgeKind), CliError> {

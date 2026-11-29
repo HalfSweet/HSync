@@ -18,19 +18,19 @@ hsync-cli doctor [--json] [--firmware-dir <dir>] [--demo-file <file>]
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DoctorReport {
-    version: &'static str,
-    platform: &'static str,
-    firmware_dir: Option<String>,
-    demo_file: Option<String>,
-    firmware: FirmwareReadiness,
-    builtin_decoders: usize,
-    devices: Vec<DeviceSummary>,
-    notes: Vec<String>,
+pub struct DoctorReport {
+    pub version: &'static str,
+    pub platform: &'static str,
+    pub firmware_dir: Option<String>,
+    pub demo_file: Option<String>,
+    pub firmware: FirmwareReadiness,
+    pub builtin_decoders: usize,
+    pub devices: Vec<DeviceSummary>,
+    pub notes: Vec<String>,
 }
 
-pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliError> {
-    args.only(&[])?;
+/// Builds a full environment and hardware readiness report.
+pub fn build_report(resources: &Resources) -> DoctorReport {
     let mut instrument = Instrument::new(resources.device_manager());
     let devices = instrument.scan();
     let readiness = resources.readiness();
@@ -84,7 +84,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         }
     }
 
-    let report = DoctorReport {
+    DoctorReport {
         version: env!("CARGO_PKG_VERSION"),
         platform: std::env::consts::OS,
         firmware_dir: resources
@@ -99,7 +99,12 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         builtin_decoders,
         devices,
         notes,
-    };
+    }
+}
+
+pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliError> {
+    args.only(&[])?;
+    let report = build_report(resources);
 
     if json {
         println!(

@@ -678,7 +678,7 @@ fn build_event_filter(args: &Args, summary: &CaptureSummary) -> Result<EventFilt
     })
 }
 
-fn parse_role(raw: &str) -> Result<EventRole, CliError> {
+pub fn parse_role(raw: &str) -> Result<EventRole, CliError> {
     match raw.trim().to_lowercase().as_str() {
         "framing" => Ok(EventRole::Framing),
         "address" => Ok(EventRole::Address),
