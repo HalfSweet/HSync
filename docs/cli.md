@@ -1,0 +1,188 @@
+# HSync CLI (`hsync-cli`)
+
+`hsync-cli` is the standalone command-line interface for HSync logic analyzers, capture files and protocol decoding. It shares the hardware drivers, file formats and `uiharu` decode engine of the desktop app, and is designed for both interactive scripting and AI coding/hardware agents.
+
+> Note: [`uiharu-cli`](../uiharu/README.md) remains the independent Apache-2.0 decoder CLI for raw interleaved binary files. `hsync-cli` covers hardware acquisition, `.hsync`/`.dsl`/VCD/FST/GHW files, signal profiling, timing analysis and structured agent workflows.
+
+## Building
+
+Prepare generated DSL sources first, then build `hsync-cli`:
+
+```sh
+pnpm dsl:generate
+cargo build --release -p hsync-cli
+```
+
+The binary is written to `target/release/hsync-cli`.
+
+## Resource discovery (firmware & demo capture)
+
+DSLogic and PXLogic devices require host-side firmware and FPGA bitstreams (`src-tauri/resources/firmware/`). `hsync-cli` searches for them in order:
+
+1. `--firmware-dir <dir>`
+2. `HSYNC_FIRMWARE_DIR` environment variable
+3. Next to the binary (`./firmware`, `../Resources/firmware`, `../lib/HSync/firmware`, `../share/hsync/firmware`)
+4. Standard installed desktop locations (`/Applications/HSync.app/Contents/Resources/firmware`, `/usr/lib/HSync/firmware`, `%LOCALAPPDATA%\HSync\firmware`)
+5. The repository's `src-tauri/resources/firmware` in source checkouts
+
+Run `hsync-cli doctor` to verify firmware readiness, USB devices and OS permissions.
+
+## Global options & exit codes
+
+Every subcommand accepts:
+
+- `--json`: emit structured JSON on stdout (and structured error objects on stderr with `code`, `message`, `retryable` and `hint`)
+- `--firmware-dir <dir>`: override firmware directory
+- `--demo-file <file>`: override bundled `protocol.dsl` demo capture
+- `-h` / `--help`: show help for the CLI or a specific subcommand
+
+Exit codes:
+
+| Code | Meaning                                                                                        |
+| ---- | ---------------------------------------------------------------------------------------------- |
+| `0`  | Success                                                                                        |
+| `1`  | Operational, hardware, USB or I/O error                                                        |
+| `2`  | Invalid arguments, unsupported device configuration, memory limit or pipeline validation error |
+| `3`  | Trigger timed out before firing (`cli.triggerTimeout`)                                         |
+
+## Time, frequency & position syntax
+
+- **Frequencies**: `25MHz`, `400kHz`, `1.4GHz`, `115200`
+- **Durations**: `50ns`, `250us`, `250µs`, `100ms`, `2s`
+- **Counts**: `4096`, `250k`, `2.5M`
+- **Byte limits**: `512M`, `2G`, `256MiB`
+- **Positions (`--from` / `--to` / `--pulse`)**:
+  - `@12000` or `12000`: sample index
+  - `12.5ms`, `500us`: absolute time from sample 0
+  - `t`, `t+500us`, `t-100us`, `t+@64`: relative to `triggerSample`
+  - `start`, `end`: start or end of capture
+- **Channels**: `0-7`, `D0,D1,D4-D7`, or capture channel names (`SCL,SDA`)
+
+All JSON outputs include dual-coordinate timestamps (`{ "sample", "timeNs", "relTriggerNs" }`) so callers do not need to convert sample indices manually.
+
+## Commands
+
+### `doctor`
+
+```sh
+hsync-cli doctor [--json]
+```
+
+Checks connected USB devices, per-family firmware readiness (`DSLogic`, `PXLogic`, `ATK-Logic`, `SLogic`, `Demo`), demo file path, built-in decoder count and OS USB permission tips.
+
+### `devices`
+
+```sh
+hsync-cli devices [--json]
+hsync-cli devices info <device-id> [--json]
+```
+
+Lists connected analyzers (plus `virtual-demo`) or opens one device to inspect its options, rate tiers, hardware depth, trigger capabilities and analog inputs.
+
+### `catalog`
+
+```sh
+hsync-cli catalog [--category bus|line|device] [--search <kw>] [--input <schema>] [--ir <file>] [--json]
+hsync-cli catalog show <protocol> [--ir <file>] [--json]
+```
+
+Lists available protocol decoders or displays a protocol's full port schema, configuration fields (types, defaults, bounds, enums), event kinds, compatible upstream/downstream decoders and a shorthand usage example.
+
+### `capture`
+
+```sh
+hsync-cli capture [options]
+```
+
+Declarative capture from hardware or `--demo`:
+
+```sh
+# Dry-run settings and memory estimate before capturing
+hsync-cli capture --demo --rate 25MHz --duration 50ms --channels 0-7 --dry-run --json
+
+# Arm-then-act: arm hardware trigger, run DUT stimulus command once armed, save .hsync and inspect
+hsync-cli capture --channels 0-3 --name 0=CLK --name 1=CS --name 2=MOSI --name 3=MISO \
+  --rate 25MHz --duration 100ms --trigger CS=F --trigger-timeout 5s \
+  --exec "python trigger_dut.py" \
+  --decoder 'spi(clk=CLK,cs=CS,mosi=MOSI,miso=MISO,mode=0) | spi-nor' \
+  --inspect -o run.hsync --json
+
+# Trigger timeout with idle-level fallback snapshot
+hsync-cli capture --trigger D0=R --trigger-timeout 3s --fallback-instant --json
+```
+
+Key behaviors:
+
+- Resolves `OperationMode`, `RateTier` / `ChannelMode`, enabled channels, sample rate, sample limit and threshold voltage in dependency order.
+- Enforces `--max-memory` (default `512M`) before starting acquisition.
+- Distinguishes trigger timeout (exit code `3`) from hardware/runtime errors (exit code `1`).
+
+### `inspect` (L0 signal triage)
+
+```sh
+hsync-cli inspect <file> [--channels <list>] [--from <pos>] [--to <pos>] [--burst-gap <span>] [--json]
+```
+
+Fast per-channel profile over `.hsync`, `.dsl`, `.vcd`, `.fst` or `.ghw`: activity state (`constantLow`, `constantHigh`, `active`), rising/falling edge counts, duty cycle, pulse width & period distributions, estimated clock frequency, suggested standard UART baud rates, activity burst intervals, analog voltage ranges and heuristic hints.
+
+### `decode` (L1 summary & L2 filtered views)
+
+```sh
+hsync-cli decode <file> [options]
+```
+
+Shorthand pipelines automatically wire ports from the `uiharu` catalog and resolve channel names:
+
+```sh
+# L1 summary only (counts by kind/role + leading errors)
+hsync-cli decode capture.hsync --decoder 'i2c(scl=SCL,sda=SDA)' --view summary --json
+
+# L2 compact protocol transcript (default view, bounded by --limit)
+hsync-cli decode capture.hsync --decoder 'spi(clk=0,cs=1,mosi=2,miso=3,mode=0) | spi-nor' --limit 50
+
+# Structured field filtering & error-only inspection
+hsync-cli decode capture.hsync --errors-only --view rows --limit 20 --json
+hsync-cli decode capture.hsync --where 'address=0x50' --from 10ms --to 20ms --view rows --json
+
+# Streaming NDJSON (bounded by --limit unless --all is passed)
+hsync-cli decode capture.hsync --view ndjson --all > events.ndjson
+
+# Load custom compiled uiharu DSL IR and persist attached decoders into .hsync
+hsync-cli decode capture.hsync --ir my_proto.json --decoder 'my-proto(line=0)' --save decoded.hsync
+```
+
+`--where` supports `=`, `==`, `!=`, `>`, `>=`, `<`, `<=` and `~=` (case-insensitive substring match), with dot-separated paths and hex/binary/boolean/numeric literals.
+
+### `transitions` & `wave` (L3 raw waveform inspection)
+
+```sh
+# Lossless edge transition table
+hsync-cli transitions capture.hsync --channels 0,1 --from t-10us --to t+50us --limit 100 --json
+
+# Compact Unicode timing diagram
+hsync-cli wave capture.hsync --channels 0-3 --from t-10us --to t+50us --width 80
+```
+
+### `measure` (L3 precision timing)
+
+```sh
+hsync-cli measure capture.hsync --pulse D0@1.5ms --json
+hsync-cli measure capture.hsync --edges --channels 0-3 --from 0 --to 10ms --json
+hsync-cli measure capture.hsync --glitches D0 --max-width 200ns --limit 50 --json
+hsync-cli measure capture.hsync --delta CS:fall..CLK:rise --max-delta 50us --json
+```
+
+### `search`
+
+```sh
+hsync-cli search capture.hsync --pattern 'D0=R D1=1' --limit 20 --json
+hsync-cli search capture.hsync --query '0x4F 0x32' --decoder 'i2c(scl=0,sda=1)' --json
+```
+
+### `export`
+
+```sh
+hsync-cli export capture.hsync -o slice.vcd --channels 0-3 --from 10ms --to 15ms
+hsync-cli export capture.dsl -o capture.hsync
+hsync-cli export capture.hsync -o raw.bin --channels 0-3
+```
