@@ -279,6 +279,37 @@ pub fn tools_list() -> Vec<Value> {
                 }
             }),
         ),
+        tool(
+            "capture_diff",
+            "Compare two in-memory captures (beforeCaptureId vs afterCaptureId) across signal metrics (activity, edges, frequency) and decoded transcripts (first divergence).",
+            json!({
+                "type": "object",
+                "required": ["beforeCaptureId", "afterCaptureId"],
+                "properties": {
+                    "beforeCaptureId": { "type": "string", "description": "Baseline captureId." },
+                    "afterCaptureId": { "type": "string", "description": "Comparison captureId." },
+                    "channels": { "type": "string", "description": "Optional channel subset." },
+                    "streams": { "type": "array", "items": { "type": "string" }, "description": "Optional exposed stream filter." },
+                    "context": { "type": "integer", "minimum": 0, "description": "Context transcript lines before first divergence (default 2)." }
+                }
+            }),
+        ),
+        tool(
+            "capture_assert",
+            "Evaluate declarative assertions (noErrors, minEvents, maxEvents, expectEvent, forbidEvent, frequencyRange, channelActivity, noGlitches, deltaBound) against an in-memory capture.",
+            json!({
+                "type": "object",
+                "required": ["assertions"],
+                "properties": {
+                    "captureId": { "type": "string", "description": "Capture handle (defaults to active capture)." },
+                    "assertions": {
+                        "type": "array",
+                        "description": "Array of AssertionSpec objects (tagged by 'kind').",
+                        "items": { "type": "object" }
+                    }
+                }
+            }),
+        ),
     ]
 }
 
@@ -384,6 +415,30 @@ fn capture_schema(include_one_shot: bool) -> Value {
         props.insert(
             "inspect".into(),
             json!({ "type": "boolean", "description": "Include L0 inspect profile in response." }),
+        );
+        props.insert(
+            "stopOnError".into(),
+            json!({ "type": "boolean", "description": "Software protocol trigger: stop live capture once any decoder reports an error." }),
+        );
+        props.insert(
+            "stopOnEvent".into(),
+            json!({ "type": "string", "description": "Software protocol trigger: stop live capture once a decoded event matches this query." }),
+        );
+        props.insert(
+            "stopWhere".into(),
+            json!({ "type": "array", "items": { "type": "string" }, "description": "Structured field filters for software protocol trigger (e.g. 'address=0x62')." }),
+        );
+        props.insert(
+            "stopAfterEvents".into(),
+            json!({ "type": "integer", "minimum": 1, "description": "Stop live capture once a matching decoded stream reaches N events." }),
+        );
+        props.insert(
+            "stopStream".into(),
+            json!({ "type": "string", "description": "Restrict software protocol trigger to this exposed stream." }),
+        );
+        props.insert(
+            "postTrigger".into(),
+            json!({ "type": "string", "description": "Trailing capture duration after protocol trigger hits (e.g. '5ms')." }),
         );
     }
     json!({
