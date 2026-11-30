@@ -385,4 +385,138 @@ fn capture_trigger_timeout_exits_with_code_3_and_supports_fallback_instant() {
     let err_json: Value = serde_json::from_slice(&out.stderr).expect("json error");
     assert_eq!(err_json["error"]["code"], "cli.triggerTimeout");
     assert_eq!(err_json["error"]["retryable"], true);
+
+    // Fallback instant snapshot prints idle-level profile on stdout while still exiting 3.
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--option",
+        "pattern=counter",
+        "--rate",
+        "1kHz",
+        "--samples",
+        "4096",
+        "--trigger",
+        "D15=R",
+        "--trigger-timeout",
+        "150ms",
+        "--fallback-instant",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(3));
+    let fb = parse_json(&out);
+    assert_eq!(fb["triggered"], false);
+    assert_eq!(fb["endReason"], "triggerTimeout");
+    assert!(fb["fallbackSnapshot"]["channels"].is_array());
+
+    // A blocking --exec stimulus must be killed on trigger timeout instead of hanging.
+    if cfg!(not(windows)) {
+        let start = std::time::Instant::now();
+        let out = run_cli(&[
+            "capture",
+            "--demo",
+            "--option",
+            "pattern=counter",
+            "--rate",
+            "1kHz",
+            "--samples",
+            "4096",
+            "--trigger",
+            "D15=R",
+            "--trigger-timeout",
+            "150ms",
+            "--exec",
+            "sleep 30",
+            "--json",
+        ]);
+        assert_eq!(out.status.code(), Some(3));
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "timed-out capture hung waiting on --exec child"
+        );
+    }
+}
+
+#[test]
+fn cli_rejects_unknown_flags_invalid_channels_and_respects_query_bounds() {
+    let dsl = demo_protocol_dsl();
+    let dsl_str = dsl.to_str().expect("utf-8 path");
+
+    // Unknown --flag must never swallow subcommand or exit 0.
+    let out = run_cli(&["--bogus", "capture", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+
+    // Unknown short flag must exit 2.
+    let out = run_cli(&["inspect", dsl_str, "-x", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+
+    // Empty edge window must return zero counts, and pulse at `end` must succeed.
+    let out = run_cli(&[
+        "measure",
+        dsl_str,
+        "--edges",
+        "--channels",
+        "0,1",
+        "--from",
+        "@100",
+        "--to",
+        "@100",
+        "--json",
+    ]);
+    assert!(out.status.success());
+    let edges = parse_json(&out);
+    assert_eq!(edges["channels"][0]["rising"], 0);
+    assert_eq!(edges["channels"][0]["falling"], 0);
+
+    let out = run_cli(&["measure", dsl_str, "--pulse", "0@end", "--json"]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Nonexistent channel must fail in inspect and export.
+    let out = run_cli(&["inspect", dsl_str, "--channels", "999", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+
+    let tmp = temp_path("bad-ch.vcd");
+    let out = run_cli(&[
+        "export",
+        dsl_str,
+        "-o",
+        tmp.to_str().expect("utf8"),
+        "--channels",
+        "0,999",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+
+    // Decoded search must respect --from..--to and reject --reverse.
+    let out = run_cli(&[
+        "search",
+        dsl_str,
+        "--query",
+        "address 0x62",
+        "--from",
+        "0",
+        "--to",
+        "@10",
+        "--json",
+    ]);
+    assert!(out.status.success());
+    let bounded = parse_json(&out);
+    assert_eq!(bounded["count"], 0);
+
+    let out = run_cli(&["search", dsl_str, "--query", "0x62", "--reverse", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+
+    // Explicit decoder with missing channel must exit 2 instead of silently exiting 0.
+    let out = run_cli(&[
+        "decode",
+        dsl_str,
+        "--decoder",
+        "i2c(scl=99,sda=98)",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
 }
