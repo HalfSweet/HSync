@@ -272,3 +272,77 @@ fn mcp_persistent_device_and_two_phase_arm_collect() {
     assert_eq!(closed["isError"], false);
     assert_eq!(closed["structuredContent"]["closed"], "virtual-demo");
 }
+
+#[test]
+fn mcp_batch_strict_validation_and_recoverable_arm_collect() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    // 1. JSON-RPC 2.0 batch request returns a matching response array.
+    let batch = json!([
+        { "jsonrpc": "2.0", "id": 100, "method": "ping", "params": {} },
+        { "jsonrpc": "2.0", "method": "notifications/initialized", "params": {} },
+        { "jsonrpc": "2.0", "id": 101, "method": "ping", "params": {} }
+    ]);
+    writeln!(client.stdin, "{batch}").expect("write batch");
+    client.stdin.flush().expect("flush");
+    let mut line = String::new();
+    client.stdout.read_line(&mut line).expect("read batch");
+    let parsed: Value = serde_json::from_str(line.trim()).expect("valid batch json");
+    let arr = parsed.as_array().expect("batch array response");
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["id"], 100);
+    assert_eq!(arr[1]["id"], 101);
+
+    // 2. Non-object tools/call arguments returns JSON-RPC -32602.
+    let bad_args = client.request(
+        "tools/call",
+        json!({ "name": "doctor", "arguments": "not-an-object" }),
+    );
+    assert_eq!(bad_args["error"]["code"], -32602);
+
+    // 3. Invalid capture_collect parameters must NOT orphan/drop the armed capture.
+    let _ = client.call_tool("device_open", json!({ "demo": true }));
+    let armed = client.call_tool(
+        "capture_arm",
+        json!({
+            "options": { "pattern": "counter" },
+            "rate": "1MHz",
+            "samples": "4096",
+            "channels": "0-3",
+        }),
+    );
+    assert_eq!(armed["isError"], false);
+
+    let bad_collect = client.call_tool("capture_collect", json!({ "triggerTimeout": "bogus" }));
+    assert_eq!(bad_collect["isError"], true);
+
+    // Subsequent valid collect must still succeed on the same armed job.
+    let ok_collect = client.call_tool("capture_collect", json!({ "timeout": "5s" }));
+    assert_eq!(ok_collect["isError"], false);
+    assert_eq!(ok_collect["structuredContent"]["sampleCount"], 4096);
+
+    // 4. capture_search(query) with no decoders returns cli.noDecoders.
+    let no_dec = client.call_tool("capture_search", json!({ "query": "0x62" }));
+    assert_eq!(no_dec["isError"], true);
+    assert_eq!(
+        no_dec["structuredContent"]["error"]["code"],
+        "cli.noDecoders"
+    );
+
+    // 5. decode_set rejects missing or wrong-type decoders instead of silently clearing them.
+    let dsl = demo_protocol_dsl();
+    let _ = client.call_tool(
+        "capture_open",
+        json!({ "path": dsl.to_str().expect("utf8") }),
+    );
+    let bad_set = client.call_tool("decode_set", json!({ "decoders": "i2c(scl=1,sda=0)" }));
+    assert_eq!(bad_set["isError"], true);
+    let still_there = client.call_tool("decode_summary", json!({}));
+    assert!(
+        !still_there["structuredContent"]["decoders"]
+            .as_array()
+            .expect("decoders")
+            .is_empty()
+    );
+}
