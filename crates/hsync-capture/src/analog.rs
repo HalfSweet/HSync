@@ -168,10 +168,13 @@ impl AnalogData {
         let from = self.head + from as usize;
         let to = self.head + to as usize;
         let mut result = None;
-        for chunk in from / CHUNK..=(to - 1) / CHUNK {
+        let first_chunk = from / CHUNK;
+        let last_chunk = (to - 1) / CHUNK;
+        for (offset, chunk_data) in self.chunks.range(first_chunk..=last_chunk).enumerate() {
+            let chunk = first_chunk + offset;
             let base = chunk * CHUNK;
             let range = from.max(base) - base..to.min(base + CHUNK) - base;
-            if let Some(part) = self.chunks[chunk].extent(range) {
+            if let Some(part) = chunk_data.extent(range) {
                 result = Some(join(result, part));
             }
         }
