@@ -22,16 +22,18 @@ pub struct Args {
 }
 
 impl Args {
-    /// Parses `raw` arguments given the flag names (options without values) and short option
-    /// mappings (`('o', "out")`).
+    /// Parses `raw` arguments given the known `flags` (no value), `options` (one value each) and
+    /// short option mappings (`('o', "out")`).
     pub fn parse(
         raw: impl IntoIterator<Item = String>,
         flags: &[&str],
+        options: &[&str],
         shorts: &[(char, &str)],
     ) -> Result<Self, CliError> {
         let mut parsed = Self::default();
         let mut iter = raw.into_iter();
         let is_flag = |name: &str| flags.contains(&name) || GLOBAL_FLAGS.contains(&name);
+        let is_option = |name: &str| options.contains(&name) || GLOBAL_OPTIONS.contains(&name);
 
         while let Some(arg) = iter.next() {
             if arg == "--" {
@@ -48,6 +50,9 @@ impl Args {
                             "flag --{name} does not take a value"
                         )));
                     }
+                    if !is_option(name) {
+                        return Err(CliError::usage(format!("unknown option --{name}")));
+                    }
                     parsed
                         .options
                         .entry(name.to_owned())
@@ -55,7 +60,7 @@ impl Args {
                         .push(value.to_owned());
                 } else if is_flag(rest) {
                     parsed.flags.push(rest.to_owned());
-                } else {
+                } else if is_option(rest) {
                     let value = iter.next().ok_or_else(|| {
                         CliError::usage(format!("option --{rest} requires a value"))
                     })?;
@@ -64,34 +69,43 @@ impl Args {
                         .entry(rest.to_owned())
                         .or_default()
                         .push(value);
+                } else {
+                    return Err(CliError::usage(format!("unknown option --{rest}")));
                 }
                 continue;
             }
-            if arg.starts_with('-') && arg.len() == 2 {
-                let ch = arg.as_bytes()[1] as char;
-                if ch == 'h' {
-                    parsed.flags.push("help".to_owned());
-                    continue;
-                }
-                if ch == 'V' {
-                    parsed.flags.push("version".to_owned());
-                    continue;
-                }
-                if let Some(&(_, long)) = shorts.iter().find(|&&(short, _)| short == ch) {
-                    if is_flag(long) {
-                        parsed.flags.push(long.to_owned());
-                    } else {
-                        let value = iter.next().ok_or_else(|| {
-                            CliError::usage(format!("option -{ch} (--{long}) requires a value"))
-                        })?;
-                        parsed
-                            .options
-                            .entry(long.to_owned())
-                            .or_default()
-                            .push(value);
+            if arg.starts_with('-') && arg.len() >= 2 {
+                if arg.len() == 2 {
+                    let ch = arg.as_bytes()[1] as char;
+                    if ch == 'h' {
+                        parsed.flags.push("help".to_owned());
+                        continue;
                     }
-                    continue;
+                    if ch == 'V' {
+                        parsed.flags.push("version".to_owned());
+                        continue;
+                    }
+                    if let Some(&(_, long)) = shorts.iter().find(|&&(short, _)| short == ch) {
+                        if is_flag(long) {
+                            parsed.flags.push(long.to_owned());
+                        } else if is_option(long) {
+                            let value = iter.next().ok_or_else(|| {
+                                CliError::usage(format!("option -{ch} (--{long}) requires a value"))
+                            })?;
+                            parsed
+                                .options
+                                .entry(long.to_owned())
+                                .or_default()
+                                .push(value);
+                        } else {
+                            return Err(CliError::usage(format!("unknown option -{ch}")));
+                        }
+                        continue;
+                    }
                 }
+                return Err(CliError::usage(format!(
+                    "unknown option '{arg}' (use `--` before positional arguments starting with `-`)"
+                )));
             }
             parsed.positional.push(arg);
         }
@@ -175,7 +189,8 @@ mod tests {
         ]
         .into_iter()
         .map(str::to_owned);
-        let args = Args::parse(raw, &["instant"], &[('o', "out")]).expect("parses");
+        let args =
+            Args::parse(raw, &["instant"], &["out", "decoder"], &[('o', "out")]).expect("parses");
         assert_eq!(args.positional(), &["capture"]);
         assert!(args.flag("json"));
         assert!(args.flag("instant"));
@@ -186,5 +201,11 @@ mod tests {
         );
         assert!(args.only(&["out", "decoder", "instant"]).is_ok());
         assert!(args.only(&["out"]).is_err());
+
+        // Unknown long or short flags must fail immediately instead of swallowing the next arg.
+        let bogus = ["--bogus", "capture"].into_iter().map(str::to_owned);
+        assert!(Args::parse(bogus, &[], &[], &[]).is_err());
+        let bad_short = ["-x", "file.hsync"].into_iter().map(str::to_owned);
+        assert!(Args::parse(bad_short, &[], &[], &[]).is_err());
     }
 }

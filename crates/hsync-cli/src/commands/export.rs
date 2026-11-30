@@ -99,7 +99,19 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     let range = (from > 0 || to < len).then_some((from, to.saturating_sub(1)));
 
     let channels = match args.value("channels") {
-        Some(raw) => parse_channel_list(raw, &names)?,
+        Some(raw) => {
+            let parsed = parse_channel_list(raw, &names)?;
+            for &ch in &parsed {
+                if !summary.channels.iter().any(|c| c.index == ch) {
+                    return Err(CliError::config(
+                        "error.session.unknownChannel",
+                        format!("capture has no channel D{ch}"),
+                        Some("Run `hsync-cli inspect <file>` to list available channels.".into()),
+                    ));
+                }
+            }
+            parsed
+        }
         None => Vec::new(),
     };
     let exported_channels = if channels.is_empty() {

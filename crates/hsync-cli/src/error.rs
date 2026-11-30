@@ -113,8 +113,8 @@ impl CliError {
     /// Translates a [`UiError`] into a [`CliError`] with English text and recovery guidance.
     pub fn from_ui_error(error: &UiError) -> Self {
         let (kind, template, retryable, hint) = describe_ui_code(&error.code);
-        let message = interpolate(template, &error.params);
-        let hint = hint.map(|h| interpolate(h, &error.params));
+        let message = interpolate(template, &error.code, &error.params);
+        let hint = hint.map(|h| interpolate(h, &error.code, &error.params));
         Self {
             kind,
             code: error.code.clone(),
@@ -158,8 +158,8 @@ impl From<std::io::Error> for CliError {
     }
 }
 
-fn interpolate(template: &str, params: &BTreeMap<String, Value>) -> String {
-    let mut out = template.to_owned();
+fn interpolate(template: &str, code: &str, params: &BTreeMap<String, Value>) -> String {
+    let mut out = template.replace("{code}", code);
     for (key, value) in params {
         let placeholder = format!("{{{key}}}");
         let text = match value {
@@ -372,6 +372,36 @@ fn describe_ui_code(code: &str) -> (ErrorKind, &'static str, bool, Option<&'stat
             false,
             None,
         ),
+        "error.device.slogic.captureRunning" => (
+            ErrorKind::Runtime,
+            "A SLogic capture is already running",
+            true,
+            Some("Wait for the active capture to finish or stop it first."),
+        ),
+        "error.device.slogic.option" => (
+            ErrorKind::Usage,
+            "Unsupported SLogic device option",
+            false,
+            Some("Run `hsync-cli devices info <id>` to inspect supported SLogic options."),
+        ),
+        "error.device.slogic.channel" => (
+            ErrorKind::Usage,
+            "Channel {channel} does not exist on this SLogic device",
+            false,
+            None,
+        ),
+        "error.file.cancelled" => (
+            ErrorKind::Runtime,
+            "File operation was cancelled",
+            true,
+            None,
+        ),
+        "error.file.unknownSignal" => (
+            ErrorKind::Usage,
+            "Waveform file has no signal named {signal}",
+            false,
+            None,
+        ),
         "error.file.io" => (
             ErrorKind::Runtime,
             "File access failed: {detail}",
@@ -455,6 +485,22 @@ fn describe_ui_code(code: &str) -> (ErrorKind, &'static str, bool, Option<&'stat
             false,
             Some("Ensure the file is valid uiharu IR JSON compiled from the TypeScript DSL."),
         ),
+        "decode.import.unsupportedDecoder" => (
+            ErrorKind::Usage,
+            "Imported capture uses a decoder not supported by HSync",
+            false,
+            Some(
+                "Attach a supported built-in decoder via --decoder or inspect `hsync-cli catalog`.",
+            ),
+        ),
+        c if c.contains(".config.") => (
+            ErrorKind::Usage,
+            "Invalid decoder configuration ({code})",
+            false,
+            Some(
+                "Run `hsync-cli catalog show <protocol>` to inspect valid configuration fields and ranges.",
+            ),
+        ),
         _ => (ErrorKind::Runtime, "Operation failed ({code})", false, None),
     }
 }
@@ -474,5 +520,17 @@ mod tests {
                 .as_deref()
                 .is_some_and(|h| h.contains("HSYNC_FIRMWARE_DIR"))
         );
+
+        let cfg = UiError::new("decode.config.address");
+        let cfg_err = CliError::from_ui_error(&cfg);
+        assert_eq!(cfg_err.kind, ErrorKind::Usage);
+        assert!(cfg_err.message.contains("decode.config.address"));
+        assert!(!cfg_err.message.contains("{code}"));
+
+        let unk = UiError::new("error.custom.unexpected");
+        let unk_err = CliError::from_ui_error(&unk);
+        assert_eq!(unk_err.kind, ErrorKind::Runtime);
+        assert!(unk_err.message.contains("error.custom.unexpected"));
+        assert!(!unk_err.message.contains("{code}"));
     }
 }

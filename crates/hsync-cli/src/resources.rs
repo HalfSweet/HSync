@@ -13,7 +13,23 @@ use hsync_slogic::SlogicDriver;
 use serde::Serialize;
 
 /// Sentinel firmware files checked by `doctor` to determine per-family readiness.
-const DSLOGIC_MARKER: &str = "DSLogicU2Pro16.bin";
+const DSLOGIC_MARKERS: &[&str] = &[
+    "DSLogic.fw",
+    "DSLogicPro.fw",
+    "DSLogic33.bin",
+    "DSLogic50.bin",
+    "DSLogicBasic.bin",
+    "DSLogicPlus.bin",
+    "DSLogicPlus-pgl12.bin",
+    "DSLogicPlus-pgl12-2.bin",
+    "DSLogicPro.bin",
+    "DSLogicU2Basic.bin",
+    "DSLogicU2Basic-pgl12.bin",
+    "DSLogicU2Basic-pgl12-2.bin",
+    "DSLogicU2Pro16.bin",
+    "DSLogicU3Pro16.bin",
+    "DSLogicU3Pro32.bin",
+];
 const PXLOGIC_MARKERS: &[&str] = &["SCI_LOGIC.bin", "hspi_ddr.bin", "hspi_ddr_RST.bin"];
 
 /// Resolved resource locations used by the CLI.
@@ -66,13 +82,17 @@ impl Resources {
     /// Inspects which hardware families have their required host-side firmware files present.
     pub fn readiness(&self) -> FirmwareReadiness {
         let mut missing = Vec::new();
-        let dslogic = match &self.firmware_dir {
-            Some(dir) if dir.join(DSLOGIC_MARKER).is_file() => true,
-            _ => {
-                missing.push(DSLOGIC_MARKER.to_owned());
-                false
+        let mut dslogic = true;
+        for &name in DSLOGIC_MARKERS {
+            let ok = self
+                .firmware_dir
+                .as_ref()
+                .is_some_and(|dir| dir.join(name).is_file());
+            if !ok {
+                dslogic = false;
+                missing.push(name.to_owned());
             }
-        };
+        }
         let mut pxlogic = true;
         for &name in PXLOGIC_MARKERS {
             let ok = self

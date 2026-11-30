@@ -106,6 +106,13 @@ fn trim_unit(value: f64, unit: &str) -> String {
     format!("{trimmed}{unit}")
 }
 
+fn f64_to_u64(value: f64, raw: &str, label: &str) -> Result<u64, CliError> {
+    if !value.is_finite() || value < 0.0 || value > u64::MAX as f64 {
+        return Err(CliError::usage(format!("{label} '{raw}' is out of range")));
+    }
+    Ok(value as u64)
+}
+
 /// Parses a frequency string such as `25MHz`, `100kHz`, `400k`, `1.4GHz`, or `25000000`.
 pub fn parse_frequency_hz(raw: &str) -> Result<u64, CliError> {
     let s = raw.trim().replace('_', "");
@@ -136,7 +143,7 @@ pub fn parse_frequency_hz(raw: &str) -> Result<u64, CliError> {
             "frequency '{raw}' must be a positive number"
         )));
     }
-    Ok((parsed * mult).round() as u64)
+    f64_to_u64((parsed * mult).round(), raw, "frequency")
 }
 
 /// Parses a sample count string with optional SI suffixes (`10M`, `250k`, `1_000_000`).
@@ -161,7 +168,7 @@ pub fn parse_count(raw: &str) -> Result<u64, CliError> {
             "count '{raw}' must be non-negative"
         )));
     }
-    Ok((parsed * mult).round() as u64)
+    f64_to_u64((parsed * mult).round(), raw, "count")
 }
 
 /// Parses a positive duration string such as `50ns`, `250us`, `250µs`, `100ms`, `2.5s`.
@@ -192,13 +199,18 @@ pub fn parse_duration_ns(raw: &str) -> Result<f64, CliError> {
             "duration '{raw}' must be a non-negative number"
         )));
     }
-    Ok(parsed * mult)
+    let total = parsed * mult;
+    if !total.is_finite() {
+        return Err(CliError::usage(format!("duration '{raw}' is out of range")));
+    }
+    Ok(total)
 }
 
 /// Parses a wall-clock [`Duration`] (e.g. `10s`, `500ms`, `250us`).
 pub fn parse_duration(raw: &str) -> Result<Duration, CliError> {
     let ns = parse_duration_ns(raw)?;
-    Ok(Duration::from_secs_f64(ns / 1e9))
+    Duration::try_from_secs_f64(ns / 1e9)
+        .map_err(|_| CliError::usage(format!("duration '{raw}' is out of range")))
 }
 
 /// Parses a memory size limit (`512M`, `2G`, `256MiB`, `100MB`, or raw bytes).
@@ -231,26 +243,49 @@ pub fn parse_bytes(raw: &str) -> Result<u64, CliError> {
             "byte size '{raw}' must be positive"
         )));
     }
-    Ok((parsed * mult).round() as u64)
+    f64_to_u64((parsed * mult).round(), raw, "byte size")
 }
 
-/// Parses a sample span expressed either as a duration (`500ns`, `10us`) or a sample count (`@20`, `20`).
+fn has_time_suffix(s: &str) -> bool {
+    let lower = s.to_lowercase();
+    lower.ends_with("ns")
+        || lower.ends_with("us")
+        || s.ends_with("µs")
+        || s.ends_with("μs")
+        || lower.ends_with("ms")
+        || lower.ends_with('s')
+}
+
+/// Parses a sample span expressed either as a duration (`500ns`, `10us`) or a sample count (`@20`, `20`, `10k`).
 pub fn parse_span_samples(raw: &str, samplerate: u64) -> Result<SampleIndex, CliError> {
+    parse_span_samples_inner(raw, samplerate, false)
+}
+
+/// Like [`parse_span_samples`], but floors fractional durations so upper-bound checks
+/// (such as glitch width `<= max_width`) never round up to flag wider pulses.
+pub fn parse_span_samples_floor(raw: &str, samplerate: u64) -> Result<SampleIndex, CliError> {
+    parse_span_samples_inner(raw, samplerate, true)
+}
+
+fn parse_span_samples_inner(
+    raw: &str,
+    samplerate: u64,
+    floor: bool,
+) -> Result<SampleIndex, CliError> {
     let s = raw.trim();
     if let Some(rest) = s.strip_prefix('@') {
         return parse_count(rest);
     }
-    if s.chars()
-        .last()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == 'µ' || c == 'μ')
-    {
+    if has_time_suffix(s) {
         let ns = parse_duration_ns(s)?;
         if samplerate == 0 {
             return Err(CliError::usage(format!(
                 "time duration '{raw}' requires a non-zero capture sample rate; use @<samples> instead"
             )));
         }
-        return Ok(((ns * samplerate as f64) / 1e9).round() as u64);
+        let exact = (ns * samplerate as f64) / 1e9;
+        let scaled = if floor { exact.floor() } else { exact.round() };
+        return f64_to_u64(scaled, raw, "sample span");
     }
     parse_count(s)
 }
@@ -482,6 +517,22 @@ mod tests {
         assert_eq!(pos, 75);
         let pos = parse_position("@42", 1_000_000, 1000, None).expect("@42");
         assert_eq!(pos, 42);
+
+        // SI sample counts without '@' must parse as counts, not time durations.
+        assert_eq!(parse_span_samples("10k", 1_000_000).expect("10k"), 10_000);
+        assert_eq!(parse_span_samples("1M", 1_000_000).expect("1M"), 1_000_000);
+        // Floor helper must not round sub-sample durations up to 1 sample.
+        assert_eq!(
+            parse_span_samples_floor("500ns", 1_000_000).expect("500ns floor"),
+            0
+        );
+        assert_eq!(
+            parse_span_samples_floor("1500ns", 1_000_000).expect("1500ns floor"),
+            1
+        );
+        // Huge durations must return Err instead of panicking.
+        assert!(parse_duration("1e25s").is_err());
+        assert!(parse_duration("1e305ms").is_err());
     }
 
     #[test]

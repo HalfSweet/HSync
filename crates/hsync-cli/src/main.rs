@@ -77,19 +77,72 @@ fn flags_for(command: Option<&str>) -> Vec<&'static str> {
     flags
 }
 
+fn options_for(command: Option<&str>) -> &'static [&'static str] {
+    match command {
+        Some("catalog") => &["category", "search", "input", "ir"],
+        Some("capture") => &[
+            "device",
+            "channels",
+            "analog",
+            "name",
+            "rate",
+            "duration",
+            "samples",
+            "mode",
+            "threshold",
+            "option",
+            "trigger",
+            "trigger-json",
+            "trigger-pos",
+            "trigger-timeout",
+            "timeout",
+            "exec",
+            "max-memory",
+            "out",
+            "decoder",
+            "graph",
+            "ir",
+        ],
+        Some("inspect") => &["channels", "from", "to", "burst-gap", "max-bursts"],
+        Some("decode") => &[
+            "decoder", "graph", "ir", "save", "stream", "from", "to", "kind", "role", "where",
+            "search", "view", "offset", "limit",
+        ],
+        Some("transitions") => &["channels", "from", "to", "limit"],
+        Some("wave") => &["channels", "from", "to", "width"],
+        Some("measure") => &[
+            "pulse",
+            "glitches",
+            "delta",
+            "channels",
+            "from",
+            "to",
+            "max-width",
+            "max-delta",
+            "limit",
+        ],
+        Some("search") => &[
+            "pattern", "query", "from", "to", "decoder", "graph", "ir", "limit",
+        ],
+        Some("export") => &["out", "format", "channels", "from", "to"],
+        _ => &[],
+    }
+}
+
 fn dispatch(raw: Vec<String>) -> (bool, Result<(), CliError>) {
     let json_hint = raw.iter().any(|arg| arg == "--json");
     // Locate the first non-option token so `--json capture ...` and `capture --json ...` both work.
     let subcommand = first_positional(&raw).map(str::to_owned);
     let flags = flags_for(subcommand.as_deref());
-    let args = match Args::parse(raw, &flags, &[('o', "out")]) {
+    let options = options_for(subcommand.as_deref());
+    let args = match Args::parse(raw, &flags, options, &[('o', "out")]) {
         Ok(args) => args,
         Err(err) => return (json_hint, Err(err)),
     };
     let json = args.flag("json");
     let command = args.positional().first().map(String::as_str);
 
-    if args.flag("version") && command.is_none() {
+    if args.flag("version") {
         if json {
             println!(
                 "{}",

@@ -4,15 +4,19 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
+
 use hsync_capture::ProfileOptions;
 use hsync_core::{ANALOG_BASE, ChannelIndex};
-use hsync_driver::{AdvancedTrigger, CapturePreset, OptionKey, OptionKind, OptionValue};
+use hsync_driver::{AdvancedTrigger, OptionKey, OptionKind, OptionValue};
 use hsync_session::{
     CaptureRequest, DeviceState, EndKind, EventSink, ExportKind, ExportRequest, Instrument,
     LivePhase, LiveStatus, SessionEvent, Workspace,
@@ -80,6 +84,7 @@ hsync-cli capture [options]
       --max-memory <size>       Refuse captures estimated above this RAM limit (default 512M)
       --dry-run                 Validate settings and print plan + memory estimate without capturing
       -o, --out <file>          Save capture (.hsync, .dsl, .csv, .vcd, .fst, .sr, .bin)
+      --every-sample            CSV export only: emit one row per sample instead of per transition
       --decoder <spec>          Attach decoder pipeline shorthand (repeatable)
       --graph <file>            Attach decoder pipeline JSON file (repeatable)
       --ir <file>               Load custom uiharu DSL IR JSON module (repeatable)
@@ -109,7 +114,7 @@ struct DryRunReport {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecResult {
+pub struct ExecResult {
     command: String,
     exit_code: Option<i32>,
     success: bool,
@@ -329,10 +334,6 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         return Ok(());
     }
 
-    let preset = (!channel_names.is_empty()).then(|| CapturePreset {
-        channel_names: channel_names.clone(),
-        decoders: None,
-    });
     let request = CaptureRequest {
         triggers,
         trigger_position: trigger_pos.min(state.trigger.max_position),
@@ -341,7 +342,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         looping: false,
         hold: false,
         keep_stopped: false,
-        preset,
+        preset: None,
     };
 
     let (tx, rx) = crossbeam_channel::unbounded::<LiveStatus>();
@@ -356,7 +357,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let capture_id = summary.id;
 
     let exec_cmd = args.value("exec").map(str::to_owned);
-    let mut exec_handle: Option<JoinHandle<ExecResult>> = None;
+    let mut exec_handle: Option<ExecHandle> = None;
     let mut latest = LiveStatus {
         capture_id,
         phase: if has_trigger {
@@ -408,7 +409,8 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         }
     }
 
-    let exec_result = exec_handle.and_then(|h| h.join().ok());
+    let exec_result = exec_handle
+        .and_then(|h| h.finish(trigger_timed_out || total_timed_out, Duration::from_secs(2)));
 
     if trigger_timed_out {
         let timeout_ms = trigger_timeout.as_millis() as u64;
@@ -693,8 +695,13 @@ fn apply_declarative_config(
         if !state.rate_tiers.is_empty() {
             let chosen = state.rate_tiers.iter().enumerate().find(|(_, tier)| {
                 tier.fits(&target_channels)
-                    && requested_rate
-                        .is_none_or(|r| tier.samplerates.contains(&r) || r <= tier.max_samplerate)
+                    && requested_rate.is_none_or(|r| {
+                        if tier.samplerates.is_empty() {
+                            r <= tier.max_samplerate
+                        } else {
+                            tier.samplerates.contains(&r)
+                        }
+                    })
             });
             match chosen {
                 Some((tier_idx, _)) => {
@@ -776,8 +783,13 @@ fn apply_declarative_config(
             ));
         }
         let ns = parse_duration_ns(raw)?;
-        let exact = ((ns * effective_rate as f64) / 1e9).round() as u64;
-        Some(align_sample_limit(&state, exact.max(1)))
+        let exact_f = ((ns * effective_rate as f64) / 1e9).round();
+        if !exact_f.is_finite() || exact_f < 0.0 || exact_f > u64::MAX as f64 {
+            return Err(CliError::usage(format!(
+                "--duration '{raw}' exceeds representable sample count at {effective_rate} Hz"
+            )));
+        }
+        Some((exact_f as u64).max(1))
     } else {
         None
     };
@@ -792,6 +804,11 @@ fn apply_declarative_config(
             .trim_end_matches(['v', 'V'])
             .parse()
             .map_err(|_| CliError::usage(format!("invalid --threshold '{raw}' (e.g. 1.8, 3.3)")))?;
+        if !volts.is_finite() || volts < 0.0 {
+            return Err(CliError::usage(format!(
+                "invalid --threshold '{raw}': voltage must be non-negative"
+            )));
+        }
         if state
             .options
             .iter()
@@ -804,10 +821,12 @@ fn apply_declarative_config(
             .find(|o| o.key == OptionKey::Threshold && o.enabled)
             && let OptionKind::Choice { choices } = &opt.kind
         {
-            let target = format!("{volts}");
             let matched = choices
                 .iter()
-                .find(|c| c.id.contains(&target))
+                .find(|c| {
+                    parse_threshold_choice_volts(&c.id).is_some_and(|v| (v - volts).abs() <= 0.05)
+                        || c.id.eq_ignore_ascii_case(raw.trim())
+                })
                 .map(|c| c.id.clone())
                 .ok_or_else(|| {
                     let ids: Vec<&str> = choices.iter().map(|c| c.id.as_str()).collect();
@@ -1080,36 +1099,148 @@ fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channels: u
     raw.saturating_add(raw / 10)
 }
 
-fn spawn_exec(command: String) -> JoinHandle<ExecResult> {
-    std::thread::spawn(move || {
-        let output = if cfg!(windows) {
-            Command::new("cmd").args(["/C", &command]).output()
+/// Killable background handle for `--exec` DUT stimulus commands so timeouts never hang.
+pub struct ExecHandle {
+    kill_flag: Arc<AtomicBool>,
+    thread: JoinHandle<ExecResult>,
+}
+
+impl ExecHandle {
+    /// Signals termination immediately if `kill_now` is true, or waits up to `grace` before
+    /// terminating a still-running command, then collects its [`ExecResult`].
+    pub fn finish(self, kill_now: bool, grace: Duration) -> Option<ExecResult> {
+        if kill_now {
+            self.kill_flag.store(true, Ordering::Release);
         } else {
-            Command::new("sh").args(["-c", &command]).output()
-        };
-        match output {
-            Ok(out) => {
-                let (stdout, trunc_out) = truncate_utf8(&out.stdout, EXEC_OUTPUT_CAP);
-                let (stderr, trunc_err) = truncate_utf8(&out.stderr, EXEC_OUTPUT_CAP);
-                ExecResult {
-                    command,
-                    exit_code: out.status.code(),
-                    success: out.status.success(),
-                    stdout,
-                    stderr,
-                    truncated: trunc_out || trunc_err,
-                }
+            let deadline = Instant::now() + grace;
+            while !self.thread.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(15));
             }
-            Err(err) => ExecResult {
-                command,
-                exit_code: None,
-                success: false,
-                stdout: String::new(),
-                stderr: format!("failed to execute command: {err}"),
-                truncated: false,
-            },
+            if !self.thread.is_finished() {
+                self.kill_flag.store(true, Ordering::Release);
+            }
+        }
+        self.thread.join().ok()
+    }
+}
+
+fn spawn_pipe_reader<R: Read + Send + 'static>(
+    mut reader: R,
+    buf: Arc<Mutex<Vec<u8>>>,
+) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = reader.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            let mut guard = buf.lock();
+            if guard.len() <= EXEC_OUTPUT_CAP {
+                let take = (EXEC_OUTPUT_CAP + 1 - guard.len()).min(n);
+                guard.extend_from_slice(&chunk[..take]);
+            }
         }
     })
+}
+
+fn parse_threshold_choice_volts(id: &str) -> Option<f64> {
+    let lower = id.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix('v') {
+        if !rest.contains('.') && rest.len() == 2 && rest.chars().all(|c| c.is_ascii_digit()) {
+            return rest.parse::<f64>().ok().map(|n| n / 10.0);
+        }
+        if let Ok(v) = rest.parse::<f64>() {
+            return Some(v);
+        }
+    }
+    lower.trim_end_matches('v').parse::<f64>().ok()
+}
+
+fn spawn_exec(command: String) -> ExecHandle {
+    let kill_flag = Arc::new(AtomicBool::new(false));
+    let flag_bg = Arc::clone(&kill_flag);
+    let thread = std::thread::spawn(move || {
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/C", &command]);
+            c
+        } else {
+            let mut c = Command::new("sh");
+            c.args(["-c", &command]);
+            c
+        };
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                return ExecResult {
+                    command,
+                    exit_code: None,
+                    success: false,
+                    stdout: String::new(),
+                    stderr: format!("failed to execute command: {err}"),
+                    truncated: false,
+                };
+            }
+        };
+
+        let stdout_buf = Arc::new(Mutex::new(Vec::new()));
+        let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+        let out_reader = child
+            .stdout
+            .take()
+            .map(|r| spawn_pipe_reader(r, Arc::clone(&stdout_buf)));
+        let err_reader = child
+            .stderr
+            .take()
+            .map(|r| spawn_pipe_reader(r, Arc::clone(&stderr_buf)));
+
+        let mut killed = false;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => {}
+                Err(_) => break None,
+            }
+            if flag_bg.load(Ordering::Acquire) {
+                killed = true;
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        };
+
+        if killed {
+            let drain_until = Instant::now() + Duration::from_millis(100);
+            for handle in [out_reader, err_reader].into_iter().flatten() {
+                while !handle.is_finished() && Instant::now() < drain_until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if handle.is_finished() {
+                    let _ = handle.join();
+                }
+            }
+        } else {
+            for handle in [out_reader, err_reader].into_iter().flatten() {
+                let _ = handle.join();
+            }
+        }
+
+        let (stdout, trunc_out) = truncate_utf8(&stdout_buf.lock(), EXEC_OUTPUT_CAP);
+        let (mut stderr, trunc_err) = truncate_utf8(&stderr_buf.lock(), EXEC_OUTPUT_CAP);
+        if killed && stderr.is_empty() {
+            stderr = "terminated after capture ended or timed out".into();
+        }
+        ExecResult {
+            command,
+            exit_code: status.and_then(|s| s.code()),
+            success: !killed && status.is_some_and(|s| s.success()),
+            stdout,
+            stderr,
+            truncated: trunc_out || trunc_err,
+        }
+    });
+    ExecHandle { kill_flag, thread }
 }
 
 fn truncate_utf8(bytes: &[u8], cap: usize) -> (String, bool) {
@@ -1128,7 +1259,8 @@ fn take_fallback_snapshot(
     channel_names: &BTreeMap<ChannelIndex, String>,
 ) -> Result<InspectReport, CliError> {
     let rate = current_integer_option(state, OptionKey::Samplerate).unwrap_or(1_000_000);
-    let limit = current_integer_option(state, OptionKey::SampleLimit).unwrap_or(65_536);
+    let original_limit = current_integer_option(state, OptionKey::SampleLimit);
+    let limit = original_limit.unwrap_or(65_536);
     let snap_samples = align_sample_limit(state, limit.min((rate / 50).max(4096)).min(65_536));
     let _ = instrument.set_option(OptionKey::SampleLimit, &OptionValue::Integer(snap_samples));
 
@@ -1138,14 +1270,23 @@ fn take_fallback_snapshot(
             let _ = tx.send(status);
         }
     });
-    let summary = instrument.start(
+    let started = instrument.start(
         workspace,
         CaptureRequest {
             instant: true,
             ..CaptureRequest::default()
         },
         sink,
-    )?;
+    );
+    let summary = match started {
+        Ok(summary) => summary,
+        Err(err) => {
+            if let Some(orig) = original_limit {
+                let _ = instrument.set_option(OptionKey::SampleLimit, &OptionValue::Integer(orig));
+            }
+            return Err(err.into());
+        }
+    };
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if Instant::now() >= deadline {
@@ -1158,11 +1299,14 @@ fn take_fallback_snapshot(
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }
     }
+    if let Some(orig) = original_limit {
+        let _ = instrument.set_option(OptionKey::SampleLimit, &OptionValue::Integer(orig));
+    }
     for (&ch, name) in channel_names {
         let _ = workspace.rename_channel(summary.id, ch, name);
     }
     if let Some(path) = out_path {
-        let _ = save_or_export_capture(workspace, summary.id, Path::new(path), false);
+        save_or_export_capture(workspace, summary.id, Path::new(path), false)?;
     }
     let final_summary = workspace.summary().ok_or_else(|| {
         CliError::runtime("error.session.noCapture", "snapshot missing", false, None)

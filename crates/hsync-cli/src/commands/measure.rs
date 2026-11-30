@@ -13,7 +13,7 @@ use crate::error::CliError;
 use crate::open::{channel_name_map, open_capture_file};
 use crate::units::{
     Timestamp, format_freq_hz, format_ns_clean, format_samples_time, parse_channel_list,
-    parse_edge_kind, parse_position, parse_span_samples, resolve_channel,
+    parse_edge_kind, parse_position, parse_span_samples, parse_span_samples_floor, resolve_channel,
 };
 
 const DEFAULT_LIMIT: usize = 50;
@@ -177,7 +177,11 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             ))
         })?;
         let ch = resolve_channel(ch_str, &names)?;
-        let pos = parse_position(pos_str, rate, len, trig)?;
+        let pos = if pos_str.trim().eq_ignore_ascii_case("end") && len > 0 {
+            len - 1
+        } else {
+            parse_position(pos_str, rate, len, trig)?
+        };
         let info = hsync_session::pulse(&capture, ch, pos)?
             .ok_or_else(|| CliError::usage("position lies outside the capture"))?;
         let width = info.end - info.start;
@@ -240,19 +244,40 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             Some(raw) => parse_channel_list(raw, &names)?,
             None => summary.channels.iter().map(|c| c.index).collect(),
         };
-        let counts = hsync_session::edges(&capture, from, to.saturating_sub(1), &channels)?;
-        let rows: Vec<EdgeRowOut> = counts
-            .into_iter()
-            .map(|e| EdgeRowOut {
-                channel: e.channel,
-                name: names
-                    .get(&e.channel)
-                    .cloned()
-                    .unwrap_or_else(|| e.channel.to_string()),
-                rising: e.rising,
-                falling: e.falling,
-            })
-            .collect();
+        let rows: Vec<EdgeRowOut> = if from >= to {
+            for &ch in &channels {
+                if capture.channel(ch).is_none() {
+                    return Err(CliError::config(
+                        "error.session.unknownChannel",
+                        format!("capture has no channel D{ch}"),
+                        None,
+                    ));
+                }
+            }
+            channels
+                .into_iter()
+                .map(|ch| EdgeRowOut {
+                    channel: ch,
+                    name: names.get(&ch).cloned().unwrap_or_else(|| ch.to_string()),
+                    rising: 0,
+                    falling: 0,
+                })
+                .collect()
+        } else {
+            let counts = hsync_session::edges(&capture, from, to.saturating_sub(1), &channels)?;
+            counts
+                .into_iter()
+                .map(|e| EdgeRowOut {
+                    channel: e.channel,
+                    name: names
+                        .get(&e.channel)
+                        .cloned()
+                        .unwrap_or_else(|| e.channel.to_string()),
+                    rising: e.rising,
+                    falling: e.falling,
+                })
+                .collect()
+        };
         if json {
             println!(
                 "{}",
@@ -294,7 +319,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             CliError::usage("--glitches requires --max-width <dur|samples> (e.g. 200ns or @4)")
         })?;
         let ch = resolve_channel(ch_str, &names)?;
-        let max_width = parse_span_samples(max_raw, rate)?;
+        let max_width = parse_span_samples_floor(max_raw, rate)?;
         let data = capture.channel(ch).ok_or_else(|| {
             CliError::config(
                 "error.session.unknownChannel",

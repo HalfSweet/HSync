@@ -142,7 +142,19 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
         return Err(CliError::usage("--from must not exceed --to"));
     }
     let selected = match args.value("channels") {
-        Some(raw) => Some(parse_channel_list(raw, &names)?),
+        Some(raw) => {
+            let parsed = parse_channel_list(raw, &names)?;
+            for &ch in &parsed {
+                if !summary.channels.iter().any(|c| c.index == ch) {
+                    return Err(CliError::config(
+                        "error.session.unknownChannel",
+                        format!("capture has no channel D{ch}"),
+                        Some("Run `hsync-cli inspect <file>` without --channels to list available channels.".into()),
+                    ));
+                }
+            }
+            Some(parsed)
+        }
         None => None,
     };
     let burst_gap = match args.value("burst-gap") {

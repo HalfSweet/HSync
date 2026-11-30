@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use hsync_core::{ChannelIndex, SampleIndex};
-use hsync_session::{PatternCondition, PatternLevel, Workspace};
+use hsync_session::{EventFilter, PatternCondition, PatternLevel, Workspace};
+use hsync_uiharu::Needle;
 use serde::Serialize;
 
 use crate::args::Args;
+use crate::commands::decode::check_decoder_errors;
 use crate::error::CliError;
 use crate::open::{channel_name_map, open_capture_file};
 use crate::pipeline::{load_graph_file, parse_decoder_spec};
@@ -181,6 +183,11 @@ fn search_decoded(
     limit: usize,
     json: bool,
 ) -> Result<(), CliError> {
+    if args.flag("reverse") {
+        return Err(CliError::usage(
+            "--reverse is only supported with --pattern, not --query",
+        ));
+    }
     let mut workspace = Workspace::new();
     for ir in args.values("ir") {
         workspace.load_module(Path::new(ir))?;
@@ -191,7 +198,8 @@ fn search_decoded(
 
     let explicit_specs = args.values("decoder");
     let explicit_graphs = args.values("graph");
-    if !explicit_specs.is_empty() || !explicit_graphs.is_empty() {
+    let has_explicit = !explicit_specs.is_empty() || !explicit_graphs.is_empty();
+    if has_explicit {
         let mut entries = Vec::new();
         for spec in explicit_specs {
             entries.push(parse_decoder_spec(spec, &catalog, &names)?);
@@ -209,7 +217,11 @@ fn search_decoded(
 
     let decoding = workspace.decoding(summary.id)?;
     decoding.wait();
-    if decoding.statuses().is_empty() {
+    if has_explicit {
+        check_decoder_errors(&decoding)?;
+    }
+    let statuses = decoding.statuses();
+    if statuses.is_empty() {
         return Err(CliError::config(
             "cli.noDecoders",
             "capture has no decoders to search",
@@ -217,32 +229,81 @@ fn search_decoded(
         ));
     }
 
-    let result = decoding
-        .search(query)
-        .ok_or_else(|| CliError::usage("--query cannot be blank"))?;
     let rate = summary.info.samplerate;
+    let len = summary.info.sample_count;
     let trig = summary.info.trigger_sample;
-    let truncated = result.truncated || result.hits.len() > limit;
-
-    let hits: Vec<DecodedHitOut> = result
-        .hits
-        .into_iter()
-        .take(limit)
-        .map(|hit| {
-            let row = decoding
-                .stream(hit.decoder, hit.stream, None, false, hit.row, 1)
-                .and_then(|page| page.rows.into_iter().next());
-            DecodedHitOut {
-                decoder: hit.decoder,
-                stream: hit.stream,
-                row: hit.row,
-                start: Timestamp::of(hit.start, rate, trig),
-                end: Timestamp::of(hit.end, rate, trig),
-                kind: row.as_ref().map(|r| r.kind.clone()),
-                payload: row.map(|r| r.payload),
+    let (hits, truncated) = if args.value("from").is_some() || args.value("to").is_some() {
+        let from = match args.value("from") {
+            Some(raw) => parse_position(raw, rate, len, trig)?,
+            None => 0,
+        };
+        let to = match args.value("to") {
+            Some(raw) => parse_position(raw, rate, len, trig)?,
+            None => len,
+        };
+        if from > to {
+            return Err(CliError::usage("--from must not exceed --to"));
+        }
+        let needle =
+            Needle::parse(query).ok_or_else(|| CliError::usage("--query cannot be blank"))?;
+        let filter = EventFilter {
+            range: Some(from..to),
+            needle: Some(needle),
+            ..EventFilter::default()
+        };
+        let mut all_hits = Vec::new();
+        let mut any_truncated = false;
+        let fetch = limit.saturating_add(1).min(u32::MAX as usize) as u32;
+        for dec in statuses {
+            for st in dec.streams {
+                if let Some(page) = decoding.filter(dec.index, st.index, &filter, 0, fetch) {
+                    if page.total as usize > page.rows.len() {
+                        any_truncated = true;
+                    }
+                    for row in page.rows {
+                        all_hits.push(DecodedHitOut {
+                            decoder: dec.index,
+                            stream: st.index,
+                            row: row.index,
+                            start: Timestamp::of(row.start, rate, trig),
+                            end: Timestamp::of(row.end, rate, trig),
+                            kind: Some(row.kind),
+                            payload: Some(row.payload),
+                        });
+                    }
+                }
             }
-        })
-        .collect();
+        }
+        all_hits.sort_by_key(|h| (h.start.sample, h.decoder, h.stream, h.row));
+        let trunc = any_truncated || all_hits.len() > limit;
+        all_hits.truncate(limit);
+        (all_hits, trunc)
+    } else {
+        let result = decoding
+            .search(query)
+            .ok_or_else(|| CliError::usage("--query cannot be blank"))?;
+        let truncated = result.truncated || result.hits.len() > limit;
+        let hits: Vec<DecodedHitOut> = result
+            .hits
+            .into_iter()
+            .take(limit)
+            .map(|hit| {
+                let row = decoding
+                    .stream(hit.decoder, hit.stream, None, false, hit.row, 1)
+                    .and_then(|page| page.rows.into_iter().next());
+                DecodedHitOut {
+                    decoder: hit.decoder,
+                    stream: hit.stream,
+                    row: hit.row,
+                    start: Timestamp::of(hit.start, rate, trig),
+                    end: Timestamp::of(hit.end, rate, trig),
+                    kind: row.as_ref().map(|r| r.kind.clone()),
+                    payload: row.map(|r| r.payload),
+                }
+            })
+            .collect();
+        (hits, truncated)
+    };
 
     if json {
         println!(

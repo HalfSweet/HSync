@@ -335,27 +335,37 @@ fn parse_stage_config(
     Ok(map)
 }
 
+fn is_optional_none(raw: &str) -> bool {
+    raw.eq_ignore_ascii_case("none") || raw == "-"
+}
+
 fn coerce_field_value(
     decoder: &str,
     field: &CatalogField,
     raw: &str,
     channel_names: &BTreeMap<ChannelIndex, String>,
 ) -> Result<Value, CliError> {
-    if field.optional
-        && (raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("null") || raw == "-")
-    {
+    if field.optional && raw.eq_ignore_ascii_case("null") {
         return Ok(Value::Null);
     }
     match &field.kind {
-        CatalogFieldKind::Channel => {
-            let ch = resolve_channel(raw, channel_names)?;
-            Ok(Value::from(ch))
-        }
+        CatalogFieldKind::Channel => match resolve_channel(raw, channel_names) {
+            Ok(ch) => Ok(Value::from(ch)),
+            Err(_) if field.optional && is_optional_none(raw) => Ok(Value::Null),
+            Err(err) => Err(err),
+        },
         CatalogFieldKind::Channels { max } => {
+            if field.optional && is_optional_none(raw) {
+                return Ok(Value::Null);
+            }
             let inner = raw
                 .strip_prefix('[')
                 .and_then(|s| s.strip_suffix(']'))
-                .unwrap_or(raw);
+                .unwrap_or(raw)
+                .trim();
+            if inner.is_empty() && field.optional {
+                return Ok(Value::Array(Vec::new()));
+            }
             let channels = parse_channel_list(inner, channel_names)?;
             if let Some(limit) = max
                 && channels.len() > usize::from(*limit)
@@ -371,6 +381,9 @@ fn coerce_field_value(
             ))
         }
         CatalogFieldKind::Integer { min, max } => {
+            if field.optional && is_optional_none(raw) {
+                return Ok(Value::Null);
+            }
             let parsed = parse_int_value(raw).ok_or_else(|| {
                 CliError::usage(format!(
                     "{decoder}.{}: expected integer, got '{raw}'",
@@ -395,18 +408,25 @@ fn coerce_field_value(
             }
             Ok(Value::from(parsed))
         }
-        CatalogFieldKind::Bool => match raw.to_lowercase().as_str() {
-            "true" | "1" | "yes" | "on" => Ok(Value::Bool(true)),
-            "false" | "0" | "no" | "off" => Ok(Value::Bool(false)),
-            _ => Err(CliError::usage(format!(
-                "{decoder}.{}: expected boolean (true/false), got '{raw}'",
-                field.name
-            ))),
-        },
+        CatalogFieldKind::Bool => {
+            if field.optional && is_optional_none(raw) {
+                return Ok(Value::Null);
+            }
+            match raw.to_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => Ok(Value::Bool(true)),
+                "false" | "0" | "no" | "off" => Ok(Value::Bool(false)),
+                _ => Err(CliError::usage(format!(
+                    "{decoder}.{}: expected boolean (true/false), got '{raw}'",
+                    field.name
+                ))),
+            }
+        }
         CatalogFieldKind::Enum { values } => {
             let unquoted = strip_quotes(raw);
             if let Some(matched) = values.iter().find(|v| v.eq_ignore_ascii_case(unquoted)) {
                 Ok(Value::String(matched.clone()))
+            } else if field.optional && is_optional_none(raw) {
+                Ok(Value::Null)
             } else {
                 Err(CliError::config(
                     "cli.invalidDecoderOption",

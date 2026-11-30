@@ -21,7 +21,8 @@ use crate::units::{Timestamp, format_samples_time, parse_position, parse_scalar_
 
 const DEFAULT_LIMIT: usize = 50;
 const DEFAULT_ERROR_SAMPLES: usize = 10;
-const TRANSCRIPT_FETCH_CAP: u32 = 10_000;
+const TRANSCRIPT_PAGE_SIZE: u32 = 4_096;
+const TRANSCRIPT_MAX_ROWS: usize = 100_000;
 
 pub const FLAGS: &[&str] = &["errors-only", "all"];
 
@@ -190,7 +191,8 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     // Build explicit decoders if supplied; otherwise reuse decoders embedded in the file.
     let explicit_specs = args.values("decoder");
     let explicit_graphs = args.values("graph");
-    if !explicit_specs.is_empty() || !explicit_graphs.is_empty() {
+    let has_explicit = !explicit_specs.is_empty() || !explicit_graphs.is_empty();
+    if has_explicit {
         let mut entries = Vec::new();
         for spec in explicit_specs {
             entries.push(parse_decoder_spec(spec, &catalog, &names)?);
@@ -208,6 +210,10 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
 
     let decoding = workspace.decoding(summary.id)?;
     decoding.wait();
+
+    if has_explicit || view == ViewMode::Ndjson {
+        check_decoder_errors(&decoding)?;
+    }
 
     if let Some(save_path) = args.value("save") {
         workspace.save(summary.id, Path::new(save_path), serde_json::json!({}))?;
@@ -287,19 +293,40 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                         });
                     }
                     ViewMode::Transcript => {
-                        let Some(page) = decoding.filter(
-                            dec.index,
-                            st.index,
-                            &filter,
-                            offset,
-                            TRANSCRIPT_FETCH_CAP,
-                        ) else {
-                            continue;
-                        };
-                        let fetched_all =
-                            (page.offset as usize + page.rows.len()) >= page.total as usize;
-                        let (lines, lines_truncated) =
-                            build_transcript(&st.schema, &page.rows, rate, trig, limit);
+                        let mut accum = Vec::new();
+                        let mut cursor = offset;
+                        let mut total_matched = 0u32;
+                        let mut first_offset = offset;
+                        let mut fetched_all = true;
+                        let mut lines = Vec::new();
+                        let mut lines_truncated = false;
+                        loop {
+                            let Some(page) = decoding.filter(
+                                dec.index,
+                                st.index,
+                                &filter,
+                                cursor,
+                                TRANSCRIPT_PAGE_SIZE,
+                            ) else {
+                                break;
+                            };
+                            if accum.is_empty() {
+                                first_offset = page.offset;
+                            }
+                            total_matched = page.total;
+                            let got = page.rows.len();
+                            accum.extend(page.rows);
+                            cursor = cursor.saturating_add(got as u32);
+                            fetched_all = cursor >= page.total || got == 0;
+                            let (built, trunc) =
+                                build_transcript(&st.schema, &accum, rate, trig, limit);
+                            lines = built;
+                            lines_truncated = trunc;
+                            if lines_truncated || fetched_all || accum.len() >= TRANSCRIPT_MAX_ROWS
+                            {
+                                break;
+                            }
+                        }
                         details.push(StreamDetailOutput {
                             decoder: dec.index,
                             stream: st.index,
@@ -307,8 +334,8 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                             kind: st.kind.clone(),
                             schema: st.schema.clone(),
                             summary: st.clone(),
-                            matched_events: page.total,
-                            offset: page.offset,
+                            matched_events: total_matched,
+                            offset: first_offset,
                             truncated: lines_truncated || !fetched_all,
                             transcript: Some(lines),
                             rows: None,
@@ -353,7 +380,8 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             }
             if st.truncated {
                 println!(
-                    "  ... (truncated at {limit} lines; use --limit, --from/--to, or --where to narrow)"
+                    "  ... (truncated at {} lines; use --limit, --from/--to, or --where to narrow)",
+                    lines.len()
                 );
             }
         }
@@ -493,6 +521,26 @@ pub fn print_summaries(decoders: &[DecoderSummaryReport], samplerate: u64) {
     }
 }
 
+/// Returns an error if any decoder failed to initialize or failed during execution.
+pub fn check_decoder_errors(decoding: &DecodeSet) -> Result<(), CliError> {
+    for status in decoding.statuses() {
+        if matches!(
+            status.state,
+            DecodeState::MissingChannels | DecodeState::Invalid | DecodeState::Failed
+        ) {
+            if let Some(ui_err) = &status.error {
+                return Err(CliError::from_ui_error(ui_err));
+            }
+            return Err(CliError::config(
+                "error.decode.invalid",
+                format!("decoder #{} ({}) failed to start", status.index, status.label),
+                Some("Run `hsync-cli catalog show <protocol>` to check required channels and options.".into()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_ndjson(
     decoding: &DecodeSet,
@@ -505,8 +553,12 @@ fn emit_ndjson(
     limit: usize,
 ) -> Result<(), CliError> {
     let mut emitted = 0usize;
+    let mut remaining_skip = offset;
     for dec in decoders {
         for st in &dec.streams {
+            if emitted >= limit {
+                return Ok(());
+            }
             if !stream_filters.is_empty()
                 && !stream_filters
                     .iter()
@@ -514,12 +566,19 @@ fn emit_ndjson(
             {
                 continue;
             }
-            let mut cursor = offset;
+            let mut cursor = remaining_skip;
+            let mut skipped_all_in_stream = false;
             while emitted < limit {
                 let batch = (limit - emitted).min(1024) as u32;
                 let Some(page) = decoding.filter(dec.index, st.index, filter, cursor, batch) else {
                     break;
                 };
+                if cursor >= page.total {
+                    remaining_skip = cursor - page.total;
+                    skipped_all_in_stream = true;
+                    break;
+                }
+                remaining_skip = 0;
                 if page.rows.is_empty() {
                     break;
                 }
@@ -543,6 +602,9 @@ fn emit_ndjson(
                 if cursor >= page.total {
                     break;
                 }
+            }
+            if !skipped_all_in_stream {
+                remaining_skip = 0;
             }
         }
     }
@@ -646,20 +708,33 @@ pub fn parse_where_expr(expr: &str) -> Result<FieldFilter, CliError> {
         (">", FieldOp::Gt),
         ("<", FieldOp::Lt),
     ];
+    let mut best: Option<(usize, usize, FieldOp)> = None;
     for (token, op) in ops {
-        if let Some((field, raw_val)) = expr.split_once(token) {
-            let field = field.trim();
-            if field.is_empty() {
-                return Err(CliError::usage(format!(
-                    "missing field name in --where '{expr}'"
-                )));
+        if let Some(pos) = expr.find(token) {
+            let replace = match best {
+                None => true,
+                Some((best_pos, best_len, _)) => {
+                    pos < best_pos || (pos == best_pos && token.len() > best_len)
+                }
+            };
+            if replace {
+                best = Some((pos, token.len(), op));
             }
-            return Ok(FieldFilter {
-                field: field.to_owned(),
-                op,
-                value: parse_scalar_value(raw_val),
-            });
         }
+    }
+    if let Some((pos, len, op)) = best {
+        let field = expr[..pos].trim();
+        let raw_val = &expr[pos + len..];
+        if field.is_empty() {
+            return Err(CliError::usage(format!(
+                "missing field name in --where '{expr}'"
+            )));
+        }
+        return Ok(FieldFilter {
+            field: field.to_owned(),
+            op,
+            value: parse_scalar_value(raw_val),
+        });
     }
     Err(CliError::usage(format!(
         "invalid --where expression '{expr}' (use =, !=, >, >=, <, <=, or ~=)"
@@ -680,5 +755,16 @@ mod tests {
         let f = parse_where_expr("reason~=nack").expect("contains");
         assert_eq!(f.op, FieldOp::Contains);
         assert_eq!(f.value, serde_json::json!("nack"));
+
+        // RHS containing another operator token must still split on the leftmost operator.
+        let f = parse_where_expr("note=a!=b").expect("rhs op");
+        assert_eq!(f.field, "note");
+        assert_eq!(f.op, FieldOp::Eq);
+        assert_eq!(f.value, serde_json::json!("a!=b"));
+
+        let f = parse_where_expr("cond=x<=1").expect("rhs le");
+        assert_eq!(f.field, "cond");
+        assert_eq!(f.op, FieldOp::Eq);
+        assert_eq!(f.value, serde_json::json!("x<=1"));
     }
 }

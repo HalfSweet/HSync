@@ -51,7 +51,7 @@ Exit codes:
 - **Durations**: `50ns`, `250us`, `250µs`, `100ms`, `2s`
 - **Counts**: `4096`, `250k`, `2.5M`
 - **Byte limits**: `512M`, `2G`, `256MiB`
-- **Positions (`--from` / `--to` / `--pulse`)**:
+- **Positions (`--from` / `--to`, and `<pos>` in `--pulse <ch>@<pos>`)**:
   - `@12000` or `12000`: sample index
   - `12.5ms`, `500us`: absolute time from sample 0
   - `t`, `t+500us`, `t-100us`, `t+@64`: relative to `triggerSample`
