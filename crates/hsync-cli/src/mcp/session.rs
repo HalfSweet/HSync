@@ -19,11 +19,13 @@ use serde_json::{Value, json};
 
 use crate::commands::capture::{
     DEFAULT_MAX_MEMORY, DEFAULT_TOTAL_TIMEOUT, DEFAULT_TRIGGER_TIMEOUT, DeviceConfigInput,
-    ExecResult, configure_device, current_choice_option, current_integer_option,
+    ExecHandle, ExecResult, configure_device, current_choice_option, current_integer_option,
     estimate_memory_bytes, save_or_export_capture, spawn_exec, take_fallback_snapshot,
 };
 use crate::commands::catalog::{filter_catalog, inspect_protocol};
-use crate::commands::decode::{collect_summaries, parse_role, parse_where_expr, timed_row};
+use crate::commands::decode::{
+    check_decoder_errors, collect_summaries, parse_role, parse_where_expr, timed_row,
+};
 use crate::commands::devices::resolve_device_id;
 use crate::commands::doctor;
 use crate::commands::inspect;
@@ -37,7 +39,7 @@ use crate::resources::Resources;
 use crate::transcript::build_transcript;
 use crate::units::{
     Timestamp, format_bytes, parse_bytes, parse_channel_list, parse_duration, parse_position,
-    parse_span_samples, parse_trigger_spec, resolve_channel,
+    parse_span_samples, parse_span_samples_floor, parse_trigger_spec, resolve_channel,
 };
 
 const DEFAULT_LIMIT: usize = 50;
@@ -61,6 +63,7 @@ struct PreparedCapture {
 
 struct ArmedJob {
     job_id: String,
+    request_id: Option<Value>,
     workspace: Workspace,
     capture_id: u64,
     device_state: DeviceState,
@@ -80,6 +83,7 @@ pub struct McpSession {
     next_capture_seq: u64,
     next_job_seq: u64,
     armed: Option<ArmedJob>,
+    current_request_id: Option<Value>,
     loaded_modules: Vec<PathBuf>,
 }
 
@@ -94,13 +98,22 @@ impl McpSession {
             next_capture_seq: 1,
             next_job_seq: 1,
             armed: None,
+            current_request_id: None,
             loaded_modules: Vec::new(),
         }
     }
 
-    /// Cancels an armed capture if one is currently active (e.g. on `notifications/cancelled`).
-    pub fn cancel_armed_if_any(&mut self) {
-        if self.armed.is_some() {
+    pub fn set_current_request_id(&mut self, id: Option<Value>) {
+        self.current_request_id = id;
+    }
+
+    /// Cancels an armed capture if `request_id` is omitted or matches the request that armed it.
+    pub fn cancel_armed_if_matching(&mut self, request_id: Option<&Value>) {
+        let should_cancel = self
+            .armed
+            .as_ref()
+            .is_some_and(|job| request_id.is_none() || job.request_id.as_ref() == request_id);
+        if should_cancel {
             self.instrument.stop();
         }
     }
@@ -346,10 +359,6 @@ impl McpSession {
         };
         let instant = bool_arg(args, "instant").unwrap_or(false) || triggers.is_empty();
         let has_trigger = !instant;
-        let preset = (!channel_names.is_empty()).then(|| hsync_driver::CapturePreset {
-            channel_names: channel_names.clone(),
-            decoders: None,
-        });
         let request = CaptureRequest {
             triggers,
             trigger_position: trigger_pos.min(state.trigger.max_position),
@@ -358,7 +367,7 @@ impl McpSession {
             looping: false,
             hold: false,
             keep_stopped: false,
-            preset,
+            preset: None,
         };
         Ok(PreparedCapture {
             state,
@@ -385,11 +394,17 @@ impl McpSession {
             Some(raw) => parse_bytes(raw)?,
             None => DEFAULT_MAX_MEMORY,
         };
-        let decoder_specs = str_array_arg(args, "decoders");
+        let decoder_specs = opt_str_array(args, "decoders")?;
         let mut ws = self.new_workspace()?;
         let decoder_entries = parse_decoder_list(&ws, &decoder_specs, &channel_names)?;
 
         if bool_arg(args, "dryRun").unwrap_or(false) {
+            let active_analog: Vec<ChannelIndex> = state
+                .analog_inputs
+                .iter()
+                .filter(|a| a.enabled)
+                .map(|a| a.index)
+                .collect();
             return Ok(json!({
                 "dryRun": true,
                 "device": state.info.id,
@@ -400,6 +415,7 @@ impl McpSession {
                 "sampleLimit": sample_limit,
                 "durationNs": (samplerate > 0).then(|| sample_limit as f64 * 1e9 / samplerate as f64),
                 "enabledChannels": state.enabled_channels,
+                "analogChannels": active_analog,
                 "hardwareDepth": state.hardware_depth,
                 "estimatedMemoryBytes": estimated_memory,
                 "maxMemoryBytes": max_memory,
@@ -468,6 +484,13 @@ impl McpSession {
     }
 
     fn tool_capture_arm(&mut self, args: &Value) -> Result<Value, CliError> {
+        if let Some(existing) = &self.armed {
+            return Err(CliError::config(
+                "cli.alreadyArmed",
+                format!("an armed capture ({}) is already pending", existing.job_id),
+                Some("Call capture_collect or capture_stop before arming another capture.".into()),
+            ));
+        }
         let PreparedCapture {
             state,
             channel_names,
@@ -516,6 +539,7 @@ impl McpSession {
         let model = state.info.model.clone();
         self.armed = Some(ArmedJob {
             job_id: job_id.clone(),
+            request_id: self.current_request_id.clone(),
             workspace: ws,
             capture_id: cap_id,
             device_state: state,
@@ -537,13 +561,8 @@ impl McpSession {
     }
 
     fn tool_capture_collect(&mut self, args: &Value) -> Result<Value, CliError> {
-        let job = self.armed.take().ok_or_else(|| {
-            CliError::config(
-                "cli.noArmedCapture",
-                "no armed capture is waiting; call capture_arm first",
-                None,
-            )
-        })?;
+        // Validate every argument BEFORE removing `self.armed` so invalid parameters
+        // never orphan a running acquisition and lock the session in `error.session.busy`.
         let trigger_timeout = match str_arg(args, "triggerTimeout") {
             Some(raw) => parse_duration(raw)?,
             None => DEFAULT_TRIGGER_TIMEOUT,
@@ -555,9 +574,18 @@ impl McpSession {
         let fallback_instant = bool_arg(args, "fallbackInstant").unwrap_or(false);
         let out_path = str_arg(args, "outPath");
         let do_inspect = bool_arg(args, "inspect").unwrap_or(false);
-        let decoder_specs = str_array_arg(args, "decoders");
-        let decoder_entries =
-            parse_decoder_list(&job.workspace, &decoder_specs, &job.channel_names)?;
+        let decoder_specs = opt_str_array(args, "decoders")?;
+        let decoder_entries = {
+            let job_ref = self.armed.as_ref().ok_or_else(|| {
+                CliError::config(
+                    "cli.noArmedCapture",
+                    "no armed capture is waiting; call capture_arm first",
+                    None,
+                )
+            })?;
+            parse_decoder_list(&job_ref.workspace, &decoder_specs, &job_ref.channel_names)?
+        };
+        let job = self.armed.take().expect("verified armed job");
 
         let mut response = self.finish_capture_loop(
             job.workspace,
@@ -583,10 +611,30 @@ impl McpSession {
     }
 
     fn tool_capture_stop(&mut self) -> Result<Value, CliError> {
-        let had = self.armed.take().map(|j| j.job_id);
+        let armed = self.armed.take();
+        let was_capturing = armed.is_some() || self.instrument.is_capturing();
+        let had = armed.as_ref().map(|j| j.job_id.clone());
         self.instrument.stop();
+        // Wait briefly for acquisition shutdown so an immediate capture_arm/device_close does not race.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        if let Some(job) = armed {
+            if job.latest.phase != LivePhase::Ended {
+                while Instant::now() < deadline {
+                    match job.rx.recv_timeout(Duration::from_millis(25)) {
+                        Ok(status) if status.phase == LivePhase::Ended => break,
+                        Ok(_) => {}
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            }
+        } else {
+            while self.instrument.is_capturing() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
         Ok(json!({
-            "stopped": had.is_some() || self.instrument.is_capturing(),
+            "stopped": was_capturing,
             "jobId": had,
         }))
     }
@@ -610,7 +658,7 @@ impl McpSession {
         decoder_entries: Vec<hsync_session::DecoderEntry>,
         do_inspect: bool,
     ) -> Result<Value, CliError> {
-        let mut exec_handle = None;
+        let mut exec_handle: Option<ExecHandle> = None;
         let mut trigger_timed_out = false;
         let mut total_timed_out = false;
         let mut stop_sent = false;
@@ -646,7 +694,8 @@ impl McpSession {
             }
         }
 
-        let exec_result: Option<ExecResult> = exec_handle.and_then(|h| h.join().ok());
+        let exec_result: Option<ExecResult> = exec_handle
+            .and_then(|h| h.finish(trigger_timed_out || total_timed_out, Duration::from_secs(2)));
 
         if trigger_timed_out {
             let timeout_ms = trigger_timeout.as_millis() as u64;
@@ -667,6 +716,7 @@ impl McpSession {
                     "triggered": false,
                     "endReason": "triggerTimeout",
                     "timeoutMs": timeout_ms,
+                    "outputFile": out_path,
                     "exec": exec_result,
                     "fallbackSnapshot": fallback,
                 }));
@@ -830,7 +880,15 @@ impl McpSession {
         let key = self.resolve_capture_key(args)?;
         self.captures.remove(&key);
         if self.active_capture.as_deref() == Some(key.as_str()) {
-            self.active_capture = self.captures.keys().next_back().cloned();
+            self.active_capture = self
+                .captures
+                .keys()
+                .max_by_key(|k| {
+                    k.strip_prefix("cap-")
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .unwrap_or(0)
+                })
+                .cloned();
         }
         Ok(json!({
             "closed": key,
@@ -885,7 +943,11 @@ impl McpSession {
         }
         let range = (from > 0 || to < len).then_some((from, to.saturating_sub(1)));
         let channels = match str_arg(args, "channels") {
-            Some(raw) => parse_channel_list(raw, &names)?,
+            Some(raw) => {
+                let parsed = parse_channel_list(raw, &names)?;
+                validate_capture_channels(&parsed, &summary)?;
+                parsed
+            }
             None => Vec::new(),
         };
 
@@ -939,7 +1001,11 @@ impl McpSession {
             return Err(CliError::usage("'from' must not exceed 'to'"));
         }
         let selected = match str_arg(args, "channels") {
-            Some(raw) => Some(parse_channel_list(raw, &names)?),
+            Some(raw) => {
+                let parsed = parse_channel_list(raw, &names)?;
+                validate_capture_channels(&parsed, &summary)?;
+                Some(parsed)
+            }
             None => None,
         };
         let burst_gap = match str_arg(args, "burstGap") {
@@ -966,7 +1032,7 @@ impl McpSession {
     }
 
     fn tool_decode_set(&mut self, args: &Value) -> Result<Value, CliError> {
-        let specs = str_array_arg(args, "decoders");
+        let specs = require_str_array(args, "decoders")?;
         let error_limit = u64_arg(args, "errorLimit").unwrap_or(10) as usize;
         let (handle, stored) = self.get_capture_mut(args)?;
         let summary = stored.workspace.summary().ok_or_else(|| {
@@ -984,6 +1050,9 @@ impl McpSession {
             .set_decoders(stored.capture_id, Value::Array(values))?;
         let decoding = stored.workspace.decoding(stored.capture_id)?;
         decoding.wait();
+        if !specs.is_empty() {
+            check_decoder_errors(&decoding)?;
+        }
         let decoders = collect_summaries(&decoding, &updated, error_limit);
         Ok(json!({
             "captureId": handle,
@@ -1049,12 +1118,12 @@ impl McpSession {
             None
         };
 
-        let kinds = str_array_arg(args, "kinds");
+        let kinds = opt_str_array(args, "kinds")?;
         let mut roles = Vec::new();
         if bool_arg(args, "errorsOnly").unwrap_or(false) {
             roles.push(EventRole::Error);
         }
-        for r in str_array_arg(args, "roles") {
+        for r in opt_str_array(args, "roles")? {
             let parsed = parse_role(&r)?;
             if !roles.contains(&parsed) {
                 roles.push(parsed);
@@ -1067,7 +1136,7 @@ impl McpSession {
             None => None,
         };
         let mut fields = Vec::new();
-        for expr in str_array_arg(args, "where") {
+        for expr in opt_str_array(args, "where")? {
             fields.push(parse_where_expr(&expr)?);
         }
         let filter = EventFilter {
@@ -1301,7 +1370,12 @@ impl McpSession {
         match mode {
             "pulse" => {
                 let ch = resolve_channel(require_str(args, "channel")?, &names)?;
-                let pos = parse_position(require_str(args, "at")?, rate, len, trig)?;
+                let at_raw = require_str(args, "at")?;
+                let pos = if at_raw.trim().eq_ignore_ascii_case("end") && len > 0 {
+                    len - 1
+                } else {
+                    parse_position(at_raw, rate, len, trig)?
+                };
                 let info = hsync_session::pulse(&capture, ch, pos)?
                     .ok_or_else(|| CliError::usage("position lies outside capture"))?;
                 let width = info.end - info.start;
@@ -1326,18 +1400,34 @@ impl McpSession {
                     Some(raw) => parse_channel_list(raw, &names)?,
                     None => summary.channels.iter().map(|c| c.index).collect(),
                 };
-                let counts = hsync_session::edges(&capture, from, to.saturating_sub(1), &channels)?;
-                let rows: Vec<Value> = counts
-                    .into_iter()
-                    .map(|e| {
-                        json!({
-                            "channel": e.channel,
-                            "name": names.get(&e.channel).cloned().unwrap_or_else(|| e.channel.to_string()),
-                            "rising": e.rising,
-                            "falling": e.falling,
+                let rows: Vec<Value> = if from >= to {
+                    validate_capture_channels(&channels, &summary)?;
+                    channels
+                        .into_iter()
+                        .map(|ch| {
+                            json!({
+                                "channel": ch,
+                                "name": names.get(&ch).cloned().unwrap_or_else(|| ch.to_string()),
+                                "rising": 0,
+                                "falling": 0,
+                            })
                         })
-                    })
-                    .collect();
+                        .collect()
+                } else {
+                    let counts =
+                        hsync_session::edges(&capture, from, to.saturating_sub(1), &channels)?;
+                    counts
+                        .into_iter()
+                        .map(|e| {
+                            json!({
+                                "channel": e.channel,
+                                "name": names.get(&e.channel).cloned().unwrap_or_else(|| e.channel.to_string()),
+                                "rising": e.rising,
+                                "falling": e.falling,
+                            })
+                        })
+                        .collect()
+                };
                 Ok(json!({
                     "captureId": handle,
                     "rangeStart": Timestamp::of(from, rate, trig),
@@ -1347,7 +1437,7 @@ impl McpSession {
             }
             "glitches" => {
                 let ch = resolve_channel(require_str(args, "channel")?, &names)?;
-                let max_width = parse_span_samples(require_str(args, "maxWidth")?, rate)?;
+                let max_width = parse_span_samples_floor(require_str(args, "maxWidth")?, rate)?;
                 let data = capture.channel(ch).ok_or_else(|| {
                     CliError::config(
                         "error.session.unknownChannel",
@@ -1504,31 +1594,102 @@ impl McpSession {
                 }))
             }
             (None, Some(query)) => {
+                if bool_arg(args, "reverse").unwrap_or(false) {
+                    return Err(CliError::usage(
+                        "'reverse' is only supported with 'pattern', not 'query'",
+                    ));
+                }
                 let decoding = stored.workspace.decoding(stored.capture_id)?;
                 decoding.wait();
-                let result = decoding
-                    .search(query)
-                    .ok_or_else(|| CliError::usage("'query' cannot be blank"))?;
-                let truncated = result.truncated || result.hits.len() > limit;
-                let hits: Vec<Value> = result
-                    .hits
-                    .into_iter()
-                    .take(limit)
-                    .map(|hit| {
-                        let row = decoding
-                            .stream(hit.decoder, hit.stream, None, false, hit.row, 1)
-                            .and_then(|page| page.rows.into_iter().next());
-                        json!({
-                            "decoder": hit.decoder,
-                            "stream": hit.stream,
-                            "row": hit.row,
-                            "start": Timestamp::of(hit.start, rate, trig),
-                            "end": Timestamp::of(hit.end, rate, trig),
-                            "kind": row.as_ref().map(|r| r.kind.clone()),
-                            "payload": row.map(|r| r.payload),
-                        })
-                    })
-                    .collect();
+                let statuses = decoding.statuses();
+                if statuses.is_empty() {
+                    return Err(CliError::config(
+                        "cli.noDecoders",
+                        "capture has no decoders to search",
+                        Some("Call decode_set before searching decoded events.".into()),
+                    ));
+                }
+                let (hits, truncated) =
+                    if str_arg(args, "from").is_some() || str_arg(args, "to").is_some() {
+                        let from = match str_arg(args, "from") {
+                            Some(raw) => parse_position(raw, rate, len, trig)?,
+                            None => 0,
+                        };
+                        let to = match str_arg(args, "to") {
+                            Some(raw) => parse_position(raw, rate, len, trig)?,
+                            None => len,
+                        };
+                        if from > to {
+                            return Err(CliError::usage("'from' must not exceed 'to'"));
+                        }
+                        let needle = Needle::parse(query)
+                            .ok_or_else(|| CliError::usage("'query' cannot be blank"))?;
+                        let filter = EventFilter {
+                            range: Some(from..to),
+                            needle: Some(needle),
+                            ..EventFilter::default()
+                        };
+                        let fetch = limit.saturating_add(1).min(u32::MAX as usize) as u32;
+                        let mut rows = Vec::new();
+                        let mut any_trunc = false;
+                        for dec in statuses {
+                            for st in dec.streams {
+                                if let Some(page) =
+                                    decoding.filter(dec.index, st.index, &filter, 0, fetch)
+                                {
+                                    if page.total as usize > page.rows.len() {
+                                        any_trunc = true;
+                                    }
+                                    for row in page.rows {
+                                        rows.push((dec.index, st.index, row));
+                                    }
+                                }
+                            }
+                        }
+                        rows.sort_by_key(|(d, s, r)| (r.start, *d, *s, r.index));
+                        let trunc = any_trunc || rows.len() > limit;
+                        let hits: Vec<Value> = rows
+                            .into_iter()
+                            .take(limit)
+                            .map(|(d, s, row)| {
+                                json!({
+                                    "decoder": d,
+                                    "stream": s,
+                                    "row": row.index,
+                                    "start": Timestamp::of(row.start, rate, trig),
+                                    "end": Timestamp::of(row.end, rate, trig),
+                                    "kind": row.kind,
+                                    "payload": row.payload,
+                                })
+                            })
+                            .collect();
+                        (hits, trunc)
+                    } else {
+                        let result = decoding
+                            .search(query)
+                            .ok_or_else(|| CliError::usage("'query' cannot be blank"))?;
+                        let truncated = result.truncated || result.hits.len() > limit;
+                        let hits: Vec<Value> = result
+                            .hits
+                            .into_iter()
+                            .take(limit)
+                            .map(|hit| {
+                                let row = decoding
+                                    .stream(hit.decoder, hit.stream, None, false, hit.row, 1)
+                                    .and_then(|page| page.rows.into_iter().next());
+                                json!({
+                                    "decoder": hit.decoder,
+                                    "stream": hit.stream,
+                                    "row": hit.row,
+                                    "start": Timestamp::of(hit.start, rate, trig),
+                                    "end": Timestamp::of(hit.end, rate, trig),
+                                    "kind": row.as_ref().map(|r| r.kind.clone()),
+                                    "payload": row.map(|r| r.payload),
+                                })
+                            })
+                            .collect();
+                        (hits, truncated)
+                    };
                 Ok(json!({
                     "captureId": handle,
                     "query": query,
@@ -1542,6 +1703,22 @@ impl McpSession {
             )),
         }
     }
+}
+
+fn validate_capture_channels(
+    channels: &[ChannelIndex],
+    summary: &hsync_session::CaptureSummary,
+) -> Result<(), CliError> {
+    for &ch in channels {
+        if !summary.channels.iter().any(|c| c.index == ch) {
+            return Err(CliError::config(
+                "error.session.unknownChannel",
+                format!("capture has no channel D{ch}"),
+                Some("Call capture_inspect to list available channels.".into()),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn parse_decoder_list(
@@ -1558,9 +1735,15 @@ fn parse_decoder_list(
 
 fn parse_names_object(value: Option<&Value>) -> Result<BTreeMap<ChannelIndex, String>, CliError> {
     let mut map = BTreeMap::new();
-    let Some(obj) = value.and_then(Value::as_object) else {
+    let Some(val) = value else {
         return Ok(map);
     };
+    if val.is_null() {
+        return Ok(map);
+    }
+    let obj = val.as_object().ok_or_else(|| {
+        CliError::usage("'names' must be a JSON object mapping channels to strings")
+    })?;
     for (k, v) in obj {
         let ch = resolve_channel(k, &BTreeMap::new())?;
         let name = v
@@ -1573,9 +1756,15 @@ fn parse_names_object(value: Option<&Value>) -> Result<BTreeMap<ChannelIndex, St
 
 fn parse_options_object(value: Option<&Value>) -> Result<Vec<(String, String)>, CliError> {
     let mut out = Vec::new();
-    let Some(obj) = value.and_then(Value::as_object) else {
+    let Some(val) = value else {
         return Ok(out);
     };
+    if val.is_null() {
+        return Ok(out);
+    }
+    let obj = val
+        .as_object()
+        .ok_or_else(|| CliError::usage("'options' must be a JSON object"))?;
     for (k, v) in obj {
         let text = match v {
             Value::String(s) => s.clone(),
@@ -1603,14 +1792,35 @@ fn u64_arg(args: &Value, key: &str) -> Option<u64> {
     args.get(key).and_then(Value::as_u64)
 }
 
-fn str_array_arg(args: &Value, key: &str) -> Vec<String> {
-    args.get(key)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
+fn opt_str_array(args: &Value, key: &str) -> Result<Vec<String>, CliError> {
+    let Some(val) = args.get(key) else {
+        return Ok(Vec::new());
+    };
+    if val.is_null() {
+        return Ok(Vec::new());
+    }
+    parse_str_array(val, key)
+}
+
+fn require_str_array(args: &Value, key: &str) -> Result<Vec<String>, CliError> {
+    let val = args
+        .get(key)
+        .ok_or_else(|| CliError::usage(format!("missing required array parameter '{key}'")))?;
+    parse_str_array(val, key)
+}
+
+fn parse_str_array(val: &Value, key: &str) -> Result<Vec<String>, CliError> {
+    let arr = val
+        .as_array()
+        .ok_or_else(|| CliError::usage(format!("parameter '{key}' must be an array of strings")))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let s = item
+            .as_str()
+            .ok_or_else(|| CliError::usage(format!("parameter '{key}[{idx}]' must be a string")))?;
+        out.push(s.to_owned());
+    }
+    Ok(out)
 }
 
 fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, CliError> {

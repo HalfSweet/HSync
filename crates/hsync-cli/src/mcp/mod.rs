@@ -88,27 +88,64 @@ fn handle_message(raw: &str, session: &mut McpSession) -> Option<Value> {
         }
     };
 
+    match msg {
+        Value::Object(_) => handle_single(msg, session),
+        Value::Array(items) => {
+            if items.is_empty() {
+                return Some(jsonrpc_error(
+                    Value::Null,
+                    -32600,
+                    "Invalid Request: empty batch",
+                ));
+            }
+            let replies: Vec<Value> = items
+                .into_iter()
+                .filter_map(|item| handle_single(item, session))
+                .collect();
+            if replies.is_empty() {
+                None
+            } else {
+                Some(Value::Array(replies))
+            }
+        }
+        _ => Some(jsonrpc_error(
+            Value::Null,
+            -32600,
+            "Invalid Request: expected JSON object or batch array",
+        )),
+    }
+}
+
+fn handle_single(msg: Value, session: &mut McpSession) -> Option<Value> {
+    if !msg.is_object() {
+        return Some(jsonrpc_error(
+            Value::Null,
+            -32600,
+            "Invalid Request: batch element must be a JSON object",
+        ));
+    }
     let id = msg.get("id").cloned();
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
         // Ignore client responses or malformed notifications without an id.
         return id.map(|id| jsonrpc_error(id, -32600, "Invalid Request: missing method"));
     };
 
+    let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+
     // Notifications (no `id`) must never receive a JSON-RPC response.
     let Some(req_id) = id else {
         if method == "notifications/cancelled" {
-            session.cancel_armed_if_any();
+            let cancel_id = params.get("requestId");
+            session.cancel_armed_if_matching(cancel_id);
         }
         return None;
     };
-
-    let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
 
     let result = match method {
         "initialize" => Ok(handle_initialize(&params)),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": schema::tools_list() })),
-        "tools/call" => handle_tool_call(&params, session),
+        "tools/call" => handle_tool_call(&req_id, &params, session),
         "resources/list" => Ok(handle_resources_list()),
         "resources/read" => handle_resources_read(&params),
         "prompts/list" => Ok(json!({ "prompts": [] })),
@@ -160,16 +197,30 @@ fn handle_initialize(params: &Value) -> Value {
     })
 }
 
-fn handle_tool_call(params: &Value, session: &mut McpSession) -> Result<Value, (i32, String)> {
+fn handle_tool_call(
+    req_id: &Value,
+    params: &Value,
+    session: &mut McpSession,
+) -> Result<Value, (i32, String)> {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return Err((-32602, "tools/call requires string parameter 'name'".into()));
     };
-    let arguments = params
-        .get("arguments")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let arguments = match params.get("arguments") {
+        None | Some(Value::Null) => json!({}),
+        Some(obj @ Value::Object(_)) => obj.clone(),
+        Some(_) => {
+            return Err((
+                -32602,
+                "tools/call 'arguments' must be a JSON object".into(),
+            ));
+        }
+    };
 
-    match session.call_tool(name, &arguments) {
+    session.set_current_request_id(Some(req_id.clone()));
+    let outcome = session.call_tool(name, &arguments);
+    session.set_current_request_id(None);
+
+    match outcome {
         Ok(payload) => {
             let text =
                 serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
