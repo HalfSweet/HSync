@@ -347,8 +347,8 @@ impl DecodeSet {
     /// Waits until every started decoder has finished (or failed). Only call after the capture
     /// has finished (`Position::finishing = true`) or [`Self::cancel`] has been called.
     pub fn wait(&self) {
-        for entry in self.entries.write().iter_mut() {
-            if let Some(decoder) = &mut entry.decoder {
+        for entry in self.entries.read().iter() {
+            if let Some(decoder) = &entry.decoder {
                 decoder.join();
             }
         }

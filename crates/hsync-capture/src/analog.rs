@@ -194,11 +194,15 @@ impl AnalogData {
         end: SampleIndex,
         bins: usize,
     ) -> Vec<Option<(f32, f32)>> {
-        let n = end.saturating_sub(start);
-        (0..bins as u64)
+        if bins == 0 || end <= start {
+            return vec![None; bins];
+        }
+        let n = u128::from(end - start);
+        let bins_u128 = bins as u128;
+        (0..bins_u128)
             .map(|column| {
-                let from = start + n * column / bins as u64;
-                let to = start + n * (column + 1) / bins as u64;
+                let from = start + (n * column / bins_u128) as u64;
+                let to = start + (n * (column + 1) / bins_u128) as u64;
                 self.volt_extent(from, to.max(from + 1))
             })
             .collect()

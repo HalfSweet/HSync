@@ -217,7 +217,7 @@ fn a_description_that_does_not_build_is_refused() {
 fn cancelling_ends_the_thread() {
     let capture = demo();
     let rate = capture.samplerate();
-    let (mut decoder, updates) = start(
+    let (decoder, updates) = start(
         uart(rate),
         Arc::new(RwLock::new(capture)),
         Position {

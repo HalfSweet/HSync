@@ -39,7 +39,12 @@ impl FieldFilter {
     pub fn matches(&self, payload: &Value) -> bool {
         let mut current = payload;
         for segment in self.field.split('.') {
-            let Some(next) = current.get(segment) else {
+            let next = match current {
+                Value::Object(map) => map.get(segment),
+                Value::Array(items) => segment.parse::<usize>().ok().and_then(|idx| items.get(idx)),
+                _ => None,
+            };
+            let Some(next) = next else {
                 return false;
             };
             current = next;
@@ -65,15 +70,21 @@ impl FieldFilter {
     }
 }
 
-fn as_number(value: &Value) -> Option<f64> {
-    value.as_f64()
+fn as_i128(value: &Value) -> Option<i128> {
+    value
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| value.as_u64().map(i128::from))
 }
 
 fn values_equal(a: &Value, b: &Value) -> bool {
+    if let (Some(x), Some(y)) = (as_i128(a), as_i128(b)) {
+        return x == y;
+    }
     if a == b {
         return true;
     }
-    if let (Some(x), Some(y)) = (as_number(a), as_number(b)) {
+    if let (Some(x), Some(y)) = (a.as_f64(), b.as_f64()) {
         return x == y;
     }
     if let (Value::String(x), Value::String(y)) = (a, b) {
@@ -83,8 +94,11 @@ fn values_equal(a: &Value, b: &Value) -> bool {
 }
 
 fn compare_numbers(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
-    let x = as_number(a)?;
-    let y = as_number(b)?;
+    if let (Some(x), Some(y)) = (as_i128(a), as_i128(b)) {
+        return Some(x.cmp(&y));
+    }
+    let x = a.as_f64()?;
+    let y = b.as_f64()?;
     x.partial_cmp(&y)
 }
 
@@ -222,6 +236,7 @@ impl Store {
         };
 
         match scope {
+            Some(range) if range.start >= range.end => {}
             Some(range) => {
                 for index in self.overlapping(range) {
                     check_index(index, &mut total, &mut rows);
@@ -321,5 +336,45 @@ mod tests {
         let page = store.filter(None, &err_filter, 0, 10);
         assert_eq!(page.total, 1);
         assert_eq!(page.rows[0].index, 2);
+
+        // Empty range (start == end) must return zero rows even if an event spans across it.
+        let empty_page = store.filter(Some(range(15, 15)), &EventFilter::default(), 0, 10);
+        assert_eq!(empty_page.total, 0);
+        assert!(empty_page.rows.is_empty());
+    }
+
+    #[test]
+    fn field_filter_preserves_64bit_integer_precision_and_indexes_arrays() {
+        let big_a = u64::MAX - 1;
+        let big_b = u64::MAX;
+        let payload = json!({
+            "id": big_a,
+            "bytes": [10, 20, 30],
+        });
+
+        let eq_same = FieldFilter {
+            field: "id".into(),
+            op: FieldOp::Eq,
+            value: json!(big_a),
+        };
+        let eq_diff = FieldFilter {
+            field: "id".into(),
+            op: FieldOp::Eq,
+            value: json!(big_b),
+        };
+        let lt_b = FieldFilter {
+            field: "id".into(),
+            op: FieldOp::Lt,
+            value: json!(big_b),
+        };
+        let arr_elem = FieldFilter {
+            field: "bytes.1".into(),
+            op: FieldOp::Eq,
+            value: json!(20),
+        };
+        assert!(eq_same.matches(&payload));
+        assert!(!eq_diff.matches(&payload));
+        assert!(lt_b.matches(&payload));
+        assert!(arr_elem.matches(&payload));
     }
 }
