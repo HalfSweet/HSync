@@ -752,4 +752,96 @@ fn capture_live_protocol_stop_triggers_early_and_times_out_when_unmet() {
     );
     let err_json: Value = serde_json::from_slice(&out.stderr).expect("json error");
     assert_eq!(err_json["error"]["code"], "cli.triggerTimeout");
+
+    // 4. Demo preset decoders survive --name overrides when pattern=protocol
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--name",
+        "0=MY_SDA",
+        "--stop-on-event",
+        "address 0x62",
+        "--post-trigger",
+        "5ms",
+        "--timeout",
+        "5s",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let renamed_hit = parse_json(&out);
+    assert_eq!(renamed_hit["endReason"], "protocolTrigger");
+
+    // 5. Demo counter pattern has no preset decoders -> fails fast with cli.stopRequiresDecoder
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--option",
+        "pattern=counter",
+        "--stop-on-error",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let err_json: Value = serde_json::from_slice(&out.stderr).expect("json error");
+    assert_eq!(err_json["error"]["code"], "cli.stopRequiresDecoder");
+}
+
+#[test]
+fn assert_edge_cases_reject_missing_streams_channels_and_decoder_errors() {
+    let dsl = demo_protocol_dsl();
+    let dsl_str = dsl.to_str().expect("utf-8 path");
+
+    // --forbid-event on a nonexistent stream must fail (exit 4), never false-green
+    let out = run_cli(&[
+        "assert",
+        dsl_str,
+        "--forbid-event",
+        "nonexistent_stream:address 0x62",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(4));
+    let rep = parse_json(&out);
+    assert_eq!(rep["passed"], false);
+    assert_eq!(
+        rep["checks"][0]["actual"],
+        "no matching decoded stream found"
+    );
+
+    // Leading ':' escapes literal colons without splitting a stream prefix
+    let out = run_cli(&["assert", dsl_str, "--forbid-event", ":foo:bar", "--json"]);
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // --no-errors must fail when an explicit decoder fails to start (missing channel)
+    let out = run_cli(&[
+        "assert",
+        dsl_str,
+        "--decoder",
+        "i2c(scl=99,sda=98)",
+        "--no-errors",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(4));
+    let rep = parse_json(&out);
+    assert_eq!(rep["passed"], false);
+    assert!(
+        rep["checks"][0]["actual"]
+            .as_str()
+            .expect("actual")
+            .contains("failed")
+    );
+
+    // --active on a channel not in the capture fails with config error (exit 2)
+    let out = run_cli(&["assert", dsl_str, "--active", "D99", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    let err_json: Value = serde_json::from_slice(&out.stderr).expect("json error");
+    assert_eq!(err_json["error"]["code"], "error.session.unknownChannel");
 }

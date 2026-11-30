@@ -474,4 +474,19 @@ fn mcp_diff_assert_and_live_protocol_stop() {
         "i2c"
     );
     assert!(proto_cap["structuredContent"]["protocolTrigger"]["matchedEvent"].is_object());
+
+    // Demo counter pattern without explicit decoders must reject protocol stop fast
+    let bad_stop = client.call_tool(
+        "capture",
+        json!({
+            "demo": true,
+            "options": { "pattern": "counter" },
+            "stopOnError": true,
+        }),
+    );
+    assert_eq!(bad_stop["isError"], true);
+    assert_eq!(
+        bad_stop["structuredContent"]["error"]["code"],
+        "cli.stopRequiresDecoder"
+    );
 }
