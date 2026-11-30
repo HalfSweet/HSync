@@ -238,7 +238,23 @@ pub fn evaluate_assertions(
                 let mut total_errors = 0u64;
                 let mut first_error = None;
                 let mut matched_any_stream = false;
+                let mut failed_decoder: Option<(String, CliError)> = None;
                 for dec in &decoder_summaries {
+                    let dec_matches = stream.is_none()
+                        || dec.streams.iter().any(|st| {
+                            stream
+                                .as_deref()
+                                .is_some_and(|w| w.eq_ignore_ascii_case(&st.name))
+                        })
+                        || stream
+                            .as_deref()
+                            .is_some_and(|w| w.eq_ignore_ascii_case(&dec.label));
+                    if dec_matches
+                        && failed_decoder.is_none()
+                        && let Some(err) = &dec.error
+                    {
+                        failed_decoder = Some((dec.label.clone(), err.clone()));
+                    }
                     for st in &dec.streams {
                         if let Some(want) = stream
                             && !want.eq_ignore_ascii_case(&st.name)
@@ -261,7 +277,18 @@ pub fn evaluate_assertions(
                     Some(s) => format!("noErrors({s})"),
                     None => "noErrors".into(),
                 };
-                if !matched_any_stream {
+                if let Some((dec_label, err)) = failed_decoder {
+                    AssertionOutcome {
+                        check: label,
+                        passed: false,
+                        expected: "0 errors and healthy decoders".into(),
+                        actual: format!("decoder '{dec_label}' failed: {}", err.message),
+                        evidence: Some(serde_json::json!({
+                            "decoder": dec_label,
+                            "error": err,
+                        })),
+                    }
+                } else if !matched_any_stream {
                     AssertionOutcome {
                         check: label,
                         passed: false,
@@ -304,7 +331,7 @@ pub fn evaluate_assertions(
                 }
             }
             AssertionSpec::ExpectEvent { stream, query } => {
-                let hit = find_first_matching_event(
+                let (matched_streams, hit) = find_first_matching_event(
                     &decoding,
                     &decoder_summaries,
                     stream.as_deref(),
@@ -312,20 +339,23 @@ pub fn evaluate_assertions(
                     rate,
                     trig,
                 )?;
+                let actual = if !matched_streams {
+                    "no matching decoded stream found".into()
+                } else if hit.is_some() {
+                    "matched".into()
+                } else {
+                    "0 matches".into()
+                };
                 AssertionOutcome {
                     check: format!("expectEvent({query})"),
-                    passed: hit.is_some(),
+                    passed: matched_streams && hit.is_some(),
                     expected: format!("at least 1 event matching '{query}'"),
-                    actual: if hit.is_some() {
-                        "matched".into()
-                    } else {
-                        "0 matches".into()
-                    },
+                    actual,
                     evidence: hit,
                 }
             }
             AssertionSpec::ForbidEvent { stream, query } => {
-                let hit = find_first_matching_event(
+                let (matched_streams, hit) = find_first_matching_event(
                     &decoding,
                     &decoder_summaries,
                     stream.as_deref(),
@@ -333,15 +363,18 @@ pub fn evaluate_assertions(
                     rate,
                     trig,
                 )?;
+                let (passed, actual) = if !matched_streams {
+                    (false, "no matching decoded stream found".into())
+                } else if hit.is_some() {
+                    (false, "found forbidden event".into())
+                } else {
+                    (true, "0 matches".into())
+                };
                 AssertionOutcome {
                     check: format!("forbidEvent({query})"),
-                    passed: hit.is_none(),
+                    passed,
                     expected: format!("0 events matching '{query}'"),
-                    actual: if hit.is_some() {
-                        "found forbidden event".into()
-                    } else {
-                        "0 matches".into()
-                    },
+                    actual,
                     evidence: hit,
                 }
             }
@@ -374,6 +407,13 @@ pub fn evaluate_assertions(
             }
             AssertionSpec::ChannelActivity { channel, expected } => {
                 let ch = resolve_channel(channel, &names)?;
+                if capture.channel(ch).is_none() {
+                    return Err(CliError::config(
+                        "error.session.unknownChannel",
+                        format!("capture has no channel D{ch}"),
+                        None,
+                    ));
+                }
                 let report = inspect::build_report(
                     &capture,
                     &summary,
@@ -510,13 +550,14 @@ fn find_first_matching_event(
     query: &str,
     rate: u64,
     trig: Option<u64>,
-) -> Result<Option<serde_json::Value>, CliError> {
+) -> Result<(bool, Option<serde_json::Value>), CliError> {
     let needle = Needle::parse(query)
         .ok_or_else(|| CliError::usage(format!("blank event query '{query}'")))?;
     let filter = EventFilter {
         needle: Some(needle),
         ..EventFilter::default()
     };
+    let mut matched_any_stream = false;
     for dec in decoders {
         for st in &dec.streams {
             if let Some(want) = stream_filter
@@ -524,22 +565,26 @@ fn find_first_matching_event(
             {
                 continue;
             }
+            matched_any_stream = true;
             if let Some(page) = decoding.filter(dec.index, st.index, &filter, 0, 1)
                 && let Some(row) = page.rows.into_iter().next()
             {
-                return Ok(Some(serde_json::json!({
-                    "stream": st.name,
-                    "row": row.index,
-                    "start": Timestamp::of(row.start, rate, trig),
-                    "end": Timestamp::of(row.end, rate, trig),
-                    "kind": row.kind,
-                    "role": row.role,
-                    "payload": row.payload,
-                })));
+                return Ok((
+                    true,
+                    Some(serde_json::json!({
+                        "stream": st.name,
+                        "row": row.index,
+                        "start": Timestamp::of(row.start, rate, trig),
+                        "end": Timestamp::of(row.end, rate, trig),
+                        "kind": row.kind,
+                        "role": row.role,
+                        "payload": row.payload,
+                    })),
+                ));
             }
         }
     }
-    Ok(None)
+    Ok((matched_any_stream, None))
 }
 
 fn collect_cli_specs(args: &Args) -> Result<Vec<AssertionSpec>, CliError> {
@@ -656,12 +701,16 @@ fn parse_stream_count(raw: &str, flag: &str) -> Result<(String, u64), CliError> 
 }
 
 fn split_optional_stream(raw: &str) -> (Option<String>, String) {
-    if let Some((left, right)) = raw.split_once(':')
+    let trimmed = raw.trim();
+    if let Some(literal) = trimmed.strip_prefix(':') {
+        return (None, literal.trim().to_owned());
+    }
+    if let Some((left, right)) = trimmed.split_once(':')
         && !left.trim().is_empty()
         && !left.contains(' ')
         && !right.trim().is_empty()
     {
         return (Some(left.trim().to_owned()), right.trim().to_owned());
     }
-    (None, raw.trim().to_owned())
+    (None, trimmed.to_owned())
 }

@@ -19,8 +19,9 @@ use crate::pipeline::{load_graph_file, parse_decoder_spec};
 use crate::transcript::{TranscriptLine, build_transcript};
 use crate::units::{format_freq_hz, parse_channel_list};
 
-const DIFF_TRANSCRIPT_CAP: u32 = 10_000;
-const DIFF_LINE_LIMIT: usize = 5_000;
+const DIFF_PAGE_SIZE: u32 = 4_096;
+const DIFF_MAX_RAW_EVENTS: usize = 100_000;
+const DIFF_LINE_LIMIT: usize = 25_000;
 
 pub const USAGE: &str = "\
 hsync-cli diff <before> <after> [options]
@@ -48,9 +49,17 @@ pub struct ChannelDiff {
     pub name_after: Option<String>,
     pub activity_before: Option<ChannelActivity>,
     pub activity_after: Option<ChannelActivity>,
+    pub rising_before: u64,
+    pub rising_after: u64,
+    pub falling_before: u64,
+    pub falling_after: u64,
     pub edges_before: u64,
     pub edges_after: u64,
     pub edges_delta: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub initial_level_before: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub initial_level_after: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duty_before: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,6 +99,8 @@ pub struct StreamDiff {
     pub transcript_lines_before: usize,
     pub transcript_lines_after: usize,
     pub identical: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_divergence: Option<Divergence>,
 }
@@ -138,7 +149,10 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
         apply_decoders(&mut ws_after, sum_after.id, &specs, &graphs)?;
     }
 
-    let names = channel_name_map(&sum_before);
+    let mut names = channel_name_map(&sum_before);
+    for (ch, name) in channel_name_map(&sum_after) {
+        names.entry(ch).or_insert(name);
+    }
     let selected_channels = match args.value("channels") {
         Some(raw) => Some(parse_channel_list(raw, &names)?),
         None => None,
@@ -238,8 +252,21 @@ pub fn compute_diff(
     for ch in all_ch {
         let a = map_a.get(&ch).copied();
         let b = map_b.get(&ch).copied();
-        let edges_a = a.map_or(0, |c| c.rising + c.falling);
-        let edges_b = b.map_or(0, |c| c.rising + c.falling);
+        let rising_a = a.map_or(0, |c| c.rising);
+        let rising_b = b.map_or(0, |c| c.rising);
+        let falling_a = a.map_or(0, |c| c.falling);
+        let falling_b = b.map_or(0, |c| c.falling);
+        let edges_a = rising_a + falling_a;
+        let edges_b = rising_b + falling_b;
+        let init_a = a.and_then(|c| c.initial_level);
+        let init_b = b.and_then(|c| c.initial_level);
+        let duty_a = a.and_then(|c| c.duty_cycle_high);
+        let duty_b = b.and_then(|c| c.duty_cycle_high);
+        let duty_changed = match (duty_a, duty_b) {
+            (Some(da), Some(db)) => (db - da).abs() >= 0.01,
+            (None, None) => false,
+            _ => true,
+        };
         let freq_a = a.and_then(|c| c.estimated_frequency_hz);
         let freq_b = b.and_then(|c| c.estimated_frequency_hz);
         let freq_delta_percent = match (freq_a, freq_b) {
@@ -249,7 +276,10 @@ pub fn compute_diff(
         let act_a = a.map(|c| c.activity);
         let act_b = b.map(|c| c.activity);
         let changed = act_a != act_b
-            || edges_a != edges_b
+            || rising_a != rising_b
+            || falling_a != falling_b
+            || init_a != init_b
+            || duty_changed
             || freq_delta_percent.is_some_and(|p| p.abs() >= 1.0);
         channels.push(ChannelDiff {
             channel: ch,
@@ -257,11 +287,17 @@ pub fn compute_diff(
             name_after: b.map(|c| c.name.clone()),
             activity_before: act_a,
             activity_after: act_b,
+            rising_before: rising_a,
+            rising_after: rising_b,
+            falling_before: falling_a,
+            falling_after: falling_b,
             edges_before: edges_a,
             edges_after: edges_b,
             edges_delta: edges_b as i64 - edges_a as i64,
-            duty_before: a.and_then(|c| c.duty_cycle_high),
-            duty_after: b.and_then(|c| c.duty_cycle_high),
+            initial_level_before: init_a,
+            initial_level_after: init_b,
+            duty_before: duty_a,
+            duty_after: duty_b,
             freq_before_hz: freq_a,
             freq_after_hz: freq_b,
             freq_delta_percent,
@@ -291,7 +327,11 @@ pub fn compute_diff(
         let lines_b: &[TranscriptLine] = b.map_or(&[], |s| s.lines.as_slice());
 
         let divergence = find_first_divergence(lines_a, lines_b, context);
-        let identical = divergence.is_none()
+        let truncated = a.is_some_and(|s| s.truncated) || b.is_some_and(|s| s.truncated);
+        let identical = a.is_some()
+            && b.is_some()
+            && !truncated
+            && divergence.is_none()
             && a.map_or(0, |s| s.total) == b.map_or(0, |s| s.total)
             && a.map_or(0, |s| s.errors) == b.map_or(0, |s| s.errors);
 
@@ -305,6 +345,7 @@ pub fn compute_diff(
             transcript_lines_before: lines_a.len(),
             transcript_lines_after: lines_b.len(),
             identical,
+            truncated,
             first_divergence: divergence,
         });
     }
@@ -331,6 +372,7 @@ struct ExtractedStream {
     total: u64,
     errors: u64,
     lines: Vec<TranscriptLine>,
+    truncated: bool,
 }
 
 fn extract_stream_transcripts(
@@ -356,10 +398,28 @@ fn extract_stream_transcripts(
             } else {
                 st.name.clone()
             };
-            let lines = decoding
-                .filter(dec.index, st.index, &filter, 0, DIFF_TRANSCRIPT_CAP)
-                .map(|page| build_transcript(&st.schema, &page.rows, rate, trig, DIFF_LINE_LIMIT).0)
-                .unwrap_or_default();
+            let mut rows = Vec::new();
+            let mut cursor = 0u32;
+            let mut raw_truncated = false;
+            loop {
+                let Some(page) =
+                    decoding.filter(dec.index, st.index, &filter, cursor, DIFF_PAGE_SIZE)
+                else {
+                    break;
+                };
+                let got = page.rows.len();
+                rows.extend(page.rows);
+                cursor = cursor.saturating_add(got as u32);
+                if cursor >= page.total || got == 0 {
+                    break;
+                }
+                if rows.len() >= DIFF_MAX_RAW_EVENTS {
+                    raw_truncated = true;
+                    break;
+                }
+            }
+            let (lines, lines_truncated) =
+                build_transcript(&st.schema, &rows, rate, trig, DIFF_LINE_LIMIT);
             out.insert(
                 key,
                 ExtractedStream {
@@ -367,6 +427,7 @@ fn extract_stream_transcripts(
                     total: st.total,
                     errors: st.error_count,
                     lines,
+                    truncated: raw_truncated || lines_truncated,
                 },
             );
         }
@@ -498,5 +559,59 @@ fn print_human_diff(before: &str, after: &str, report: &DiffReport) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hsync_capture::LogicCapture;
+    use hsync_session::CaptureSource;
+
+    use super::*;
+
+    fn workspace_from_words(words: &[u64]) -> (Workspace, u64) {
+        let mut cap = LogicCapture::new(1_000_000, [0]);
+        cap.channel_mut(0).expect("ch 0").append_words(words);
+        let mut ws = Workspace::new();
+        let live = ws.begin_live(CaptureSource::Demo, cap, false, None);
+        let id = live.summary.id;
+        (ws, id)
+    }
+
+    #[test]
+    fn channel_diff_detects_polarity_inversion_and_duty_change_with_equal_edges() {
+        // 50% duty square wave vs its inverted twin: identical total edges and frequency,
+        // different initial_level / rising vs falling counts.
+        let (ws_a, id_a) = workspace_from_words(&[0xFFFF_0000_FFFF_0000; 8]);
+        let (ws_b, id_b) = workspace_from_words(&[0x0000_FFFF_0000_FFFF; 8]);
+        let inv = compute_diff(&ws_a, id_a, &ws_b, id_b, None, &[], 2).expect("diff");
+        assert!(!inv.identical);
+        assert_eq!(inv.channels_changed, 1);
+        assert_eq!(inv.channels[0].edges_before, inv.channels[0].edges_after);
+        assert_ne!(
+            inv.channels[0].initial_level_before,
+            inv.channels[0].initial_level_after
+        );
+        assert!(inv.channels[0].changed);
+
+        // 25% duty vs 75% duty with identical rising/falling/total edges and initial_level.
+        let (ws_25, id_25) = workspace_from_words(&[0xFF00_0000_FF00_0000; 8]);
+        let (ws_75, id_75) = workspace_from_words(&[0xFFFF_FF00_FFFF_FF00; 8]);
+        let duty = compute_diff(&ws_25, id_25, &ws_75, id_75, None, &[], 2).expect("diff");
+        assert!(!duty.identical);
+        assert_eq!(duty.channels_changed, 1);
+        assert_eq!(
+            duty.channels[0].rising_before,
+            duty.channels[0].rising_after
+        );
+        assert_eq!(
+            duty.channels[0].falling_before,
+            duty.channels[0].falling_after
+        );
+        assert_eq!(
+            duty.channels[0].initial_level_before,
+            duty.channels[0].initial_level_after
+        );
+        assert!(duty.channels[0].changed);
     }
 }

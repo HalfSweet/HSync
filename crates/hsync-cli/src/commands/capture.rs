@@ -337,10 +337,9 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     for graph_path in args.values("graph") {
         decoder_entries.push(load_graph_file(Path::new(graph_path))?);
     }
-    if stop_matcher.is_some()
-        && decoder_entries.is_empty()
-        && state.info.driver != hsync_demo::DRIVER_NAME
-    {
+    let demo_has_preset_decoders = state.info.driver == hsync_demo::DRIVER_NAME
+        && current_choice_option(&state, OptionKey::Pattern).as_deref() == Some("protocol");
+    if stop_matcher.is_some() && decoder_entries.is_empty() && !demo_has_preset_decoders {
         return Err(CliError::config(
             "cli.stopRequiresDecoder",
             "protocol stop conditions (--stop-on-error / --stop-on-event / --stop-after-events) require at least one --decoder or --graph",
@@ -510,18 +509,30 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let exec_result = exec_handle
         .and_then(|h| h.finish(trigger_timed_out || total_timed_out, Duration::from_secs(2)));
     live_decoding.wait();
-    if let Some(matcher) = &stop_matcher
-        && protocol_hit.is_none()
-    {
-        protocol_hit = matcher.check(&live_decoding, samplerate, latest.trigger_sample);
-        if protocol_hit.is_none() && !trigger_timed_out {
-            return Err(CliError::trigger_timeout(
-                total_timeout.as_millis() as u64,
-                Some(
-                    "No decoded event matched the protocol stop condition before the capture ended; check channel mapping, decoder config, or raise --timeout."
-                        .into(),
-                ),
-            ));
+    if let Some(matcher) = &stop_matcher {
+        let (final_rate, final_trig) = workspace
+            .summary()
+            .map(|s| (s.info.samplerate, s.info.trigger_sample))
+            .unwrap_or((samplerate, latest.trigger_sample));
+        let rechecked = matcher.check(&live_decoding, final_rate, final_trig);
+        match (protocol_hit.as_mut(), rechecked) {
+            (_, Some(fresh)) => protocol_hit = Some(fresh),
+            (Some(prior), None) => prior.evicted_from_buffer = true,
+            (None, None) if !trigger_timed_out => {
+                let (elapsed_ms, hint) = if total_timed_out {
+                    (
+                        total_timeout.as_millis() as u64,
+                        "No decoded event matched the protocol stop condition before --timeout; check channel mapping, decoder config, or raise --timeout.",
+                    )
+                } else {
+                    (
+                        started.elapsed().as_millis() as u64,
+                        "Finite capture ended before any decoded event matched the protocol stop condition; switch to --mode stream, widen --duration/--samples, or check decoder config.",
+                    )
+                };
+                return Err(CliError::trigger_timeout(elapsed_ms, Some(hint.into())));
+            }
+            (None, None) => {}
         }
     }
 

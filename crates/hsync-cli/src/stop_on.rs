@@ -47,6 +47,8 @@ pub struct ProtocolStopHit {
     pub event_count: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_event: Option<TimedEventRow>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub evicted_from_buffer: bool,
 }
 
 /// Compiled matcher evaluated incrementally against a live [`DecodeSet`].
@@ -121,6 +123,7 @@ impl ProtocolStopMatcher {
                             .into_iter()
                             .next()
                             .map(|row| timed_row(row, samplerate, trigger_sample)),
+                        evicted_from_buffer: false,
                     });
                 }
                 if let Some(filter) = &self.event_filter
@@ -132,6 +135,7 @@ impl ProtocolStopMatcher {
                         stream: st.name,
                         event_count: page.events,
                         matched_event: Some(timed_row(row, samplerate, trigger_sample)),
+                        evicted_from_buffer: false,
                     });
                 }
                 if let Some(target) = self.after_events
@@ -142,6 +146,7 @@ impl ProtocolStopMatcher {
                         stream: st.name,
                         event_count: st.progress.events,
                         matched_event: None,
+                        evicted_from_buffer: false,
                     });
                 }
             }
