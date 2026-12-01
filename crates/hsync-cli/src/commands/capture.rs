@@ -39,7 +39,10 @@ use crate::units::{
 /// Default memory guardrail (512 MiB) so an agent cannot accidentally allocate gigabytes.
 const DEFAULT_MAX_MEMORY: u64 = 512 * 1024 * 1024;
 const DEFAULT_TRIGGER_TIMEOUT: Duration = Duration::from_secs(10);
+/// Floor of the default `--timeout`.
 const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
+/// Fixed allowance of the default `--timeout` for arming, upload and saving.
+const TOTAL_TIMEOUT_MARGIN: Duration = Duration::from_secs(10);
 /// How long a capture may take to end after it was told to stop before the CLI gives up on it.
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// How long `--exec` may keep running after a capture ends before it is killed.
@@ -82,7 +85,8 @@ hsync-cli capture [options]
       --trigger-pos <0..90>     Pre-trigger percentage (default 10)
       --instant                 Ignore triggers and capture immediately
       --trigger-timeout <time>  Abort if trigger does not fire in time (default 10s; exit code 3)
-      --timeout <time>          Maximum total wall-clock capture time (default 60s)
+      --timeout <time>          Maximum total wall-clock capture time (default: the requested
+                                length x1.5 + trigger timeout + 10s, at least 60s)
       --fallback-instant        On trigger timeout, take a short instant snapshot to inspect idle levels
       --exec <command>          Arm-then-act: run shell command once capture is armed/started
       --exec-grace <time>       How long --exec may keep running after the capture ends before
@@ -210,10 +214,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         Some(raw) => parse_duration(raw)?,
         None => DEFAULT_TRIGGER_TIMEOUT,
     };
-    let total_timeout = match args.value("timeout") {
-        Some(raw) => parse_duration(raw)?,
-        None => DEFAULT_TOTAL_TIMEOUT,
-    };
+    let explicit_total_timeout = args.value("timeout").map(parse_duration).transpose()?;
     let exec_grace = match args.value("exec-grace") {
         Some(raw) => parse_duration(raw)?,
         None => DEFAULT_EXEC_GRACE,
@@ -283,6 +284,13 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     };
     let instant = args.flag("instant") || (triggers.is_empty() && advanced.is_none());
     let has_trigger = !instant;
+    let total_timeout = explicit_total_timeout.unwrap_or_else(|| {
+        default_total_timeout(
+            sample_limit,
+            samplerate,
+            has_trigger.then_some(trigger_timeout),
+        )
+    });
 
     // Validate custom IR & decoders BEFORE starting hardware capture so bad syntax fails fast.
     let mut workspace = Workspace::new();
@@ -1141,6 +1149,27 @@ fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channels: u
     let raw = logic_bytes.saturating_add(analog_bytes);
     // Include ~10% headroom for mipmap summaries and staging buffers.
     raw.saturating_add(raw / 10)
+}
+
+/// The `--timeout` used when none is given: the requested capture length plus half again, the
+/// trigger timeout when a trigger is armed and a fixed margin, but never less than 60 s, so a
+/// long `--duration` is not cut off by the default.
+fn default_total_timeout(
+    sample_limit: u64,
+    samplerate: u64,
+    trigger_wait: Option<Duration>,
+) -> Duration {
+    let capture = if samplerate > 0 {
+        Duration::try_from_secs_f64(sample_limit as f64 / samplerate as f64)
+            .unwrap_or(Duration::MAX)
+    } else {
+        Duration::ZERO
+    };
+    capture
+        .saturating_add(capture / 2)
+        .saturating_add(trigger_wait.unwrap_or(Duration::ZERO))
+        .saturating_add(TOTAL_TIMEOUT_MARGIN)
+        .max(DEFAULT_TOTAL_TIMEOUT)
 }
 
 /// What the capture loop must do next, as decided by [`CaptureDeadlines::check`].
