@@ -1060,8 +1060,13 @@ impl McpSession {
             .set_decoders(stored.capture_id, Value::Array(values))?;
         let decoding = stored.workspace.decoding(stored.capture_id)?;
         decoding.wait();
-        if !specs.is_empty() {
-            check_decoder_errors(&decoding)?;
+        if !specs.is_empty()
+            && let Err(err) = check_decoder_errors(&decoding)
+        {
+            // A rejected change leaves the capture as it was: put the previous decoders back.
+            let previous = summary.decoders.clone().unwrap_or_else(|| json!([]));
+            stored.workspace.set_decoders(stored.capture_id, previous)?;
+            return Err(err);
         }
         let decoders = collect_summaries(&decoding, &updated, error_limit);
         Ok(json!({
