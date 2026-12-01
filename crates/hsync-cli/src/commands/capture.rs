@@ -1543,3 +1543,134 @@ pub fn save_or_export_capture(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn waiting() -> LiveStatus {
+        LiveStatus {
+            capture_id: 1,
+            phase: LivePhase::Waiting,
+            samples: 0,
+            limit: 1024,
+            trigger_sample: None,
+            hardware_triggered: false,
+            hardware_samples: None,
+            overflow: false,
+            dropped: 0,
+            end: None,
+            error: None,
+        }
+    }
+
+    const DEADLINES: CaptureDeadlines = CaptureDeadlines {
+        trigger: Some(Duration::from_secs(10)),
+        total: Duration::from_secs(60),
+        stop_grace: Duration::from_secs(5),
+    };
+
+    #[test]
+    fn buffer_trigger_reported_by_hardware_counts_as_fired() {
+        // DSLogic buffer mode: still Waiting while the buffer fills, but the trigger fired.
+        let filling = LiveStatus {
+            hardware_triggered: true,
+            hardware_samples: Some(512),
+            ..waiting()
+        };
+        assert!(!trigger_fired(&waiting()));
+        assert!(trigger_fired(&filling));
+        let secs = |s| Duration::from_secs(s);
+        assert_eq!(
+            DEADLINES.check(trigger_fired(&filling), secs(30), None),
+            DeadlineAction::Wait
+        );
+        assert_eq!(
+            DEADLINES.check(trigger_fired(&waiting()), secs(10), None),
+            DeadlineAction::StopTrigger
+        );
+        assert_eq!(
+            DEADLINES.check(trigger_fired(&filling), secs(60), None),
+            DeadlineAction::StopTotal
+        );
+        let instant = CaptureDeadlines {
+            trigger: None,
+            ..DEADLINES
+        };
+        assert_eq!(
+            instant.check(trigger_fired(&waiting()), secs(30), None),
+            DeadlineAction::Wait
+        );
+    }
+
+    #[test]
+    fn a_stopped_capture_that_never_ends_is_given_up_after_the_grace() {
+        let at = Some(Duration::from_secs(60));
+        assert_eq!(
+            DEADLINES.check(true, Duration::from_secs(64), at),
+            DeadlineAction::Wait
+        );
+        assert_eq!(
+            DEADLINES.check(true, Duration::from_secs(65), at),
+            DeadlineAction::GiveUp
+        );
+        assert_eq!(
+            stop_timeout_error(Duration::from_secs(5)).code(),
+            "cli.captureTimeout"
+        );
+    }
+
+    #[test]
+    fn default_total_timeout_covers_long_requests_with_a_60s_floor() {
+        let secs = Duration::from_secs;
+        // 100 ms at 1 MHz: the floor.
+        assert_eq!(default_total_timeout(100_000, 1_000_000, None), secs(60));
+        // 2 minutes: 120 s + 60 s + 10 s.
+        assert_eq!(
+            default_total_timeout(120_000_000, 1_000_000, None),
+            secs(190)
+        );
+        // An armed trigger adds its timeout.
+        assert_eq!(
+            default_total_timeout(120_000_000, 1_000_000, Some(secs(10))),
+            secs(200)
+        );
+        assert_eq!(default_total_timeout(u64::MAX, 0, None), secs(60));
+        assert_eq!(default_total_timeout(u64::MAX, 1, None), Duration::MAX);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_with_a_background_child_holding_its_pipes_still_finishes() {
+        let started = Instant::now();
+        let handle = spawn_exec("sleep 20 & echo started".into());
+        let result = handle
+            .finish(false, Duration::from_secs(10))
+            .expect("exec result");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert!(result.success, "{result:?}");
+        assert_eq!(result.stdout.trim(), "started");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_runs_to_completion_within_the_grace_and_is_killed_after_it() {
+        let done = spawn_exec("sleep 3; echo done".into())
+            .finish(false, Duration::from_secs(10))
+            .expect("exec result");
+        assert!(done.success, "{done:?}");
+        assert_eq!(done.stdout.trim(), "done");
+
+        let started = Instant::now();
+        let killed = spawn_exec("sleep 20".into())
+            .finish(false, Duration::from_millis(200))
+            .expect("exec result");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(!killed.success);
+        assert!(killed.stderr.contains("--exec-grace"), "{killed:?}");
+    }
+}
