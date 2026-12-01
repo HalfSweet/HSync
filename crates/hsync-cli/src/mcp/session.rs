@@ -92,7 +92,6 @@ struct ArmedJob {
     running: RunningCapture,
     samplerate: u64,
     sample_limit: u64,
-    started: Instant,
 }
 
 /// Long-lived state of one MCP stdio session.
@@ -524,7 +523,6 @@ impl McpSession {
                 let _ = tx.send(status);
             }
         });
-        let started = Instant::now();
         let summary = self.instrument.start(&mut ws, request, sink)?;
         let cap_id = summary.id;
 
@@ -552,7 +550,6 @@ impl McpSession {
             },
             samplerate,
             sample_limit,
-            started,
         });
         Ok(json!({
             "jobId": job_id,
@@ -566,6 +563,9 @@ impl McpSession {
     }
 
     fn tool_capture_collect(&mut self, args: &Value) -> Result<Value, CliError> {
+        // The waits count from this call: the agent may have stimulated the DUT for a long
+        // while since capture_arm.
+        let started = Instant::now();
         // Validate every argument BEFORE removing `self.armed` so invalid parameters
         // never orphan a running acquisition and lock the session in `error.session.busy`.
         let trigger_timeout = match str_arg(args, "triggerTimeout") {
@@ -600,7 +600,6 @@ impl McpSession {
             (entries, total)
         };
         let job = self.armed.take().expect("verified armed job");
-        let started = job.started;
 
         let mut response = self.finish_capture_loop(
             job.running,

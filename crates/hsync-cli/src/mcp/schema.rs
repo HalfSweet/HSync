@@ -93,8 +93,8 @@ pub fn tools_list() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "triggerTimeout": { "type": "string", "description": "Max time to wait for trigger (e.g. '10s', '500ms'; default '10s')." },
-                    "timeout": { "type": "string", "description": "Max total wall-clock wait time (default: the armed capture's length x1.5, plus triggerTimeout, plus 10s; at least '60s')." },
+                    "triggerTimeout": { "type": "string", "description": "Max time to wait for the trigger, counted from this call (e.g. '10s', '500ms'; default '10s')." },
+                    "timeout": { "type": "string", "description": "Max total wall-clock wait, counted from this call (default: the armed capture's length x1.5, plus triggerTimeout, plus 10s; at least '60s')." },
                     "fallbackInstant": { "type": "boolean", "description": "On trigger timeout, take a brief instant snapshot to inspect idle pin states." },
                     "outPath": { "type": "string", "description": "Optional path to save (.hsync/.dsl/.csv/.vcd/.fst/.sr/.bin)." },
                     "decoders": { "type": "array", "items": { "type": "string" }, "description": "Shorthand decoder chains or JSON specs to attach immediately." },
