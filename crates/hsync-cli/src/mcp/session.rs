@@ -22,7 +22,7 @@ use crate::commands::capture::{
     CaptureLoop, CaptureRun, DEFAULT_EXEC_GRACE, DEFAULT_MAX_MEMORY, DEFAULT_TRIGGER_TIMEOUT,
     DeviceConfigInput, check_output_path, configure_device, current_choice_option,
     current_integer_option, default_total_timeout, drive_capture, estimate_memory_bytes,
-    save_or_export_capture, take_fallback_snapshot,
+    live_preset, save_or_export_capture, take_fallback_snapshot,
 };
 use crate::commands::catalog::{filter_catalog, inspect_protocol};
 use crate::commands::decode::{
@@ -618,10 +618,11 @@ impl McpSession {
                 .map(serde_json::to_value)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
-            request.preset = Some(hsync_driver::CapturePreset {
-                channel_names: channel_names.clone(),
-                decoders: Some(Value::Array(values)),
-            });
+            request.preset = Some(live_preset(
+                &self.instrument,
+                &channel_names,
+                Value::Array(values),
+            ));
         }
         request.looping = stop_matcher.is_some() && state.can_loop;
 

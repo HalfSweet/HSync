@@ -434,10 +434,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     // Only attach a CapturePreset when explicit live decoders are supplied; leaving `preset` as
     // `None` otherwise preserves `DemoDevice::preset()` (and `rename_channel` applies `--name`
     // overrides right after acquisition).
-    let preset = live_decoders.as_ref().map(|decoders| CapturePreset {
-        channel_names: channel_names.clone(),
-        decoders: Some(decoders.clone()),
-    });
+    let preset = live_decoders.map(|decoders| live_preset(&instrument, &channel_names, decoders));
     let looping = stop_matcher.is_some() && state.can_loop;
     let request = CaptureRequest {
         triggers,
@@ -1255,6 +1252,25 @@ pub fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channel
     let raw = logic_bytes.saturating_add(analog_bytes);
     // Include ~10% headroom for mipmap summaries and staging buffers.
     raw.saturating_add(raw / 10)
+}
+
+/// The preset of a capture whose `decoders` run live: the open device's own channel names
+/// (such as the Demo protocol pattern's SCL and SDA) with `names` over them, and `decoders` in
+/// place of the device's.
+pub fn live_preset(
+    instrument: &Instrument,
+    names: &BTreeMap<ChannelIndex, String>,
+    decoders: serde_json::Value,
+) -> CapturePreset {
+    let mut channel_names = instrument
+        .device_preset()
+        .map(|preset| preset.channel_names)
+        .unwrap_or_default();
+    channel_names.extend(names.iter().map(|(&ch, name)| (ch, name.clone())));
+    CapturePreset {
+        channel_names,
+        decoders: Some(decoders),
+    }
 }
 
 /// The `--timeout` used when none is given: the requested capture length plus half again, the
