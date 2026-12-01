@@ -43,6 +43,8 @@ const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a capture may take to end after it was told to stop before the CLI gives up on it.
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const EXEC_OUTPUT_CAP: usize = 4096;
+/// How long `--exec` output readers may keep draining after the command has exited.
+const EXEC_DRAIN: Duration = Duration::from_millis(500);
 
 pub const FLAGS: &[&str] = &[
     "demo",
@@ -1300,18 +1302,20 @@ fn spawn_exec(command: String) -> ExecHandle {
             std::thread::sleep(Duration::from_millis(15));
         };
 
-        if killed {
-            let drain_until = Instant::now() + Duration::from_millis(100);
-            for handle in [out_reader, err_reader].into_iter().flatten() {
-                while !handle.is_finished() && Instant::now() < drain_until {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                if handle.is_finished() {
-                    let _ = handle.join();
-                }
-            }
+        // A background process the command started (`server &`) may keep the pipes open long
+        // after the shell exits, so the readers get a bounded time to drain and are then left
+        // behind instead of joined.
+        let drain = if killed {
+            Duration::from_millis(100)
         } else {
-            for handle in [out_reader, err_reader].into_iter().flatten() {
+            EXEC_DRAIN
+        };
+        let drain_until = Instant::now() + drain;
+        for handle in [out_reader, err_reader].into_iter().flatten() {
+            while !handle.is_finished() && Instant::now() < drain_until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if handle.is_finished() {
                 let _ = handle.join();
             }
         }
