@@ -377,7 +377,7 @@ fn build_tools() -> Vec<Value> {
                     "channels": { "type": "string", "description": "Channels to render (default: all)." },
                     "from": { "type": "string" },
                     "to": { "type": "string" },
-                    "width": { "type": "integer", "minimum": 16, "maximum": 240, "description": "Columns (default 80)." }
+                    "width": { "type": "integer", "minimum": 16, "maximum": 240, "description": "Columns (default 80; never more than one column per sample)." }
                 }
             }),
         ),

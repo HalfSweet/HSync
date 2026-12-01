@@ -1427,6 +1427,9 @@ impl McpSession {
         if !(16..=240).contains(&width) {
             return Err(CliError::usage("'width' must be between 16 and 240"));
         }
+        // A window narrower than `width` columns would leave columns without samples (drawn
+        // as gaps); show one column per sample instead.
+        let width = width.min(usize::try_from(to - from).unwrap_or(usize::MAX));
         let channels = match str_arg(args, "channels") {
             Some(raw) => parse_channel_list(raw, &names)?,
             None => summary.channels.iter().map(|c| c.index).collect(),
