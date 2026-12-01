@@ -52,7 +52,7 @@ pub use hsync_fileio::{
 };
 pub use hsync_uiharu::{
     EventFilter, EventRole, EventRow, FieldFilter, FieldOp, LaneBlock, Position, RolePart,
-    StreamProgress, StreamSummary, StreamView,
+    SettledWindow, StreamProgress, StreamSummary, StreamView,
 };
 pub use instrument::{
     CaptureRequest, DeviceState, EndKind, EventSink, Instrument, LivePhase, LiveStatus,

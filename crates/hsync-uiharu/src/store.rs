@@ -1,5 +1,7 @@
 //! Keeping the events of one stream and answering the interface's questions about them.
 
+use std::ops::Range;
+
 use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
@@ -410,6 +412,17 @@ impl Store {
             .take_while(move |(_, entry)| entry.start < range.end.0)
             .filter(move |(_, entry)| entry.overlaps(range))
             .map(move |(offset, _)| first + offset)
+    }
+
+    /// The positions of the events whose start lies in `starts` (store ticks), in time order.
+    pub fn starting(&self, starts: Range<u64>) -> Range<usize> {
+        let first = self
+            .entries
+            .partition_point(|entry| entry.start < starts.start);
+        let end = self
+            .entries
+            .partition_point(|entry| entry.start < starts.end);
+        first..end.max(first)
     }
 
     /// Events lying wholly inside `range`.

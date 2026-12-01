@@ -9,7 +9,7 @@ use hsync_capture::LogicCapture;
 use hsync_core::{SampleIndex, UiError};
 use hsync_uiharu::{
     DecodeError, Decoder, EventFilter, EventRole, EventRow, Needle, Position, RolePart,
-    StreamProgress, StreamSummary, StreamView, Update,
+    SettledWindow, StreamProgress, StreamSummary, StreamView, Update,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -423,6 +423,35 @@ impl DecodeSet {
         self.with_decoder(index, |decoder| {
             decoder
                 .for_each_match(stream as usize, filter, skip as usize, visit)
+                .map(|seen| u32::try_from(seen).unwrap_or(u32::MAX))
+        })
+    }
+
+    /// The events of stream `stream` of decoder `index` that have settled since store tick
+    /// `from` (see [`Decoder::settled_since`]): passing each window's end as the next `from`
+    /// reads every event once, as it settles, even while a looping capture drops its oldest
+    /// samples.
+    pub fn settled_since(&self, index: u32, stream: u32, from: u64) -> Option<SettledWindow> {
+        self.with_decoder(index, |decoder| {
+            decoder.settled_since(stream as usize, from)
+        })
+    }
+
+    /// Visits the rows of stream `stream` of decoder `index` starting inside `starts` (store
+    /// ticks, as a [`SettledWindow`] gives them) that match `filter`, passing over the first
+    /// `skip` matches, until `visit` returns `false`. Returns the number of matches seen.
+    pub fn for_each_match_starting(
+        &self,
+        index: u32,
+        stream: u32,
+        starts: Range<u64>,
+        filter: &EventFilter,
+        skip: u32,
+        visit: impl FnMut(EventRow) -> bool,
+    ) -> Option<u32> {
+        self.with_decoder(index, |decoder| {
+            decoder
+                .for_each_match_starting(stream as usize, starts, filter, skip as usize, visit)
                 .map(|seen| u32::try_from(seen).unwrap_or(u32::MAX))
         })
     }

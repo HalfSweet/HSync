@@ -265,10 +265,35 @@ impl Store {
         scope: Option<TickRange>,
         filter: &EventFilter,
         skip: usize,
+        visit: impl FnMut(EventRow) -> bool,
+    ) -> usize {
+        self.visit_matches(self.scope_indices(scope), filter, skip, visit)
+    }
+
+    /// Like [`Self::for_each_match`], over the events whose start lies in `starts` (store
+    /// ticks; see [`Store::starting`]) rather than those overlapping a scope. The filter's range
+    /// is not applied.
+    pub fn for_each_match_starting(
+        &self,
+        starts: Range<u64>,
+        filter: &EventFilter,
+        skip: usize,
+        visit: impl FnMut(EventRow) -> bool,
+    ) -> usize {
+        self.visit_matches(self.starting(starts), filter, skip, visit)
+    }
+
+    /// Visits the events at `indices` matching `filter`, passing over the first `skip`
+    /// matches, until `visit` returns `false`; returns the matches seen.
+    fn visit_matches(
+        &self,
+        indices: impl Iterator<Item = usize>,
+        filter: &EventFilter,
+        skip: usize,
         mut visit: impl FnMut(EventRow) -> bool,
     ) -> usize {
         let mut seen = 0usize;
-        for index in self.scope_indices(scope) {
+        for index in indices {
             let EntryMatch::Yes(row) = self.test_entry(index, filter) else {
                 continue;
             };
