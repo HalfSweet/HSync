@@ -824,3 +824,153 @@ fn split_optional_stream(raw: &str) -> (Option<String>, String) {
     }
     (None, trimmed.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use hsync_capture::LogicCapture;
+    use hsync_session::CaptureSource;
+    use serde_json::json;
+
+    use super::*;
+
+    fn protocol_capture() -> (Workspace, u64) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/resources/demo/protocol.dsl");
+        let mut workspace = Workspace::new();
+        let summary = workspace.open_demo(&path).expect("opens protocol.dsl");
+        (workspace, summary.id)
+    }
+
+    fn check(workspace: &Workspace, id: u64, spec: AssertionSpec) -> AssertionOutcome {
+        evaluate_assertions(workspace, id, &[spec])
+            .expect("evaluates")
+            .checks
+            .remove(0)
+    }
+
+    #[test]
+    fn assertion_fields_are_camel_case_and_checked() {
+        let specs: Vec<AssertionSpec> = serde_json::from_value(json!([
+            { "kind": "frequencyRange", "channel": "D0", "minHz": 1.0, "maxHz": 2.0 },
+            { "kind": "noGlitches", "channel": "D0", "maxWidth": "200ns" },
+            { "kind": "channelActivity", "channel": "D0", "expected": "constantHigh" },
+        ]))
+        .expect("camelCase fields");
+        assert!(matches!(
+            specs[2],
+            AssertionSpec::ChannelActivity {
+                expected: ChannelActivity::ConstantHigh,
+                ..
+            }
+        ));
+        for bad in [
+            json!({ "kind": "frequencyRange", "channel": "D0", "min_hz": 1.0, "max_hz": 2.0 }),
+            json!({ "kind": "noGlitches", "channel": "D0", "maxWidth": "1us", "extra": 1 }),
+            json!({ "kind": "channelActivity", "channel": "D0", "expected": "toggling" }),
+        ] {
+            assert!(
+                serde_json::from_value::<AssertionSpec>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn delta_bound_fails_on_a_pair_past_the_profile_cap() {
+        // 70,016 one-sample high pulses, then a 12-sample one.
+        let mut words = vec![0x5555_5555_5555_5555u64; 2_188];
+        words.push(0x0000_0000_0000_FFF0);
+        let mut capture = LogicCapture::new(1_000_000, [0]);
+        capture
+            .channel_mut(0)
+            .expect("channel")
+            .append_words(&words);
+        let mut workspace = Workspace::new();
+        let id = workspace
+            .begin_live(CaptureSource::Demo, capture, false, None)
+            .summary
+            .id;
+        let outcome = check(
+            &workspace,
+            id,
+            AssertionSpec::DeltaBound {
+                delta: "D0:rise..D0:fall".into(),
+                min: "0s".into(),
+                max: "5us".into(),
+            },
+        );
+        assert!(!outcome.passed, "{outcome:?}");
+        let evidence = outcome.evidence.expect("evidence");
+        assert_eq!(evidence["count"], 2_188 * 32);
+        assert_eq!(evidence["firstViolation"]["deltaSamples"], 12);
+    }
+
+    #[test]
+    fn a_decoder_label_selects_and_counts_its_streams() {
+        let (workspace, id) = protocol_capture();
+        let no_errors = check(
+            &workspace,
+            id,
+            AssertionSpec::NoErrors {
+                stream: Some("I²C".into()),
+            },
+        );
+        assert!(no_errors.passed, "{no_errors:?}");
+        assert_eq!(no_errors.actual, "0 errors");
+        // The I²C decoder's i2c (45 events) and eeprom24xx (none) streams.
+        let min = check(
+            &workspace,
+            id,
+            AssertionSpec::MinEvents {
+                stream: "I²C".into(),
+                min: 45,
+            },
+        );
+        assert!(min.passed, "{min:?}");
+    }
+
+    #[test]
+    fn upper_bounds_fail_on_a_decoder_that_failed() {
+        let (mut workspace, id) = protocol_capture();
+        let catalog = workspace.catalog();
+        let entries = vec![
+            parse_decoder_spec("uart(line=5,baud=115200)", &catalog, &BTreeMap::new())
+                .expect("uart"),
+            parse_decoder_spec("i2c(scl=40,sda=41)", &catalog, &BTreeMap::new()).expect("i2c"),
+        ];
+        workspace
+            .set_decoders(id, serde_json::to_value(entries).expect("JSON"))
+            .expect("sets decoders");
+        let forbid = check(
+            &workspace,
+            id,
+            AssertionSpec::ForbidEvent {
+                stream: Some("i2c".into()),
+                query: "address 0x7F".into(),
+            },
+        );
+        assert!(!forbid.passed);
+        assert!(forbid.actual.contains("failed"), "{forbid:?}");
+        let max = check(
+            &workspace,
+            id,
+            AssertionSpec::MaxEvents {
+                stream: "i2c".into(),
+                max: 1_000,
+            },
+        );
+        assert!(!max.passed);
+        // A healthy decoder is unaffected.
+        let uart = check(
+            &workspace,
+            id,
+            AssertionSpec::MaxEvents {
+                stream: "uart".into(),
+                max: 1_000,
+            },
+        );
+        assert!(uart.passed, "{uart:?}");
+    }
+}

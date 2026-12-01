@@ -636,4 +636,41 @@ mod tests {
         );
         assert!(duty.channels[0].changed);
     }
+
+    fn extracted(lines: usize, total: u64, truncated: bool) -> ExtractedStream {
+        let line = |i: usize| TranscriptLine {
+            start: crate::units::Timestamp::of(i as u64, 1_000_000, None),
+            end: crate::units::Timestamp::of(i as u64 + 1, 1_000_000, None),
+            row_range: (i as u32, i as u32),
+            error: false,
+            text: format!("0x{i:02X}"),
+        };
+        ExtractedStream {
+            schema: "uart.events".into(),
+            total,
+            errors: 0,
+            lines: (0..lines).map(line).collect(),
+            truncated,
+        }
+    }
+
+    #[test]
+    fn long_streams_equal_on_the_lines_compared_are_identical_but_flagged() {
+        // Both streams hold more than the transcript limit: only the first lines compare.
+        let a = extracted(DIFF_LINE_LIMIT, 30_000, true);
+        let b = extracted(DIFF_LINE_LIMIT, 30_000, true);
+        let same = diff_stream("uart".into(), Some(&a), Some(&b), 2);
+        assert!(same.identical);
+        assert!(same.truncated);
+        assert!(same.first_divergence.is_none());
+
+        // Different totals beyond the lines compared still diverge.
+        let longer = extracted(DIFF_LINE_LIMIT, 30_001, true);
+        let other = diff_stream("uart".into(), Some(&a), Some(&longer), 2);
+        assert!(!other.identical);
+        assert!(other.truncated);
+
+        // So does a stream present on one side only.
+        assert!(!diff_stream("uart".into(), Some(&a), None, 2).identical);
+    }
 }

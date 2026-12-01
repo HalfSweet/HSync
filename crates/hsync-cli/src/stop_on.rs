@@ -452,3 +452,241 @@ fn relocate(decoding: &DecodeSet, anchor: &HitAnchor) -> Option<EventRow> {
     )?;
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    use hsync_core::UiError;
+    use hsync_session::{EndKind, LivePhase, Workspace};
+
+    use super::*;
+    use crate::pipeline::parse_decoder_spec;
+
+    /// The Demo protocol capture with its decoders run to the end: I²C (45 events), UART (47),
+    /// SPI and CAN.
+    fn protocol_capture() -> (Workspace, u64, Arc<DecodeSet>) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/resources/demo/protocol.dsl");
+        let mut workspace = Workspace::new();
+        let summary = workspace.open_demo(&path).expect("opens protocol.dsl");
+        let decoding = workspace.decoding(summary.id).expect("decoders");
+        decoding.wait();
+        (workspace, summary.id, decoding)
+    }
+
+    fn matcher(spec: ProtocolStopSpec) -> ProtocolStopMatcher {
+        ProtocolStopMatcher::compile(spec)
+            .expect("valid spec")
+            .expect("active spec")
+    }
+
+    fn ended(error: Option<UiError>) -> LiveStatus {
+        LiveStatus {
+            capture_id: 1,
+            phase: LivePhase::Ended,
+            samples: 0,
+            limit: 0,
+            trigger_sample: None,
+            hardware_triggered: false,
+            hardware_samples: None,
+            overflow: false,
+            dropped: 0,
+            end: Some(if error.is_some() {
+                EndKind::Detached
+            } else {
+                EndKind::Completed
+            }),
+            error,
+        }
+    }
+
+    #[test]
+    fn options_that_cannot_take_effect_are_usage_errors() {
+        for spec in [
+            ProtocolStopSpec {
+                on_error: true,
+                after_events: Some(0),
+                ..ProtocolStopSpec::default()
+            },
+            ProtocolStopSpec {
+                stream: Some("i2c".into()),
+                ..ProtocolStopSpec::default()
+            },
+            ProtocolStopSpec {
+                post_trigger: Some(Duration::from_millis(5)),
+                ..ProtocolStopSpec::default()
+            },
+        ] {
+            let err = ProtocolStopMatcher::compile(spec.clone()).expect_err("rejected");
+            assert_eq!(err.code(), "cli.usage", "{spec:?}");
+        }
+        assert!(
+            ProtocolStopMatcher::compile(ProtocolStopSpec::default())
+                .expect("no condition")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn after_events_stops_at_the_nth_event_and_counts_each_once() {
+        let (_workspace, _, decoding) = protocol_capture();
+        let mut fifth = matcher(ProtocolStopSpec {
+            after_events: Some(5),
+            stream: Some("uart".into()),
+            ..ProtocolStopSpec::default()
+        });
+        let hit = fifth
+            .check(&decoding, 1, None)
+            .expect("checks")
+            .expect("the fifth UART event");
+        assert_eq!((hit.reason.as_str(), hit.event_count), ("eventCount", 5));
+        assert_eq!(hit.matched_event.expect("row").index, 4);
+
+        // Events already read are not counted again: 47 never reaches 48.
+        let mut beyond = matcher(ProtocolStopSpec {
+            after_events: Some(48),
+            stream: Some("uart".into()),
+            ..ProtocolStopSpec::default()
+        });
+        for _ in 0..3 {
+            assert!(beyond.check(&decoding, 1, None).expect("checks").is_none());
+        }
+    }
+
+    #[test]
+    fn after_events_with_a_filter_stops_at_the_nth_match() {
+        let (_workspace, _, decoding) = protocol_capture();
+        let filter = EventFilter {
+            fields: vec![parse_where_expr("address=0x62").expect("where")],
+            ..EventFilter::default()
+        };
+        let third = decoding
+            .filter(0, 0, &filter, 2, 1)
+            .and_then(|page| page.rows.into_iter().next())
+            .expect("a third match");
+
+        let mut nth = matcher(ProtocolStopSpec {
+            where_exprs: vec!["address=0x62".into()],
+            after_events: Some(3),
+            stream: Some("i2c".into()),
+            ..ProtocolStopSpec::default()
+        });
+        let hit = nth
+            .check(&decoding, 1, None)
+            .expect("checks")
+            .expect("the third match");
+        assert_eq!(hit.reason, "eventCount");
+        assert_eq!(hit.match_count, Some(3));
+        assert_eq!(hit.matched_event.expect("row").index, third.index);
+    }
+
+    #[test]
+    fn a_condition_that_can_never_match_fails_the_check() {
+        let (mut workspace, id, decoding) = protocol_capture();
+        let mut unknown = matcher(ProtocolStopSpec {
+            on_error: true,
+            stream: Some("nosuch".into()),
+            ..ProtocolStopSpec::default()
+        });
+        let err = unknown.check(&decoding, 1, None).expect_err("unknown");
+        assert_eq!(err.code(), "cli.unknownStopStream");
+
+        // A decoder label selects its streams like a stream name.
+        let mut by_label = matcher(ProtocolStopSpec {
+            on_error: true,
+            stream: Some("i²c".into()),
+            ..ProtocolStopSpec::default()
+        });
+        assert!(
+            by_label
+                .check(&decoding, 1, None)
+                .expect("checks")
+                .is_none()
+        );
+
+        let entry =
+            parse_decoder_spec("i2c(scl=40,sda=41)", &workspace.catalog(), &BTreeMap::new())
+                .expect("decoder spec");
+        workspace
+            .set_decoders(
+                id,
+                serde_json::to_value(vec![entry]).expect("entries as JSON"),
+            )
+            .expect("sets decoders");
+        let missing = workspace.decoding(id).expect("decoders");
+        let mut on_error = matcher(ProtocolStopSpec {
+            on_error: true,
+            ..ProtocolStopSpec::default()
+        });
+        let err = on_error.check(&missing, 1, None).expect_err("cannot start");
+        assert_eq!(err.code(), "error.decode.missingChannels");
+    }
+
+    #[test]
+    fn judge_reports_the_device_error_before_an_unmet_stop() {
+        let (_workspace, _, decoding) = protocol_capture();
+        let never = || {
+            ProtocolWatch::new(
+                matcher(ProtocolStopSpec {
+                    query: Some("zz never zz".into()),
+                    ..ProtocolStopSpec::default()
+                }),
+                Arc::clone(&decoding),
+                1,
+            )
+        };
+        let unmet = || CliError::trigger_timeout(10, None);
+
+        let detached = never()
+            .judge(
+                &ended(Some(UiError::new("error.device.detached"))),
+                1,
+                None,
+                unmet,
+            )
+            .expect_err("device error");
+        assert_eq!(detached.code(), "error.device.detached");
+
+        let missed = never()
+            .judge(&ended(None), 1, None, unmet)
+            .expect_err("unmet stop");
+        assert_eq!(missed.code(), "cli.triggerTimeout");
+    }
+
+    #[test]
+    fn finish_keeps_the_hit_and_places_it_in_the_final_capture() {
+        let (_workspace, _, decoding) = protocol_capture();
+        let first = decoding
+            .filter(
+                0,
+                0,
+                &EventFilter {
+                    needle: Needle::parse("address 0x62"),
+                    ..EventFilter::default()
+                },
+                0,
+                1,
+            )
+            .and_then(|page| page.rows.into_iter().next())
+            .expect("a match");
+        let mut watch = ProtocolWatch::new(
+            matcher(ProtocolStopSpec {
+                query: Some("address 0x62".into()),
+                ..ProtocolStopSpec::default()
+            }),
+            Arc::clone(&decoding),
+            1,
+        );
+        // No post-trigger window: the first look that finds the hit asks to stop.
+        assert!(watch.poll(&ended(None)));
+        let hit = watch
+            .finish(1, None)
+            .expect("finishes")
+            .expect("keeps the hit");
+        assert!(!hit.evicted_from_buffer);
+        let row = hit.matched_event.expect("row");
+        assert_eq!((row.index, row.start.sample), (first.index, first.start));
+    }
+}

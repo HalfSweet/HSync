@@ -2011,6 +2011,73 @@ mod tests {
     }
 
     #[test]
+    fn the_watch_hook_stops_the_capture_and_says_so() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let ender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = tx.send(LiveStatus {
+                phase: LivePhase::Ended,
+                end: Some(EndKind::Stopped),
+                ..waiting()
+            });
+        });
+        let mut looks = 0;
+        let mut watch = |_: &LiveStatus| {
+            looks += 1;
+            looks == 2
+        };
+        let run = drive_capture(
+            &idle_instrument(),
+            &rx,
+            waiting(),
+            CaptureLoop {
+                started: Instant::now(),
+                trigger_timeout: Some(Duration::from_secs(10)),
+                total_timeout: Duration::from_secs(60),
+                exec: None,
+                exec_grace: Duration::ZERO,
+                cancelled: &|| false,
+                watch: Some(&mut watch),
+            },
+        )
+        .expect("the stopped capture ends");
+        ender.join().expect("sender thread");
+        assert!(run.watch_stopped);
+        assert!(!run.cancelled && !run.total_timed_out && !run.trigger_timed_out);
+        // Once the capture has been stopped the hook is not asked again.
+        assert_eq!(looks, 2);
+    }
+
+    #[test]
+    fn a_status_channel_closed_before_the_end_reports_a_lost_device() {
+        let (tx, rx) = crossbeam_channel::unbounded::<LiveStatus>();
+        drop(tx);
+        let started = Instant::now();
+        let run = drive_capture(
+            &idle_instrument(),
+            &rx,
+            waiting(),
+            CaptureLoop {
+                started,
+                trigger_timeout: Some(Duration::from_secs(10)),
+                total_timeout: Duration::from_secs(60),
+                exec: None,
+                exec_grace: Duration::ZERO,
+                cancelled: &|| false,
+                watch: None,
+            },
+        )
+        .expect("returns at once");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(run.latest.phase, LivePhase::Ended);
+        assert_eq!(run.latest.end, Some(EndKind::Failed));
+        assert_eq!(
+            run.latest.error.as_ref().map(|e| e.code.as_str()),
+            Some("error.device.lost")
+        );
+    }
+
+    #[test]
     fn output_paths_are_checked_before_capturing() {
         assert!(check_output_path(Path::new("run.hsync")).is_ok());
         assert!(check_output_path(Path::new("run")).is_ok());
