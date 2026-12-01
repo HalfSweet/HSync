@@ -54,25 +54,38 @@ pub fn serve<R: BufRead, W: Write>(
     writer: &mut W,
     session: &mut McpSession,
 ) -> Result<(), CliError> {
-    let mut line = String::new();
+    let mut line = Vec::new();
     loop {
         line.clear();
-        let bytes = reader.read_line(&mut line)?;
+        let bytes = reader.read_until(b'\n', &mut line)?;
         if bytes == 0 {
             break;
         }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let response = handle_message(trimmed, session);
+        // A line that is not UTF-8 gets a parse error like any other malformed message
+        // instead of ending the session and losing its captures.
+        let response = match std::str::from_utf8(&line) {
+            Ok(text) if text.trim().is_empty() => continue,
+            Ok(text) => handle_message(text.trim(), session),
+            Err(err) => Some(jsonrpc_error(
+                Value::Null,
+                -32700,
+                &format!("Parse error: {err}"),
+            )),
+        };
         if let Some(reply) = response {
-            serde_json::to_writer(&mut *writer, &reply)
-                .map_err(|e| CliError::runtime("mcp.serialize", e.to_string(), false, None))?;
-            writer.write_all(b"\n")?;
-            writer.flush()?;
+            write_message(writer, &reply)?;
         }
     }
+    Ok(())
+}
+
+/// Writes one JSON-RPC message as a line and flushes it. A failed write (the client went
+/// away) ends the session with an error.
+fn write_message<W: Write>(writer: &mut W, message: &Value) -> Result<(), CliError> {
+    serde_json::to_writer(&mut *writer, message)
+        .map_err(|e| CliError::runtime("mcp.serialize", e.to_string(), false, None))?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
     Ok(())
 }
 
