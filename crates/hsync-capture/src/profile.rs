@@ -846,4 +846,54 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn for_each_edge_delta_visits_every_pair_past_the_profile_cap() {
+        // 2,188 words of one-sample high pulses (bits 1010…, 70,016 pulses), then one
+        // 12-sample pulse.
+        let mut words = vec![0x5555_5555_5555_5555u64; 2_188];
+        words.push(0x0000_0000_0000_FFF0);
+        let mut capture = LogicCapture::new(1_000_000, [0]);
+        capture
+            .channel_mut(0)
+            .expect("channel")
+            .append_words(&words);
+        let len = capture.len();
+        let rise = (0, EdgeKind::Rise);
+        let fall = (0, EdgeKind::Fall);
+
+        let mut count = 0u64;
+        let mut widest = 0u64;
+        capture
+            .for_each_edge_delta(rise, fall, 0..len, None, |hit| {
+                count += 1;
+                widest = widest.max(hit.delta);
+                true
+            })
+            .expect("channel exists");
+        // The first pulse starts at sample 0, which is no edge; the wide one makes up for it.
+        assert_eq!(count, 2_188 * 32);
+        assert_eq!(widest, 12);
+
+        // The capped summary stops short of the wide pulse.
+        let capped = capture
+            .measure_edge_deltas(rise, fall, 0..len, None, 5)
+            .expect("channel exists");
+        assert_eq!(capped.count, DEFAULT_PROFILE_EDGE_LIMIT as u64);
+        assert!(capped.truncated);
+        assert_eq!(capped.max, Some(1));
+
+        // The visitor stops when asked, and a missing channel is `None`.
+        let mut visited = 0;
+        capture.for_each_edge_delta(rise, fall, 0..len, None, |_| {
+            visited += 1;
+            visited < 3
+        });
+        assert_eq!(visited, 3);
+        assert!(
+            capture
+                .for_each_edge_delta((9, EdgeKind::Rise), fall, 0..len, None, |_| true)
+                .is_none()
+        );
+    }
 }
