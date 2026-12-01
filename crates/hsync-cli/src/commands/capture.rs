@@ -489,6 +489,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         latest,
         trigger_timed_out,
         total_timed_out,
+        watch_stopped,
         exec: exec_result,
         ..
     } = drive_capture(
@@ -662,7 +663,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let end_reason = match latest.end {
         Some(EndKind::Completed) => "completed",
         Some(EndKind::Stopped) => {
-            if protocol_hit.is_some() {
+            if watch_stopped && protocol_hit.is_some() {
                 "protocolTrigger"
             } else if total_timed_out {
                 "timeout"
@@ -1382,6 +1383,8 @@ pub struct CaptureRun {
     pub total_timed_out: bool,
     /// [`CaptureLoop::cancelled`] asked for the capture to stop.
     pub cancelled: bool,
+    /// [`CaptureLoop::watch`] asked for the capture to stop.
+    pub watch_stopped: bool,
     /// What the `--exec` stimulus did, if one ran.
     pub exec: Option<ExecResult>,
 }
@@ -1408,6 +1411,7 @@ pub fn drive_capture(
     let mut trigger_timed_out = false;
     let mut total_timed_out = false;
     let mut cancelled = false;
+    let mut watch_stopped = false;
     let mut stopped_at: Option<Duration> = None;
 
     'capture: while latest.phase != LivePhase::Ended {
@@ -1444,6 +1448,7 @@ pub fn drive_capture(
             && let Some(watch) = watch.as_mut()
             && watch(&latest)
         {
+            watch_stopped = true;
             stopped_at = Some(elapsed);
             instrument.stop();
         }
@@ -1479,6 +1484,7 @@ pub fn drive_capture(
         trigger_timed_out,
         total_timed_out,
         cancelled,
+        watch_stopped,
         exec,
     })
 }

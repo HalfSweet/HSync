@@ -848,8 +848,8 @@ impl McpSession {
             trigger_timed_out,
             total_timed_out,
             cancelled: was_cancelled,
+            watch_stopped,
             exec: exec_result,
-            ..
         } = drive_capture(
             &self.instrument,
             &rx,
@@ -994,7 +994,7 @@ impl McpSession {
         let end_reason = match latest.end {
             Some(EndKind::Completed) => "completed",
             Some(EndKind::Stopped) => {
-                if protocol_hit.is_some() {
+                if watch_stopped && protocol_hit.is_some() {
                     "protocolTrigger"
                 } else if total_timed_out {
                     "timeout"
