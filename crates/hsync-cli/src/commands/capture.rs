@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use hsync_capture::ProfileOptions;
-use hsync_core::{ANALOG_BASE, ChannelIndex};
+use hsync_core::{ANALOG_BASE, ChannelIndex, UiError};
 use hsync_driver::{AdvancedTrigger, CapturePreset, OptionKey, OptionKind, OptionValue};
 use hsync_session::{
     CaptureRequest, DeviceState, EndKind, EventSink, ExportKind, ExportRequest, Instrument,
@@ -1406,7 +1406,9 @@ pub struct CaptureRun {
 /// until the trigger has fired, see [`trigger_fired`]), the total timeout, cancellation and the
 /// [`CaptureLoop::watch`] hook. Statuses queued while nobody was reading (as after
 /// `capture_arm`) are read before any timeout is checked. Once stopped, the capture gets
-/// [`STOP_GRACE`] to end before this gives up with `cli.captureTimeout`.
+/// [`STOP_GRACE`] to end before this gives up with `cli.captureTimeout`. When the status
+/// channel closes without the capture ending, it is reported as failed with
+/// `error.device.lost`; callers must therefore not keep a sender of `rx` themselves.
 pub fn drive_capture(
     instrument: &Instrument,
     rx: &crossbeam_channel::Receiver<LiveStatus>,
@@ -1449,7 +1451,16 @@ pub fn drive_capture(
                 }
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                // The capture thread went away without saying the capture ended (it panicked,
+                // say): nothing more will come, so the capture is lost.
+                latest.phase = LivePhase::Ended;
+                latest.end = Some(EndKind::Failed);
+                latest
+                    .error
+                    .get_or_insert_with(|| UiError::new("error.device.lost"));
+                break;
+            }
         }
         let elapsed = opts.started.elapsed();
         if stopped_at.is_none() && (opts.cancelled)() {
