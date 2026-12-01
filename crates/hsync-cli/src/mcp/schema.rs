@@ -371,7 +371,7 @@ fn capture_schema(include_one_shot: bool) -> Value {
         );
         props.insert(
             "exec".into(),
-            json!({ "type": "string", "description": "Shell command executed once capture is armed/started." }),
+            json!({ "type": "string", "description": "Shell command executed once capture is armed/started (stdin is empty)." }),
         );
         props.insert(
             "execGrace".into(),

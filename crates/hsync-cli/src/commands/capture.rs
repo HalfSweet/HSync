@@ -89,6 +89,7 @@ hsync-cli capture [options]
                                 length x1.5 + trigger timeout + 10s, at least 60s)
       --fallback-instant        On trigger timeout, take a short instant snapshot to inspect idle levels
       --exec <command>          Arm-then-act: run shell command once capture is armed/started
+                                (its stdin is empty)
       --exec-grace <time>       How long --exec may keep running after the capture ends before
                                 it is killed (default 10s)
 
@@ -1430,7 +1431,10 @@ pub fn spawn_exec(command: String) -> ExecHandle {
     let flag_bg = Arc::clone(&kill_flag);
     let thread = std::thread::spawn(move || {
         let mut cmd = shell_command(&command);
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Under `hsync-cli mcp`, stdin is the JSON-RPC stream: the command must not read it.
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let mut child = match cmd.spawn() {
             Ok(child) => child,
             Err(err) => {
