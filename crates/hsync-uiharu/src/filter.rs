@@ -413,4 +413,60 @@ mod tests {
         assert!(lt_b.matches(&payload));
         assert!(arr_elem.matches(&payload));
     }
+
+    #[test]
+    fn for_each_match_visits_matches_once_with_skip_and_early_stop() {
+        let events = vec![EventKind {
+            kind: "data".into(),
+            role: Role::Data,
+            fields: vec!["byte".into()],
+            error_when: vec![],
+        }];
+        let mut store = Store::for_stream(SchemaId::new("uart.events", 1), events);
+        for i in 0..100u64 {
+            store.push_event(
+                range(i * 10, i * 10 + 10),
+                &json!({ "kind": "data", "byte": i }),
+            );
+        }
+        store.push_end(Tick(1000));
+        let low = EventFilter {
+            fields: vec![FieldFilter {
+                field: "byte".into(),
+                op: FieldOp::Lt,
+                value: json!(50),
+            }],
+            ..EventFilter::default()
+        };
+
+        // Every match, in order, is the same as the rows of one big page.
+        let mut all = Vec::new();
+        let seen = store.for_each_match(None, &low, 0, |row| {
+            all.push(row);
+            true
+        });
+        assert_eq!(seen, 50);
+        assert_eq!(all, store.filter(None, &low, 0, 1000).rows);
+
+        // Skipping and stopping early match the corresponding page.
+        let mut page = Vec::new();
+        let seen = store.for_each_match(None, &low, 10, |row| {
+            page.push(row);
+            page.len() < 5
+        });
+        assert_eq!(seen, 15);
+        assert_eq!(page, store.filter(None, &low, 10, 5).rows);
+
+        // A skip past every match visits nothing and reports how many it passed over.
+        let seen = store.for_each_match(None, &low, 80, |_| panic!("nothing to visit"));
+        assert_eq!(seen, 50);
+
+        // The scope limits the matches like the filter's range.
+        let mut scoped = Vec::new();
+        store.for_each_match(Some(range(100, 200)), &low, 0, |row| {
+            scoped.push(row.index);
+            true
+        });
+        assert_eq!(scoped, (10..20).collect::<Vec<_>>());
+    }
 }
