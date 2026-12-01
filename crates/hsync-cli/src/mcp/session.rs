@@ -874,30 +874,6 @@ impl McpSession {
         if !live_decoding.wait_unless(&cancelled) {
             return Err(cancelled_error());
         }
-        let mut protocol_hit: Option<ProtocolStopHit> = None;
-        if let Some(watch) = watch
-            && !trigger_timed_out
-        {
-            let (final_rate, final_trig) = ws
-                .summary()
-                .map(|s| (s.info.samplerate, s.info.trigger_sample))
-                .unwrap_or((samplerate, latest.trigger_sample));
-            protocol_hit = watch.finish(final_rate, final_trig)?;
-            if protocol_hit.is_none() {
-                let (elapsed_ms, hint) = if total_timed_out {
-                    (
-                        plan.total_timeout.as_millis() as u64,
-                        "No decoded event matched the protocol stop condition before timeout; check channel mapping, decoder config, or raise timeout.",
-                    )
-                } else {
-                    (
-                        plan.started.elapsed().as_millis() as u64,
-                        "Finite capture ended before any decoded event matched the protocol stop condition; switch to mode='stream', widen duration/samples, or check decoder config.",
-                    )
-                };
-                return Err(CliError::trigger_timeout(elapsed_ms, Some(hint.into())));
-            }
-        }
         let out_path = plan.out_path;
 
         if trigger_timed_out {
@@ -931,8 +907,32 @@ impl McpSession {
             ));
         }
 
+        // A device failure is the error to report, before any protocol stop it kept from
+        // matching.
         if let Some(ui_err) = &latest.error {
             return Err(CliError::from_ui_error(ui_err));
+        }
+        let mut protocol_hit: Option<ProtocolStopHit> = None;
+        if let Some(watch) = watch {
+            let (final_rate, final_trig) = ws
+                .summary()
+                .map(|s| (s.info.samplerate, s.info.trigger_sample))
+                .unwrap_or((samplerate, latest.trigger_sample));
+            protocol_hit = watch.finish(final_rate, final_trig)?;
+            if protocol_hit.is_none() {
+                let (elapsed_ms, hint) = if total_timed_out {
+                    (
+                        plan.total_timeout.as_millis() as u64,
+                        "No decoded event matched the protocol stop condition before timeout; check channel mapping, decoder config, or raise timeout.",
+                    )
+                } else {
+                    (
+                        plan.started.elapsed().as_millis() as u64,
+                        "Finite capture ended before any decoded event matched the protocol stop condition; switch to mode='stream', widen duration/samples, or check decoder config.",
+                    )
+                };
+                return Err(CliError::trigger_timeout(elapsed_ms, Some(hint.into())));
+            }
         }
         if total_timed_out && latest.samples == 0 {
             return Err(CliError::runtime(
