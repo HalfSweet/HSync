@@ -42,7 +42,8 @@ hsync-cli wave <file> [options]
       --channels <list>       Channels to render (default: all)
       --from <pos>            Start time/sample (default: 0)
       --to <pos>              End time/sample (default: end)
-      --width <cols>          Diagram width in characters, 16..240 (default 80)
+      --width <cols>          Diagram width in characters, 16..240 (default 80; never more
+                              than one column per sample)
       --json                  Emit structured JSON including rendered rows
 ";
 
@@ -249,6 +250,9 @@ pub fn run_wave(args: &Args, json: bool) -> Result<(), CliError> {
     if from >= to {
         return Err(CliError::usage("--from must be strictly less than --to"));
     }
+    // A window narrower than --width columns would leave columns without samples (drawn as
+    // gaps); show one column per sample instead.
+    let width = width.min(usize::try_from(to - from).unwrap_or(usize::MAX));
 
     let channels = match args.value("channels") {
         Some(raw) => parse_channel_list(raw, &names)?,
