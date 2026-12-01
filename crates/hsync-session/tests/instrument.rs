@@ -2,12 +2,13 @@
 //! into the workspace.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use hsync_core::{ANALOG_BASE, TriggerCondition};
 use hsync_demo::DemoDriver;
-use hsync_driver::{DeviceManager, OptionKey, OptionValue};
+use hsync_driver::{Candidate, Device, DeviceManager, Driver, DriverError, OptionKey, OptionValue};
 use hsync_session::{
     CaptureRequest, CaptureSource, EndKind, Instrument, LivePhase, LiveStatus, SessionEvent,
     Workspace,
@@ -295,4 +296,56 @@ fn sets_every_enabled_channel_at_once() {
         instrument.state().expect("open").enabled_channels,
         [0, 2, 9]
     );
+}
+
+/// The demo device, listed by scans only while `present` holds: a device that can be
+/// unplugged.
+struct Unpluggable {
+    demo: DemoDriver,
+    present: Arc<AtomicBool>,
+}
+
+impl Driver for Unpluggable {
+    fn name(&self) -> &'static str {
+        self.demo.name()
+    }
+
+    fn virtual_devices(&self) -> Vec<Candidate> {
+        if self.present.load(Ordering::Acquire) {
+            self.demo.virtual_devices()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn open(&self, candidate: &Candidate) -> Result<Box<dyn Device>, DriverError> {
+        self.demo.open(candidate)
+    }
+}
+
+#[test]
+fn forgets_the_open_device_once_a_scan_no_longer_finds_it() {
+    let present = Arc::new(AtomicBool::new(true));
+    let mut instrument = Instrument::new(DeviceManager::new(vec![Arc::new(Unpluggable {
+        demo: DemoDriver::new(None),
+        present: Arc::clone(&present),
+    })]));
+    instrument.scan();
+    instrument.open("virtual-demo").expect("open");
+
+    // Still there (and, off USB, the same device): kept.
+    instrument.scan();
+    assert!(!instrument.drop_if_gone());
+    assert_eq!(instrument.open_id(), Some("virtual-demo"));
+
+    present.store(false, Ordering::Release);
+    instrument.scan();
+    assert!(instrument.drop_if_gone());
+    assert_eq!(instrument.open_id(), None);
+
+    // Back again: it opens anew.
+    present.store(true, Ordering::Release);
+    instrument.scan();
+    instrument.open("virtual-demo").expect("reopen");
+    assert_eq!(instrument.open_id(), Some("virtual-demo"));
 }
