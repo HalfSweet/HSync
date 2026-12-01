@@ -1209,7 +1209,16 @@ impl McpSession {
         let rate = summary.info.samplerate;
         let len = summary.info.sample_count;
         let trig = summary.info.trigger_sample;
-        let view = str_arg(args, "view").unwrap_or("transcript");
+        // Checked before the streams: a stream filter that matches nothing must not hide it.
+        let rows_view = match str_arg(args, "view").unwrap_or("transcript") {
+            "transcript" => false,
+            "rows" => true,
+            other => {
+                return Err(CliError::usage(format!(
+                    "invalid view '{other}' (expected 'transcript' or 'rows')"
+                )));
+            }
+        };
         let offset = u32::try_from(u64_arg(args, "offset").unwrap_or(0))
             .map_err(|_| CliError::usage(format!("'offset' must be at most {}", u32::MAX)))?;
         let limit = usize_arg(args, "limit", DEFAULT_LIMIT);
@@ -1269,8 +1278,8 @@ impl McpSession {
                 {
                     continue;
                 }
-                match view {
-                    "rows" => {
+                match rows_view {
+                    true => {
                         let Some(page) = decoding.filter(
                             dec.index,
                             st.index,
@@ -1298,7 +1307,7 @@ impl McpSession {
                             "rows": rows,
                         }));
                     }
-                    "transcript" => {
+                    false => {
                         let Some(page) = decoding.filter(
                             dec.index,
                             st.index,
@@ -1322,11 +1331,6 @@ impl McpSession {
                             "truncated": lines_trunc || !fetched_all,
                             "transcript": lines,
                         }));
-                    }
-                    other => {
-                        return Err(CliError::usage(format!(
-                            "invalid view '{other}' (expected 'transcript' or 'rows')"
-                        )));
                     }
                 }
             }
