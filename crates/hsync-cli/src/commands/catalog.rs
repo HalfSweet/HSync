@@ -178,7 +178,7 @@ fn list_catalog(args: &Args, catalog: &[CatalogEntry], json: bool) -> Result<(),
     );
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "count": items.len(),
@@ -194,20 +194,26 @@ fn list_catalog(args: &Args, catalog: &[CatalogEntry], json: bool) -> Result<(),
         return Ok(());
     }
 
-    println!(
+    outln!(
         "{:<20} {:<8} {:<18} {:<20} SUMMARY",
-        "PROTOCOL", "CAT", "INPUTS", "OUTPUTS"
+        "PROTOCOL",
+        "CAT",
+        "INPUTS",
+        "OUTPUTS"
     );
     for item in &items {
         let inputs = item.inputs.join(",");
         let outputs = item.outputs.join(",");
         let summary = item.summary.as_deref().unwrap_or("");
-        println!(
+        outln!(
             "{:<20} {:<8} {:<18} {:<20} {summary}",
-            item.name, item.category, inputs, outputs
+            item.name,
+            item.category,
+            inputs,
+            outputs
         );
     }
-    println!(
+    outln!(
         "\n{} protocol(s). Run `hsync-cli catalog show <protocol>` for config fields and examples.",
         items.len()
     );
@@ -218,7 +224,7 @@ fn show_protocol(catalog: &[CatalogEntry], name: &str, json: bool) -> Result<(),
     let out = inspect_protocol(catalog, name)?;
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&out).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -230,20 +236,20 @@ fn show_protocol(catalog: &[CatalogEntry], name: &str, json: bool) -> Result<(),
         return Ok(());
     }
 
-    println!("{} ({})", out.entry.name, out.entry.category);
+    outln!("{} ({})", out.entry.name, out.entry.category);
     if let Some(summary) = entry_summary(&out.entry) {
-        println!("  {summary}");
+        outln!("  {summary}");
     }
-    println!("  inputs:");
+    outln!("  inputs:");
     for p in &out.entry.inputs {
-        println!("    {}: {}", p.port, p.schema);
+        outln!("    {}: {}", p.port, p.schema);
     }
-    println!("  outputs:");
+    outln!("  outputs:");
     for p in &out.entry.outputs {
-        println!("    {}: {}", p.port, p.schema);
+        outln!("    {}: {}", p.port, p.schema);
     }
     if !out.entry.config.is_empty() {
-        println!("  config:");
+        outln!("  config:");
         for field in &out.entry.config {
             let kind = match &field.kind {
                 CatalogFieldKind::Channel => "channel".to_owned(),
@@ -262,26 +268,28 @@ fn show_protocol(catalog: &[CatalogEntry], name: &str, json: bool) -> Result<(),
                 CatalogFieldKind::Text => "text".to_owned(),
             };
             let opt = if field.optional { ", optional" } else { "" };
-            println!(
+            outln!(
                 "    {:<18} {:<26} default={}{opt}",
-                field.name, kind, field.default
+                field.name,
+                kind,
+                field.default
             );
         }
     }
-    println!("  events ({}):", out.entry.events.len());
+    outln!("  events ({}):", out.entry.events.len());
     for ev in &out.entry.events {
-        println!("    {:<18} fields=[{}]", ev.kind, ev.fields.join(", "));
+        outln!("    {:<18} fields=[{}]", ev.kind, ev.fields.join(", "));
     }
     if !out.upstream_providers.is_empty() {
-        println!("  stacks on: {}", out.upstream_providers.join(", "));
+        outln!("  stacks on: {}", out.upstream_providers.join(", "));
     }
     if !out.stackable_downstream.is_empty() {
-        println!(
+        outln!(
             "  stackable downstream: {}",
             out.stackable_downstream.join(", ")
         );
     }
-    println!("  example: {}", out.example);
+    outln!("  example: {}", out.example);
     Ok(())
 }
 

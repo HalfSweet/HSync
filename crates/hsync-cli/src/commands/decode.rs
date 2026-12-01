@@ -216,7 +216,12 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     }
 
     if let Some(save_path) = args.value("save") {
-        workspace.save(summary.id, Path::new(save_path), serde_json::json!({}))?;
+        // Keep the interface's view session (cursors, groups, layout) of an opened `.hsync`.
+        let session = summary
+            .session
+            .clone()
+            .unwrap_or_else(|| serde_json::json!({}));
+        workspace.save(summary.id, Path::new(save_path), session)?;
     }
 
     let decoder_reports = collect_summaries(&decoding, &summary, DEFAULT_ERROR_SAMPLES);
@@ -356,7 +361,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     };
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&output).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -370,16 +375,18 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
 
     print_summaries(&output.decoders, rate);
     for st in &output.streams {
-        println!(
+        outln!(
             "\n--- stream '{}' ({}) [{} matched events] ---",
-            st.name, st.schema, st.matched_events
+            st.name,
+            st.schema,
+            st.matched_events
         );
         if let Some(lines) = &st.transcript {
             for line in lines {
-                println!("  {}", render_transcript_line(line, rate));
+                outln!("  {}", render_transcript_line(line, rate));
             }
             if st.truncated {
-                println!(
+                outln!(
                     "  ... (truncated at {} lines; use --limit, --from/--to, or --where to narrow)",
                     lines.len()
                 );
@@ -393,13 +400,16 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                 } else {
                     ""
                 };
-                println!(
+                outln!(
                     "  #{:<5} [{}] {:<14} {}{err}",
-                    row.index, ts, row.kind, row.payload
+                    row.index,
+                    ts,
+                    row.kind,
+                    row.payload
                 );
             }
             if st.truncated {
-                println!(
+                outln!(
                     "  ... (showing {} of {} matched events; pass --offset / --limit)",
                     rows.len(),
                     st.matched_events
@@ -476,7 +486,7 @@ pub fn collect_summaries(
 /// Prints L1 summaries cleanly for human output.
 pub fn print_summaries(decoders: &[DecoderSummaryReport], samplerate: u64) {
     for dec in decoders {
-        println!(
+        outln!(
             "Decoder #{}: {} ({}) [{:?}]",
             dec.index,
             dec.label,
@@ -484,9 +494,9 @@ pub fn print_summaries(decoders: &[DecoderSummaryReport], samplerate: u64) {
             dec.state
         );
         if let Some(err) = &dec.error {
-            println!("  error: {}", err.message);
-            if let Some(hint) = &err.hint {
-                println!("  hint: {hint}");
+            outln!("  error: {}", err.message());
+            if let Some(hint) = err.hint() {
+                outln!("  hint: {hint}");
             }
         }
         for st in &dec.streams {
@@ -499,7 +509,7 @@ pub fn print_summaries(decoders: &[DecoderSummaryReport], samplerate: u64) {
                 _ => "empty".into(),
             };
             let kinds: Vec<String> = st.by_kind.iter().map(|(k, c)| format!("{k}:{c}")).collect();
-            println!(
+            outln!(
                 "  stream '{}' ({}): {} events, {} errors, span={} [{}]",
                 st.name,
                 st.schema,
@@ -509,7 +519,7 @@ pub fn print_summaries(decoders: &[DecoderSummaryReport], samplerate: u64) {
                 kinds.join(" ")
             );
             for err in st.sample_errors.iter().take(5) {
-                println!(
+                outln!(
                     "    ! error #{:<5} [{}] {} {}",
                     err.index,
                     format_samples_time(err.start.sample, samplerate),
@@ -566,24 +576,9 @@ fn emit_ndjson(
             {
                 continue;
             }
-            let mut cursor = remaining_skip;
-            let mut skipped_all_in_stream = false;
-            while emitted < limit {
-                let batch = (limit - emitted).min(1024) as u32;
-                let Some(page) = decoding.filter(dec.index, st.index, filter, cursor, batch) else {
-                    break;
-                };
-                if cursor >= page.total {
-                    remaining_skip = cursor - page.total;
-                    skipped_all_in_stream = true;
-                    break;
-                }
-                remaining_skip = 0;
-                if page.rows.is_empty() {
-                    break;
-                }
-                let got = page.rows.len() as u32;
-                for row in page.rows {
+            // One pass per stream: `--offset` skips matches across streams in order.
+            let seen =
+                decoding.for_each_match(dec.index, st.index, filter, remaining_skip, |row| {
                     let line = serde_json::json!({
                         "decoder": dec.index,
                         "stream": st.name,
@@ -595,17 +590,11 @@ fn emit_ndjson(
                         "role": row.role,
                         "event": row.payload,
                     });
-                    println!("{line}");
+                    outln!("{line}");
                     emitted += 1;
-                }
-                cursor = cursor.saturating_add(got);
-                if cursor >= page.total {
-                    break;
-                }
-            }
-            if !skipped_all_in_stream {
-                remaining_skip = 0;
-            }
+                    emitted < limit
+                });
+            remaining_skip = remaining_skip.saturating_sub(seen.unwrap_or(0));
         }
     }
     Ok(())

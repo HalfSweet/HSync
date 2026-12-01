@@ -526,7 +526,7 @@ mod tests {
         let catalog = hsync_session::catalog();
         let err = parse_decoder_spec("spi-nor", &catalog, &BTreeMap::new())
             .expect_err("needs spi upstream");
-        assert_eq!(err.code, "cli.decoderNeedsUpstream");
-        assert!(err.hint.as_deref().is_some_and(|h| h.contains("spi")));
+        assert_eq!(err.code(), "cli.decoderNeedsUpstream");
+        assert!(err.hint().is_some_and(|h| h.contains("spi")));
     }
 }

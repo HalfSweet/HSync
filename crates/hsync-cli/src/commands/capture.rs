@@ -39,8 +39,17 @@ use crate::units::{
 /// Default memory guardrail (512 MiB) so an agent cannot accidentally allocate gigabytes.
 pub const DEFAULT_MAX_MEMORY: u64 = 512 * 1024 * 1024;
 pub const DEFAULT_TRIGGER_TIMEOUT: Duration = Duration::from_secs(10);
+/// Floor of the default `--timeout`.
 pub const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
+/// Fixed allowance of the default `--timeout` for arming, upload and saving.
+const TOTAL_TIMEOUT_MARGIN: Duration = Duration::from_secs(10);
+/// How long a capture may take to end after it was told to stop before the CLI gives up on it.
+pub const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long `--exec` may keep running after a capture ends before it is killed.
+pub const DEFAULT_EXEC_GRACE: Duration = Duration::from_secs(10);
 const EXEC_OUTPUT_CAP: usize = 4096;
+/// How long `--exec` output readers may keep draining after the command has exited.
+const EXEC_DRAIN: Duration = Duration::from_millis(500);
 
 pub const FLAGS: &[&str] = &[
     "demo",
@@ -76,9 +85,12 @@ hsync-cli capture [options]
       --trigger-pos <0..90>     Pre-trigger percentage (default 10)
       --instant                 Ignore triggers and capture immediately
       --trigger-timeout <time>  Abort if trigger does not fire in time (default 10s; exit code 3)
-      --timeout <time>          Maximum total wall-clock capture time (default 60s)
+      --timeout <time>          Maximum total wall-clock capture time (default: the requested
+                                length x1.5 + trigger timeout + 10s, at least 60s)
       --fallback-instant        On trigger timeout, take a short instant snapshot to inspect idle levels
       --exec <command>          Arm-then-act: run shell command once capture is armed/started
+      --exec-grace <time>       How long --exec may keep running after the capture ends before
+                                it is killed (default 10s)
 
   Guardrails & outputs:
       --max-memory <size>       Refuse captures estimated above this RAM limit (default 512M)
@@ -184,6 +196,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         "timeout",
         "fallback-instant",
         "exec",
+        "exec-grace",
         "max-memory",
         "dry-run",
         "out",
@@ -214,9 +227,10 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         Some(raw) => parse_duration(raw)?,
         None => DEFAULT_TRIGGER_TIMEOUT,
     };
-    let total_timeout = match args.value("timeout") {
+    let explicit_total_timeout = args.value("timeout").map(parse_duration).transpose()?;
+    let exec_grace = match args.value("exec-grace") {
         Some(raw) => parse_duration(raw)?,
-        None => DEFAULT_TOTAL_TIMEOUT,
+        None => DEFAULT_EXEC_GRACE,
     };
     let trigger_pos: u8 = args.parsed("trigger-pos", 10u8)?;
     if trigger_pos > 90 {
@@ -232,8 +246,9 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     // 2. Analog inputs
     // 3. Channels + rate tier selection
     // 4. Sample rate
-    // 5. Sample limit (from --samples or --duration)
-    // 6. Threshold voltage & remaining options
+    // 5. Remaining raw options
+    // 6. Sample limit (from --samples or --duration)
+    // 7. Threshold voltage
     state = apply_declarative_config(&mut instrument, state, args, &channel_names)?;
 
     let samplerate = current_integer_option(&state, OptionKey::Samplerate).unwrap_or(0);
@@ -282,6 +297,13 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     };
     let instant = args.flag("instant") || (triggers.is_empty() && advanced.is_none());
     let has_trigger = !instant;
+    let total_timeout = explicit_total_timeout.unwrap_or_else(|| {
+        default_total_timeout(
+            sample_limit,
+            samplerate,
+            has_trigger.then_some(trigger_timeout),
+        )
+    });
 
     // Validate custom IR & decoders BEFORE starting hardware capture so bad syntax fails fast.
     let mut workspace = Workspace::new();
@@ -316,7 +338,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
             trigger_position_percent: trigger_pos,
         };
         if json {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                     "cli.json",
@@ -326,18 +348,20 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
                 ))?
             );
         } else {
-            println!(
+            outln!(
                 "Dry run: {} ({}) [id={}]",
-                report.model, report.driver, report.device
+                report.model,
+                report.driver,
+                report.device
             );
-            println!(
+            outln!(
                 "  rate={}  samples={} ({})  channels={:?}",
                 format_freq_hz(report.samplerate as f64),
                 report.sample_limit,
                 format_samples_time(report.sample_limit, report.samplerate),
                 report.enabled_channels
             );
-            println!(
+            outln!(
                 "  estimated memory={} (limit {})  trigger={}",
                 format_bytes(report.estimated_memory_bytes),
                 format_bytes(report.max_memory_bytes),
@@ -390,7 +414,12 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     };
     let mut trigger_timed_out = false;
     let mut total_timed_out = false;
-    let mut stop_sent = false;
+    let deadlines = CaptureDeadlines {
+        trigger: has_trigger.then_some(trigger_timeout),
+        total: total_timeout,
+        stop_grace: STOP_GRACE,
+    };
+    let mut stopped_at: Option<Duration> = None;
 
     loop {
         match rx.recv_timeout(Duration::from_millis(25)) {
@@ -411,19 +440,29 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }
         let elapsed = started.elapsed();
-        if !stop_sent && latest.phase == LivePhase::Waiting && elapsed >= trigger_timeout {
-            trigger_timed_out = true;
-            stop_sent = true;
-            instrument.stop();
-        } else if !stop_sent && elapsed >= total_timeout {
-            total_timed_out = true;
-            stop_sent = true;
-            instrument.stop();
+        match deadlines.check(trigger_fired(&latest), elapsed, stopped_at) {
+            DeadlineAction::Wait => {}
+            DeadlineAction::StopTrigger => {
+                trigger_timed_out = true;
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::StopTotal => {
+                total_timed_out = true;
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::GiveUp => {
+                if let Some(handle) = exec_handle {
+                    let _ = handle.finish(true, Duration::ZERO);
+                }
+                return Err(stop_timeout_error(STOP_GRACE));
+            }
         }
     }
 
-    let exec_result = exec_handle
-        .and_then(|h| h.finish(trigger_timed_out || total_timed_out, Duration::from_secs(2)));
+    let exec_result =
+        exec_handle.and_then(|h| h.finish(trigger_timed_out || total_timed_out, exec_grace));
 
     if trigger_timed_out {
         let timeout_ms = trigger_timeout.as_millis() as u64;
@@ -455,7 +494,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
                 fallback_snapshot: Some(fallback),
             };
             if json {
-                println!(
+                outln!(
                     "{}",
                     serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                         "cli.json",
@@ -595,7 +634,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     };
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -607,7 +646,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         return Ok(());
     }
 
-    println!(
+    outln!(
         "Captured {} samples ({}) @ {} from {} ({}) [{}]",
         report.sample_count,
         format_samples_time(report.sample_count, report.samplerate),
@@ -617,27 +656,27 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         report.end_reason
     );
     if let Some(trig) = &report.trigger {
-        println!(
+        outln!(
             "  trigger at sample {} ({})",
             trig.sample,
             format_samples_time(trig.sample, report.samplerate)
         );
     }
     if report.overflow {
-        println!("  warning: USB overflow occurred during capture");
+        outln!("  warning: USB overflow occurred during capture");
     }
     if let Some(file) = &report.output_file {
-        println!("  saved: {file}");
+        outln!("  saved: {file}");
     }
     if let Some(exec) = &report.exec {
-        println!("  exec `{}` -> exit={:?}", exec.command, exec.exit_code);
+        outln!("  exec `{}` -> exit={:?}", exec.command, exec.exit_code);
     }
     if let Some(inspect) = &report.inspect {
-        println!();
+        outln!();
         inspect::print_human_report(inspect);
     }
     if !report.decoders.is_empty() {
-        println!();
+        outln!();
         decode::print_summaries(&report.decoders, report.samplerate);
     }
     Ok(())
@@ -688,7 +727,7 @@ fn apply_declarative_config(
 }
 
 /// Applies declarative hardware/demo settings in dependency order (mode -> early options ->
-/// analog -> channels & rate tiers -> sample rate -> sample limit -> threshold -> extra options).
+/// analog -> channels & rate tiers -> sample rate -> extra options -> sample limit -> threshold).
 pub fn configure_device(
     instrument: &mut Instrument,
     mut state: DeviceState,
@@ -698,6 +737,17 @@ pub fn configure_device(
     let mut raw_options = Vec::with_capacity(input.options.len());
     for (k, v) in &input.options {
         raw_options.push((parse_option_key(k)?, v.clone()));
+    }
+    let raw_sets = |key: OptionKey| raw_options.iter().any(|(k, _)| *k == key);
+    if raw_sets(OptionKey::Samplerate) && input.rate.is_some() {
+        return Err(CliError::usage(
+            "specify the sample rate once: either --rate or --option samplerate",
+        ));
+    }
+    if raw_sets(OptionKey::SampleLimit) && (input.samples.is_some() || input.duration.is_some()) {
+        return Err(CliError::usage(
+            "specify the sample count once: either --samples/--duration or --option samples",
+        ));
     }
 
     // 1. Operation mode first (changes available rate tiers, depth, and triggers).
@@ -820,7 +870,19 @@ pub fn configure_device(
         state = instrument.set_option(OptionKey::Samplerate, &OptionValue::Integer(rate))?;
     }
 
-    // 6. Sample limit from --samples or --duration.
+    // 6. Remaining raw --option key=value overrides, before the sample limit: a raw sample
+    //    rate changes how many samples --duration means, and options such as RLE change the
+    //    allowed range of the limit.
+    for &(key, ref raw_val) in &raw_options {
+        if !matches!(
+            key,
+            OptionKey::OperationMode | OptionKey::Pattern | OptionKey::ChannelMode
+        ) {
+            state = set_parsed_option(instrument, &state, key, raw_val)?;
+        }
+    }
+
+    // 7. Sample limit from --samples or --duration.
     let effective_rate = current_integer_option(&state, OptionKey::Samplerate).unwrap_or(0);
     let requested_samples = if let Some(raw) = input.samples.as_deref() {
         Some(parse_count(raw)?)
@@ -845,7 +907,7 @@ pub fn configure_device(
         state = set_sample_limit(instrument, &state, limit)?;
     }
 
-    // 7. Threshold voltage.
+    // 8. Threshold voltage.
     if let Some(raw) = input.threshold.as_deref() {
         let volts: f64 = raw
             .trim()
@@ -894,16 +956,6 @@ pub fn configure_device(
                 ),
                 None,
             ));
-        }
-    }
-
-    // 8. Remaining raw --option key=value overrides.
-    for &(key, ref raw_val) in &raw_options {
-        if !matches!(
-            key,
-            OptionKey::OperationMode | OptionKey::Pattern | OptionKey::ChannelMode
-        ) {
-            state = set_parsed_option(instrument, &state, key, raw_val)?;
         }
     }
 
@@ -1135,6 +1187,100 @@ pub fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channel
     raw.saturating_add(raw / 10)
 }
 
+/// The `--timeout` used when none is given: the requested capture length plus half again, the
+/// trigger timeout when a trigger is armed and a fixed margin, but never less than 60 s, so a
+/// long `--duration` is not cut off by the default.
+fn default_total_timeout(
+    sample_limit: u64,
+    samplerate: u64,
+    trigger_wait: Option<Duration>,
+) -> Duration {
+    let capture = if samplerate > 0 {
+        Duration::try_from_secs_f64(sample_limit as f64 / samplerate as f64)
+            .unwrap_or(Duration::MAX)
+    } else {
+        Duration::ZERO
+    };
+    capture
+        .saturating_add(capture / 2)
+        .saturating_add(trigger_wait.unwrap_or(Duration::ZERO))
+        .saturating_add(TOTAL_TIMEOUT_MARGIN)
+        .max(DEFAULT_TOTAL_TIMEOUT)
+}
+
+/// What the capture loop must do next, as decided by [`CaptureDeadlines::check`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeadlineAction {
+    /// Keep waiting for the capture.
+    Wait,
+    /// The trigger did not fire in time: stop the capture.
+    StopTrigger,
+    /// The capture ran past the total timeout: stop it.
+    StopTotal,
+    /// The capture did not end within the grace period after being stopped.
+    GiveUp,
+}
+
+/// Wall-clock limits of a running capture: how long the trigger may take to fire, how long the
+/// whole capture may take, and how long the device may take to end once stopped.
+#[derive(Debug, Clone, Copy)]
+struct CaptureDeadlines {
+    /// Trigger timeout; `None` for an instant capture.
+    trigger: Option<Duration>,
+    total: Duration,
+    stop_grace: Duration,
+}
+
+impl CaptureDeadlines {
+    /// Decides the next step from whether the trigger has fired (see [`trigger_fired`]), the
+    /// time since the capture started and, once stop has been sent, the time it was sent.
+    fn check(
+        &self,
+        fired: bool,
+        elapsed: Duration,
+        stopped_at: Option<Duration>,
+    ) -> DeadlineAction {
+        if let Some(at) = stopped_at {
+            return if elapsed.saturating_sub(at) >= self.stop_grace {
+                DeadlineAction::GiveUp
+            } else {
+                DeadlineAction::Wait
+            };
+        }
+        if let Some(trigger) = self.trigger
+            && !fired
+            && elapsed >= trigger
+        {
+            return DeadlineAction::StopTrigger;
+        }
+        if elapsed >= self.total {
+            return DeadlineAction::StopTotal;
+        }
+        DeadlineAction::Wait
+    }
+}
+
+/// Whether the trigger has fired. In buffer mode, DSLogic and ATK-Logic stay `Waiting` until
+/// the filled buffer uploads, but report the trigger earlier through `hardware_triggered`.
+fn trigger_fired(status: &LiveStatus) -> bool {
+    status.phase != LivePhase::Waiting
+        || status.hardware_triggered
+        || status.trigger_sample.is_some()
+}
+
+/// The error returned when a stopped capture never ends.
+fn stop_timeout_error(grace: Duration) -> CliError {
+    CliError::runtime(
+        "cli.captureTimeout",
+        format!(
+            "capture did not end within {} ms after it was stopped",
+            grace.as_millis()
+        ),
+        true,
+        Some("Unplug the logic analyzer, plug it back in, and retry.".into()),
+    )
+}
+
 /// Killable background handle for `--exec` DUT stimulus commands so timeouts never hang.
 pub struct ExecHandle {
     kill_flag: Arc<AtomicBool>,
@@ -1196,15 +1342,7 @@ pub fn spawn_exec(command: String) -> ExecHandle {
     let kill_flag = Arc::new(AtomicBool::new(false));
     let flag_bg = Arc::clone(&kill_flag);
     let thread = std::thread::spawn(move || {
-        let mut cmd = if cfg!(windows) {
-            let mut c = Command::new("cmd");
-            c.args(["/C", &command]);
-            c
-        } else {
-            let mut c = Command::new("sh");
-            c.args(["-c", &command]);
-            c
-        };
+        let mut cmd = shell_command(&command);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = match cmd.spawn() {
             Ok(child) => child,
@@ -1246,18 +1384,20 @@ pub fn spawn_exec(command: String) -> ExecHandle {
             std::thread::sleep(Duration::from_millis(15));
         };
 
-        if killed {
-            let drain_until = Instant::now() + Duration::from_millis(100);
-            for handle in [out_reader, err_reader].into_iter().flatten() {
-                while !handle.is_finished() && Instant::now() < drain_until {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                if handle.is_finished() {
-                    let _ = handle.join();
-                }
-            }
+        // A background process the command started (`server &`) may keep the pipes open long
+        // after the shell exits, so the readers get a bounded time to drain and are then left
+        // behind instead of joined.
+        let drain = if killed {
+            Duration::from_millis(100)
         } else {
-            for handle in [out_reader, err_reader].into_iter().flatten() {
+            EXEC_DRAIN
+        };
+        let drain_until = Instant::now() + drain;
+        for handle in [out_reader, err_reader].into_iter().flatten() {
+            while !handle.is_finished() && Instant::now() < drain_until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if handle.is_finished() {
                 let _ = handle.join();
             }
         }
@@ -1265,7 +1405,7 @@ pub fn spawn_exec(command: String) -> ExecHandle {
         let (stdout, trunc_out) = truncate_utf8(&stdout_buf.lock(), EXEC_OUTPUT_CAP);
         let (mut stderr, trunc_err) = truncate_utf8(&stderr_buf.lock(), EXEC_OUTPUT_CAP);
         if killed && stderr.is_empty() {
-            stderr = "terminated after capture ended or timed out".into();
+            stderr = "terminated after the capture timed out or --exec-grace ran out".into();
         }
         ExecResult {
             command,
@@ -1277,6 +1417,25 @@ pub fn spawn_exec(command: String) -> ExecHandle {
         }
     });
     ExecHandle { kill_flag, thread }
+}
+
+/// The shell invocation that runs `command`: `cmd /C` on Windows, `sh -c` elsewhere.
+#[cfg(windows)]
+fn shell_command(command: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    // `cmd.exe` parses its command line itself; the MSVC-style escaping `arg` applies would
+    // turn every inner `"` into `\"`, so the command goes through verbatim.
+    let mut c = Command::new("cmd");
+    c.arg("/C").raw_arg(command);
+    c
+}
+
+/// The shell invocation that runs `command`: `cmd /C` on Windows, `sh -c` elsewhere.
+#[cfg(not(windows))]
+fn shell_command(command: &str) -> Command {
+    let mut c = Command::new("sh");
+    c.args(["-c", command]);
+    c
 }
 
 fn truncate_utf8(bytes: &[u8], cap: usize) -> (String, bool) {
@@ -1323,20 +1482,38 @@ pub fn take_fallback_snapshot(
             return Err(err.into());
         }
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let snapshot_started = Instant::now();
+    let deadlines = CaptureDeadlines {
+        trigger: None,
+        total: Duration::from_secs(5),
+        stop_grace: STOP_GRACE,
+    };
+    let mut stopped_at: Option<Duration> = None;
+    let mut gave_up = false;
     loop {
-        if Instant::now() >= deadline {
-            instrument.stop();
-        }
         match rx.recv_timeout(Duration::from_millis(25)) {
             Ok(status) if status.phase == LivePhase::Ended => break,
-            Ok(_) => {}
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Ok(_) | Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+        let elapsed = snapshot_started.elapsed();
+        match deadlines.check(true, elapsed, stopped_at) {
+            DeadlineAction::Wait => {}
+            DeadlineAction::StopTrigger | DeadlineAction::StopTotal => {
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::GiveUp => {
+                gave_up = true;
+                break;
+            }
         }
     }
     if let Some(orig) = original_limit {
         let _ = instrument.set_option(OptionKey::SampleLimit, &OptionValue::Integer(orig));
+    }
+    if gave_up {
+        return Err(stop_timeout_error(STOP_GRACE));
     }
     for (&ch, name) in channel_names {
         let _ = workspace.rename_channel(summary.id, ch, name);
@@ -1399,4 +1576,135 @@ pub fn save_or_export_capture(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn waiting() -> LiveStatus {
+        LiveStatus {
+            capture_id: 1,
+            phase: LivePhase::Waiting,
+            samples: 0,
+            limit: 1024,
+            trigger_sample: None,
+            hardware_triggered: false,
+            hardware_samples: None,
+            overflow: false,
+            dropped: 0,
+            end: None,
+            error: None,
+        }
+    }
+
+    const DEADLINES: CaptureDeadlines = CaptureDeadlines {
+        trigger: Some(Duration::from_secs(10)),
+        total: Duration::from_secs(60),
+        stop_grace: Duration::from_secs(5),
+    };
+
+    #[test]
+    fn buffer_trigger_reported_by_hardware_counts_as_fired() {
+        // DSLogic buffer mode: still Waiting while the buffer fills, but the trigger fired.
+        let filling = LiveStatus {
+            hardware_triggered: true,
+            hardware_samples: Some(512),
+            ..waiting()
+        };
+        assert!(!trigger_fired(&waiting()));
+        assert!(trigger_fired(&filling));
+        let secs = |s| Duration::from_secs(s);
+        assert_eq!(
+            DEADLINES.check(trigger_fired(&filling), secs(30), None),
+            DeadlineAction::Wait
+        );
+        assert_eq!(
+            DEADLINES.check(trigger_fired(&waiting()), secs(10), None),
+            DeadlineAction::StopTrigger
+        );
+        assert_eq!(
+            DEADLINES.check(trigger_fired(&filling), secs(60), None),
+            DeadlineAction::StopTotal
+        );
+        let instant = CaptureDeadlines {
+            trigger: None,
+            ..DEADLINES
+        };
+        assert_eq!(
+            instant.check(trigger_fired(&waiting()), secs(30), None),
+            DeadlineAction::Wait
+        );
+    }
+
+    #[test]
+    fn a_stopped_capture_that_never_ends_is_given_up_after_the_grace() {
+        let at = Some(Duration::from_secs(60));
+        assert_eq!(
+            DEADLINES.check(true, Duration::from_secs(64), at),
+            DeadlineAction::Wait
+        );
+        assert_eq!(
+            DEADLINES.check(true, Duration::from_secs(65), at),
+            DeadlineAction::GiveUp
+        );
+        assert_eq!(
+            stop_timeout_error(Duration::from_secs(5)).code(),
+            "cli.captureTimeout"
+        );
+    }
+
+    #[test]
+    fn default_total_timeout_covers_long_requests_with_a_60s_floor() {
+        let secs = Duration::from_secs;
+        // 100 ms at 1 MHz: the floor.
+        assert_eq!(default_total_timeout(100_000, 1_000_000, None), secs(60));
+        // 2 minutes: 120 s + 60 s + 10 s.
+        assert_eq!(
+            default_total_timeout(120_000_000, 1_000_000, None),
+            secs(190)
+        );
+        // An armed trigger adds its timeout.
+        assert_eq!(
+            default_total_timeout(120_000_000, 1_000_000, Some(secs(10))),
+            secs(200)
+        );
+        assert_eq!(default_total_timeout(u64::MAX, 0, None), secs(60));
+        assert_eq!(default_total_timeout(u64::MAX, 1, None), Duration::MAX);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_with_a_background_child_holding_its_pipes_still_finishes() {
+        let started = Instant::now();
+        let handle = spawn_exec("sleep 20 & echo started".into());
+        let result = handle
+            .finish(false, Duration::from_secs(10))
+            .expect("exec result");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert!(result.success, "{result:?}");
+        assert_eq!(result.stdout.trim(), "started");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_runs_to_completion_within_the_grace_and_is_killed_after_it() {
+        let done = spawn_exec("sleep 3; echo done".into())
+            .finish(false, Duration::from_secs(10))
+            .expect("exec result");
+        assert!(done.success, "{done:?}");
+        assert_eq!(done.stdout.trim(), "done");
+
+        let started = Instant::now();
+        let killed = spawn_exec("sleep 20".into())
+            .finish(false, Duration::from_millis(200))
+            .expect("exec result");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(!killed.success);
+        assert!(killed.stderr.contains("--exec-grace"), "{killed:?}");
+    }
 }

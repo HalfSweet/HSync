@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use hsync_core::{ChannelIndex, SampleIndex};
-use hsync_session::{EventFilter, PatternCondition, PatternLevel, Workspace};
+use hsync_session::{EventFilter, PatternCondition, PatternLevel, SessionError, Workspace};
 use hsync_uiharu::Needle;
 use serde::Serialize;
 
@@ -101,6 +101,13 @@ fn search_pattern(
     }
 
     let conditions = parse_pattern(raw_pattern, &names)?;
+    // `find_pattern` finds nothing on a missing channel; report the typo instead of 0 hits.
+    if let Some(missing) = conditions
+        .iter()
+        .find(|c| capture.channel(c.channel).is_none())
+    {
+        return Err(SessionError::UnknownChannel(missing.channel).into());
+    }
     let reverse = args.flag("reverse");
     let mut hits: Vec<SampleIndex> = Vec::new();
     let mut truncated = false;
@@ -144,7 +151,7 @@ fn search_pattern(
     let timed: Vec<Timestamp> = hits.iter().map(|&s| Timestamp::of(s, rate, trig)).collect();
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "pattern": raw_pattern,
@@ -160,13 +167,13 @@ fn search_pattern(
             ))?
         );
     } else {
-        println!(
+        outln!(
             "Pattern '{raw_pattern}': {} hit(s){}",
             timed.len(),
             if truncated { " (truncated)" } else { "" }
         );
         for t in &timed {
-            println!(
+            outln!(
                 "  sample {:<10} ({})",
                 t.sample,
                 format_samples_time(t.sample, rate)
@@ -306,7 +313,7 @@ fn search_decoded(
     };
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "query": query,
@@ -322,13 +329,13 @@ fn search_decoded(
             ))?
         );
     } else {
-        println!(
+        outln!(
             "Search '{query}': {} hit(s){}",
             hits.len(),
             if truncated { " (truncated)" } else { "" }
         );
         for h in &hits {
-            println!(
+            outln!(
                 "  dec#{} st#{} row#{:<5} [{}] {} {}",
                 h.decoder,
                 h.stream,

@@ -385,6 +385,26 @@ impl DecodeSet {
         })
     }
 
+    /// Visits the rows of stream `stream` of decoder `index` matching `filter`, passing over the
+    /// first `skip` matches, until `visit` returns `false`: one pass over the stream however
+    /// many rows are read. The decoder's entry and stream stay locked while `visit` runs, so
+    /// keep it short while the capture is live. Returns the number of matches seen, the skipped
+    /// ones included.
+    pub fn for_each_match(
+        &self,
+        index: u32,
+        stream: u32,
+        filter: &EventFilter,
+        skip: u32,
+        visit: impl FnMut(EventRow) -> bool,
+    ) -> Option<u32> {
+        self.with_decoder(index, |decoder| {
+            decoder
+                .for_each_match(stream as usize, filter, skip as usize, visit)
+                .map(|seen| u32::try_from(seen).unwrap_or(u32::MAX))
+        })
+    }
+
     pub fn statuses(&self) -> Vec<DecoderStatus> {
         self.entries
             .read()
