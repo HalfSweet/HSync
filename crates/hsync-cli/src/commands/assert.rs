@@ -10,7 +10,7 @@ use hsync_uiharu::Needle;
 use serde::{Deserialize, Serialize};
 
 use crate::args::Args;
-use crate::commands::decode::collect_summaries;
+use crate::commands::decode::{DecoderSummaryReport, StreamSummaryReport, collect_summaries};
 use crate::commands::inspect;
 use crate::commands::measure::parse_delta_spec;
 use crate::error::CliError;
@@ -250,15 +250,14 @@ pub fn evaluate_assertions(
                 let mut matched_any_stream = false;
                 let mut failed_decoder: Option<(String, CliError)> = None;
                 for dec in &decoder_summaries {
-                    let dec_matches = stream.is_none()
-                        || dec.streams.iter().any(|st| {
-                            stream
-                                .as_deref()
-                                .is_some_and(|w| w.eq_ignore_ascii_case(&st.name))
-                        })
-                        || stream
-                            .as_deref()
-                            .is_some_and(|w| w.eq_ignore_ascii_case(&dec.label));
+                    // A decoder that failed to start has no streams: its label still selects it.
+                    let dec_matches = stream
+                        .as_deref()
+                        .is_none_or(|w| w.eq_ignore_ascii_case(&dec.label))
+                        || dec
+                            .streams
+                            .iter()
+                            .any(|st| selects(stream.as_deref(), dec, st));
                     if dec_matches
                         && failed_decoder.is_none()
                         && let Some(err) = &dec.error
@@ -266,9 +265,7 @@ pub fn evaluate_assertions(
                         failed_decoder = Some((dec.label.clone(), err.clone()));
                     }
                     for st in &dec.streams {
-                        if let Some(want) = stream
-                            && !want.eq_ignore_ascii_case(&st.name)
-                        {
+                        if !selects(stream.as_deref(), dec, st) {
                             continue;
                         }
                         matched_any_stream = true;
@@ -569,23 +566,26 @@ fn activity_name(activity: ChannelActivity) -> &'static str {
     }
 }
 
-fn stream_event_count(
-    decoders: &[crate::commands::decode::DecoderSummaryReport],
-    stream: &str,
-) -> Option<u64> {
-    for dec in decoders {
-        for st in &dec.streams {
-            if st.name.eq_ignore_ascii_case(stream) {
-                return Some(st.total);
-            }
-        }
-    }
-    None
+/// Whether `want` selects stream `stream` of decoder `dec`: by the stream's name or by the
+/// decoder's label, case-insensitively; with no `want`, every stream. Every check that names
+/// a stream selects (and counts) streams by this one rule.
+fn selects(want: Option<&str>, dec: &DecoderSummaryReport, stream: &StreamSummaryReport) -> bool {
+    want.is_none_or(|w| w.eq_ignore_ascii_case(&stream.name) || w.eq_ignore_ascii_case(&dec.label))
+}
+
+/// The events of the streams `stream` selects (see [`selects`]); `None` when it selects none.
+fn stream_event_count(decoders: &[DecoderSummaryReport], stream: &str) -> Option<u64> {
+    decoders
+        .iter()
+        .flat_map(|dec| dec.streams.iter().map(move |st| (dec, st)))
+        .filter(|(dec, st)| selects(Some(stream), dec, st))
+        .map(|(_, st)| st.total)
+        .reduce(|a, b| a + b)
 }
 
 fn find_first_matching_event(
     decoding: &hsync_session::DecodeSet,
-    decoders: &[crate::commands::decode::DecoderSummaryReport],
+    decoders: &[DecoderSummaryReport],
     stream_filter: Option<&str>,
     query: &str,
     rate: u64,
@@ -600,9 +600,7 @@ fn find_first_matching_event(
     let mut matched_any_stream = false;
     for dec in decoders {
         for st in &dec.streams {
-            if let Some(want) = stream_filter
-                && !want.eq_ignore_ascii_case(&st.name)
-            {
+            if !selects(stream_filter, dec, st) {
                 continue;
             }
             matched_any_stream = true;
