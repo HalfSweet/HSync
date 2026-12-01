@@ -1060,9 +1060,11 @@ impl McpSession {
         };
 
         if kind == ExportKind::Hsync && range.is_none() && channels.is_empty() {
+            // Keep the view session a capture opened from an .hsync file carries.
+            let session = summary.session.clone().unwrap_or_else(|| json!({}));
             stored
                 .workspace
-                .save(stored.capture_id, out_path, json!({}))?;
+                .save(stored.capture_id, out_path, session)?;
         } else {
             let source = stored.workspace.export_source(stored.capture_id)?;
             source.export(
