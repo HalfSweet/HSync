@@ -1,11 +1,12 @@
 //! Live software protocol-event early stop ("protocol trigger") powered by `uiharu`'s
 //! streaming decode engine during active captures.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hsync_core::SampleIndex;
-use hsync_session::{DecodeSet, EventFilter, LiveStatus};
+use hsync_session::{DecodeSet, EventFilter, EventRole, EventRow, LiveStatus, SettledWindow};
 use hsync_uiharu::Needle;
 use serde::Serialize;
 
@@ -21,7 +22,7 @@ pub struct ProtocolStopSpec {
     pub query: Option<String>,
     /// Optional structured payload field predicates (`address=0x62`, `reason~=nack`).
     pub where_exprs: Vec<String>,
-    /// Stop once a matching stream reaches at least this many decoded events.
+    /// Stop once a matching stream has decoded at least this many events.
     pub after_events: Option<u64>,
     /// Restrict matching to this exposed stream name.
     pub stream: Option<String>,
@@ -45,21 +46,50 @@ impl ProtocolStopSpec {
 pub struct ProtocolStopHit {
     pub reason: String,
     pub stream: String,
+    /// Events the stream had decoded when the condition matched, including any a looping
+    /// capture has since dropped.
     pub event_count: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_event: Option<TimedEventRow>,
+    /// The matched event's samples were dropped from the front of a looping capture after it
+    /// matched, so the saved capture no longer holds it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub evicted_from_buffer: bool,
+    /// Where the matched event is, to find it again once the capture has ended.
+    #[serde(skip)]
+    anchor: Option<HitAnchor>,
 }
 
-/// Compiled matcher evaluated incrementally against a live [`DecodeSet`].
+/// The matched event of a [`ProtocolStopHit`] in the stores' ticks, which a looping capture's
+/// dropped samples do not move.
+#[derive(Debug, Clone)]
+struct HitAnchor {
+    decoder: u32,
+    stream: u32,
+    row: EventRow,
+}
+
+/// How far the matcher has read one stream, and what it counted on the way.
+#[derive(Debug, Default, Clone, Copy)]
+struct StreamCursor {
+    /// The store tick the next look starts from (see [`DecodeSet::settled_since`]).
+    from: u64,
+    /// Events the stream has decoded so far, those a looping capture dropped included.
+    events: u64,
+}
+
+/// Compiled matcher evaluated incrementally against a live [`DecodeSet`]: each look reads
+/// only the events that have settled since the previous one, so its cost does not grow with
+/// the length of the capture, and counts survive a looping capture dropping its oldest events.
 #[derive(Debug)]
 pub struct ProtocolStopMatcher {
     on_error: bool,
+    errors: EventFilter,
     event_filter: Option<EventFilter>,
     after_events: Option<u64>,
     stream: Option<String>,
     post_trigger: Duration,
+    cursors: BTreeMap<(u32, u32), StreamCursor>,
 }
 
 impl ProtocolStopMatcher {
@@ -85,10 +115,15 @@ impl ProtocolStopMatcher {
         });
         Ok(Some(Self {
             on_error: spec.on_error,
+            errors: EventFilter {
+                roles: vec![EventRole::Error],
+                ..EventFilter::default()
+            },
             event_filter,
             after_events: spec.after_events,
             stream: spec.stream,
             post_trigger: spec.post_trigger,
+            cursors: BTreeMap::new(),
         }))
     }
 
@@ -97,9 +132,10 @@ impl ProtocolStopMatcher {
         self.post_trigger
     }
 
-    /// Evaluates the live [`DecodeSet`] and returns the first matching hit, if any.
+    /// Reads the events that have settled in `decoding` since the last look and returns the
+    /// first hit among them, if any. Rows are timed at `samplerate` from `trigger_sample`.
     pub fn check(
-        &self,
+        &mut self,
         decoding: &DecodeSet,
         samplerate: u64,
         trigger_sample: Option<SampleIndex>,
@@ -111,49 +147,86 @@ impl ProtocolStopMatcher {
                 {
                     continue;
                 }
-                if self.on_error
-                    && let Some(sum) = decoding.summary(dec.index, st.index, 1)
-                    && sum.error_count > 0
+                let cursor = self.cursors.entry((dec.index, st.index)).or_default();
+                let Some(window) = decoding.settled_since(dec.index, st.index, cursor.from) else {
+                    continue;
+                };
+                let events_before = cursor.events;
+                let events_now = events_before.saturating_add(window.events as u64);
+                cursor.from = window.starts.end;
+                cursor.events = events_now;
+
+                let first = |filter: &EventFilter, skip: u32| {
+                    first_match_in(decoding, dec.index, st.index, &window, filter, skip)
+                };
+                let found = if self.on_error
+                    && let Some(row) = first(&self.errors, 0)
                 {
-                    return Some(ProtocolStopHit {
-                        reason: "error".into(),
-                        stream: st.name,
-                        event_count: sum.total,
-                        matched_event: sum
-                            .sample_errors
-                            .into_iter()
-                            .next()
-                            .map(|row| timed_row(row, samplerate, trigger_sample)),
-                        evicted_from_buffer: false,
-                    });
-                }
-                if let Some(filter) = &self.event_filter
-                    && let Some(page) = decoding.filter(dec.index, st.index, filter, 0, 1)
-                    && let Some(row) = page.rows.into_iter().next()
+                    Some(("error", events_now, row))
+                } else if let Some(filter) = &self.event_filter
+                    && let Some(row) = first(filter, 0)
                 {
-                    return Some(ProtocolStopHit {
-                        reason: "event".into(),
-                        stream: st.name,
-                        event_count: page.events,
-                        matched_event: Some(timed_row(row, samplerate, trigger_sample)),
-                        evicted_from_buffer: false,
-                    });
-                }
-                if let Some(target) = self.after_events
-                    && st.progress.events >= target
+                    Some(("event", events_now, row))
+                } else if let Some(target) = self.after_events
+                    && events_now >= target
                 {
+                    // The target-th event of the stream lies in this window.
+                    let skip = target.saturating_sub(events_before).saturating_sub(1);
+                    first(
+                        &EventFilter::default(),
+                        u32::try_from(skip).unwrap_or(u32::MAX),
+                    )
+                    .map(|row| ("eventCount", target, row))
+                } else {
+                    None
+                };
+                if let Some((reason, event_count, row)) = found {
                     return Some(ProtocolStopHit {
-                        reason: "eventCount".into(),
+                        reason: reason.into(),
                         stream: st.name,
-                        event_count: st.progress.events,
-                        matched_event: None,
+                        event_count,
+                        matched_event: Some(timed_row(row.clone(), samplerate, trigger_sample)),
                         evicted_from_buffer: false,
+                        anchor: Some(HitAnchor {
+                            decoder: dec.index,
+                            stream: st.index,
+                            row: EventRow {
+                                start: row.start.saturating_add(window.dropped),
+                                end: row.end.saturating_add(window.dropped),
+                                ..row
+                            },
+                        }),
                     });
                 }
             }
         }
         None
     }
+}
+
+/// The first row of stream `stream` of decoder `index` starting in `window` that matches
+/// `filter`, after passing over `skip` matches.
+fn first_match_in(
+    decoding: &DecodeSet,
+    index: u32,
+    stream: u32,
+    window: &SettledWindow,
+    filter: &EventFilter,
+    skip: u32,
+) -> Option<EventRow> {
+    let mut found = None;
+    decoding.for_each_match_starting(
+        index,
+        stream,
+        window.starts.clone(),
+        filter,
+        skip,
+        |row| {
+            found = Some(row);
+            false
+        },
+    )?;
+    found
 }
 
 /// A protocol stop following a live capture: polled through the capture loop's watch hook, it
@@ -194,24 +267,58 @@ impl ProtocolWatch {
             .is_some_and(|at| at.elapsed() >= self.matcher.post_trigger())
     }
 
-    /// After the capture has ended and its decoders have finished: checks once more against
-    /// the final capture (at `samplerate`, triggered at `trigger_sample`) and returns the hit,
-    /// if any.
+    /// After the capture has ended and its decoders have finished: reads the events that
+    /// settled last when nothing has matched yet, and returns the hit, if any, placed in the
+    /// final capture (at `samplerate`, triggered at `trigger_sample`). A hit whose event a
+    /// looping capture has since dropped stays the hit, marked `evictedFromBuffer`.
     pub fn finish(
-        self,
+        mut self,
         samplerate: u64,
         trigger_sample: Option<SampleIndex>,
     ) -> Option<ProtocolStopHit> {
-        let rechecked = self
-            .matcher
-            .check(&self.decoding, samplerate, trigger_sample);
-        match (self.hit, rechecked) {
-            (_, Some(fresh)) => Some(fresh),
-            (Some(mut prior), None) => {
-                prior.evicted_from_buffer = true;
-                Some(prior)
+        let mut hit = match self.hit.take() {
+            Some(hit) => hit,
+            None => self
+                .matcher
+                .check(&self.decoding, samplerate, trigger_sample)?,
+        };
+        if let Some(anchor) = &hit.anchor {
+            match relocate(&self.decoding, anchor) {
+                Some(row) => {
+                    hit.matched_event = Some(timed_row(row, samplerate, trigger_sample));
+                }
+                None => hit.evicted_from_buffer = true,
             }
-            (None, None) => None,
         }
+        Some(hit)
     }
+}
+
+/// The anchored event as a row of the capture as it is now, or `None` when the capture has
+/// dropped the samples it started on.
+fn relocate(decoding: &DecodeSet, anchor: &HitAnchor) -> Option<EventRow> {
+    let dropped = decoding
+        .settled_since(anchor.decoder, anchor.stream, u64::MAX)?
+        .dropped;
+    if anchor.row.start < dropped {
+        return None;
+    }
+    let mut found = None;
+    decoding.for_each_match_starting(
+        anchor.decoder,
+        anchor.stream,
+        anchor.row.start..anchor.row.start.saturating_add(1),
+        &EventFilter::default(),
+        0,
+        |row| {
+            let same = row.end.saturating_add(dropped) == anchor.row.end
+                && row.kind == anchor.row.kind
+                && row.payload == anchor.row.payload;
+            if same {
+                found = Some(row);
+            }
+            !same
+        },
+    )?;
+    found
 }
