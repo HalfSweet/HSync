@@ -405,6 +405,23 @@ impl ProtocolWatch {
         }
         Ok(Some(hit))
     }
+
+    /// Judges the stop once its capture has ended, as `latest` reports, and its decoders have
+    /// finished. The capture's own device error comes first: a failed or unplugged device is
+    /// what to report, not the match it kept from happening. Then the hit, as [`Self::finish`]
+    /// places it; a stop that never matched fails with `unmet` (a trigger timeout).
+    pub fn judge(
+        self,
+        latest: &LiveStatus,
+        samplerate: u64,
+        trigger_sample: Option<SampleIndex>,
+        unmet: impl FnOnce() -> CliError,
+    ) -> Result<ProtocolStopHit, CliError> {
+        if let Some(error) = &latest.error {
+            return Err(CliError::from_ui_error(error));
+        }
+        self.finish(samplerate, trigger_sample)?.ok_or_else(unmet)
+    }
 }
 
 /// The anchored event as a row of the capture as it is now, or `None` when the capture has

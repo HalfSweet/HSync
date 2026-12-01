@@ -918,8 +918,7 @@ impl McpSession {
                 .summary()
                 .map(|s| (s.info.samplerate, s.info.trigger_sample))
                 .unwrap_or((samplerate, latest.trigger_sample));
-            protocol_hit = watch.finish(final_rate, final_trig)?;
-            if protocol_hit.is_none() {
+            protocol_hit = Some(watch.judge(&latest, final_rate, final_trig, || {
                 let (elapsed_ms, hint) = if total_timed_out {
                     (
                         plan.total_timeout.as_millis() as u64,
@@ -931,8 +930,8 @@ impl McpSession {
                         "Finite capture ended before any decoded event matched the protocol stop condition; switch to mode='stream', widen duration/samples, or check decoder config.",
                     )
                 };
-                return Err(CliError::trigger_timeout(elapsed_ms, Some(hint.into())));
-            }
+                CliError::trigger_timeout(elapsed_ms, Some(hint.into()))
+            })?);
         }
         if total_timed_out && latest.samples == 0 {
             return Err(CliError::runtime(
