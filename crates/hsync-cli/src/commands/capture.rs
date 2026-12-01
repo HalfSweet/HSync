@@ -1277,6 +1277,8 @@ pub struct CaptureRun {
     pub trigger_timed_out: bool,
     /// The capture ran past the total timeout, so it was stopped.
     pub total_timed_out: bool,
+    /// [`CaptureLoop::cancelled`] asked for the capture to stop.
+    pub cancelled: bool,
     /// What the `--exec` stimulus did, if one ran.
     pub exec: Option<ExecResult>,
 }
@@ -1365,6 +1367,7 @@ pub fn drive_capture(
         latest,
         trigger_timed_out,
         total_timed_out,
+        cancelled,
         exec,
     })
 }

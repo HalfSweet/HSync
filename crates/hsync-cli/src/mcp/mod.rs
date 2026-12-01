@@ -7,8 +7,12 @@
 mod schema;
 mod session;
 
+use std::collections::HashSet;
 use std::io::{self, BufRead, BufWriter, Write};
+use std::sync::Arc;
 
+use crossbeam_channel::Receiver;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::args::Args;
@@ -40,27 +44,99 @@ hsync-cli mcp [--firmware-dir <dir>] [--demo-file <file>]
 /// Runs the stdio MCP server loop until stdin closes.
 pub fn run(args: &Args, resources: &Resources) -> Result<(), CliError> {
     args.only(&[])?;
-    let stdin = io::stdin();
+    let cancelled = CancelledRequests::default();
+    let lines = spawn_reader(io::BufReader::new(io::stdin()), cancelled.clone());
     let stdout = io::stdout();
-    let mut reader = io::BufReader::new(stdin.lock());
     let mut writer = BufWriter::new(stdout.lock());
-    let mut session = McpSession::new(resources.clone());
-    serve(&mut reader, &mut writer, &mut session)
+    let mut session = McpSession::new(resources.clone(), cancelled);
+    serve(&lines, &mut writer, &mut session)
 }
 
-/// Core JSON-RPC 2.0 stdio transport loop (factored for direct unit testing as well as stdio).
-pub fn serve<R: BufRead, W: Write>(
-    reader: &mut R,
+/// The ids of requests the client cancelled with `notifications/cancelled`. The stdin reader
+/// notes them as soon as the notification arrives, so that a tool still running (a capture)
+/// sees it; the notification is forgotten once the message loop reaches it in turn.
+#[derive(Clone, Default)]
+pub struct CancelledRequests(Arc<Mutex<HashSet<String>>>);
+
+impl CancelledRequests {
+    /// Whether the client cancelled request `id`.
+    pub fn contains(&self, id: &Value) -> bool {
+        request_key(id).is_some_and(|key| self.0.lock().contains(&key))
+    }
+
+    fn forget(&self, id: &Value) {
+        if let Some(key) = request_key(id) {
+            self.0.lock().remove(&key);
+        }
+    }
+
+    /// Notes the requests the message `line` (one message or a batch) cancels.
+    fn note(&self, line: &[u8]) {
+        let Ok(message) = serde_json::from_slice::<Value>(line) else {
+            return;
+        };
+        let messages = match &message {
+            Value::Array(items) => items.iter().collect(),
+            other => vec![other],
+        };
+        for msg in messages {
+            if msg.get("id").is_none()
+                && msg.get("method").and_then(Value::as_str) == Some("notifications/cancelled")
+                && let Some(key) = msg
+                    .get("params")
+                    .and_then(|p| p.get("requestId"))
+                    .and_then(request_key)
+            {
+                self.0.lock().insert(key);
+            }
+        }
+    }
+}
+
+/// A request id as a set key; JSON-RPC ids are strings or integers.
+fn request_key(id: &Value) -> Option<String> {
+    match id {
+        Value::String(_) | Value::Number(_) => Some(id.to_string()),
+        _ => None,
+    }
+}
+
+/// Reads `reader` line by line on its own thread, noting cancellations as they arrive, and
+/// passes the lines on. The channel closes at the end of input; a read error is passed on.
+fn spawn_reader<R: BufRead + Send + 'static>(
+    mut reader: R,
+    cancelled: CancelledRequests,
+) -> Receiver<io::Result<Vec<u8>>> {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    std::thread::spawn(move || {
+        loop {
+            let mut line = Vec::new();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    cancelled.note(&line);
+                    if tx.send(Ok(line)).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    let _ = tx.send(Err(err));
+                    break;
+                }
+            }
+        }
+    });
+    rx
+}
+
+/// Core JSON-RPC 2.0 transport loop over the lines [`spawn_reader`] passes on.
+fn serve<W: Write>(
+    lines: &Receiver<io::Result<Vec<u8>>>,
     writer: &mut W,
     session: &mut McpSession,
 ) -> Result<(), CliError> {
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let bytes = reader.read_until(b'\n', &mut line)?;
-        if bytes == 0 {
-            break;
-        }
+    for line in lines {
+        let line = line?;
         // A line that is not UTF-8 gets a parse error like any other malformed message
         // instead of ending the session and losing its captures.
         let response = match std::str::from_utf8(&line) {
@@ -147,9 +223,11 @@ fn handle_single(msg: Value, session: &mut McpSession) -> Option<Value> {
 
     // Notifications (no `id`) must never receive a JSON-RPC response.
     let Some(req_id) = id else {
-        if method == "notifications/cancelled" {
-            let cancel_id = params.get("requestId");
-            session.cancel_armed_if_matching(cancel_id);
+        // A cancellation without a requestId names nothing to cancel.
+        if method == "notifications/cancelled"
+            && let Some(cancel_id) = params.get("requestId")
+        {
+            session.request_cancelled(cancel_id);
         }
         return None;
     };
@@ -164,6 +242,11 @@ fn handle_single(msg: Value, session: &mut McpSession) -> Option<Value> {
         "prompts/list" => Ok(json!({ "prompts": [] })),
         other => Err((-32601, format!("Method not found: {other}"))),
     };
+
+    // The client gave up on a cancelled request: it gets no response (MCP cancellation).
+    if session.is_cancelled(&req_id) {
+        return None;
+    }
 
     Some(match result {
         Ok(value) => json!({

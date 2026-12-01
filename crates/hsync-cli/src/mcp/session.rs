@@ -34,6 +34,7 @@ use crate::commands::measure::parse_delta_spec;
 use crate::commands::search::parse_pattern;
 use crate::commands::wave::render_bins;
 use crate::error::CliError;
+use crate::mcp::CancelledRequests;
 use crate::open::{channel_name_map, open_capture_file};
 use crate::pipeline::parse_decoder_spec;
 use crate::resources::Resources;
@@ -104,11 +105,12 @@ pub struct McpSession {
     next_job_seq: u64,
     armed: Option<ArmedJob>,
     current_request_id: Option<Value>,
+    cancelled: CancelledRequests,
     loaded_modules: Vec<PathBuf>,
 }
 
 impl McpSession {
-    pub fn new(resources: Resources) -> Self {
+    pub fn new(resources: Resources, cancelled: CancelledRequests) -> Self {
         let instrument = Instrument::new(resources.device_manager());
         Self {
             resources,
@@ -119,6 +121,7 @@ impl McpSession {
             next_job_seq: 1,
             armed: None,
             current_request_id: None,
+            cancelled,
             loaded_modules: Vec::new(),
         }
     }
@@ -127,15 +130,31 @@ impl McpSession {
         self.current_request_id = id;
     }
 
-    /// Cancels an armed capture if `request_id` is omitted or matches the request that armed it.
-    pub fn cancel_armed_if_matching(&mut self, request_id: Option<&Value>) {
-        let should_cancel = self
+    /// Handles the client's `notifications/cancelled` for `request_id` once the message loop
+    /// reaches it: the request it names has finished by then (a running capture saw the
+    /// cancellation earlier, see [`CancelledRequests`]), so only an armed capture started by
+    /// that request is left to stop.
+    pub fn request_cancelled(&mut self, request_id: &Value) {
+        if self
             .armed
             .as_ref()
-            .is_some_and(|job| request_id.is_none() || job.request_id.as_ref() == request_id);
-        if should_cancel {
+            .is_some_and(|job| job.request_id.as_ref() == Some(request_id))
+        {
             self.instrument.stop();
         }
+        self.cancelled.forget(request_id);
+    }
+
+    /// Whether the client cancelled request `id`.
+    pub fn is_cancelled(&self, id: &Value) -> bool {
+        self.cancelled.contains(id)
+    }
+
+    /// A check that tells whether the client has cancelled the request being handled.
+    fn cancel_check(&self) -> impl Fn() -> bool + use<> {
+        let cancelled = self.cancelled.clone();
+        let request = self.current_request_id.clone();
+        move || request.as_ref().is_some_and(|id| cancelled.contains(id))
     }
 
     /// Dispatches one MCP `tools/call` invocation.
@@ -694,12 +713,13 @@ impl McpSession {
             rx,
             latest,
         } = running;
+        let cancelled = self.cancel_check();
         let CaptureRun {
             latest,
             trigger_timed_out,
             total_timed_out,
+            cancelled: was_cancelled,
             exec: exec_result,
-            ..
         } = drive_capture(
             &self.instrument,
             &rx,
@@ -710,9 +730,12 @@ impl McpSession {
                 total_timeout: plan.total_timeout,
                 exec: plan.exec,
                 exec_grace: plan.exec_grace,
-                cancelled: &|| false,
+                cancelled: &cancelled,
             },
         )?;
+        if was_cancelled {
+            return Err(cancelled_error());
+        }
         let out_path = plan.out_path;
 
         if trigger_timed_out {
@@ -775,7 +798,9 @@ impl McpSession {
                 .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
             ws.set_decoders(cap_id, Value::Array(values))?;
             let decoding = ws.decoding(cap_id)?;
-            decoding.wait();
+            if !decoding.wait_unless(&cancelled) {
+                return Err(cancelled_error());
+            }
             let cap_summary = ws.summary().ok_or_else(|| {
                 CliError::runtime("error.session.noCapture", "capture missing", false, None)
             })?;
@@ -1718,6 +1743,16 @@ impl McpSession {
             )),
         }
     }
+}
+
+/// The error a cancelled request ends with; the client is not sent it (see `handle_single`).
+fn cancelled_error() -> CliError {
+    CliError::runtime(
+        "cli.cancelled",
+        "the client cancelled the request",
+        false,
+        None,
+    )
 }
 
 /// The status of a capture just started, until the instrument reports its own.
