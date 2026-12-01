@@ -97,7 +97,8 @@ hsync-cli capture [options]
       --stop-on-error           Software protocol trigger: stop once live decoding sees an error
       --stop-on-event <query>   Software protocol trigger: stop once a decoded event matches <query>
       --stop-where <expr>       Software protocol trigger field filter (repeatable, e.g. address=0x62)
-      --stop-after-events <N>   Stop once a matching decoded stream reaches N events
+      --stop-after-events <N>   Stop at a stream's Nth decoded event, or at its Nth event matching
+                                --stop-on-event/--stop-where when either is given
       --stop-stream <name>      Restrict software protocol trigger to this exposed stream
       --post-trigger <time>     Trailing capture duration after protocol trigger hits (default 0s)
 

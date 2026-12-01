@@ -22,7 +22,8 @@ pub struct ProtocolStopSpec {
     pub query: Option<String>,
     /// Optional structured payload field predicates (`address=0x62`, `reason~=nack`).
     pub where_exprs: Vec<String>,
-    /// Stop once a matching stream has decoded at least this many events.
+    /// Stop at a stream's Nth decoded event, or at its Nth event matching `query` and
+    /// `where_exprs` when either is given.
     pub after_events: Option<u64>,
     /// Restrict matching to this exposed stream name.
     pub stream: Option<String>,
@@ -49,6 +50,9 @@ pub struct ProtocolStopHit {
     /// Events the stream had decoded when the condition matched, including any a looping
     /// capture has since dropped.
     pub event_count: u64,
+    /// With `--stop-after-events` and an event filter: the matching events counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_event: Option<TimedEventRow>,
     /// The matched event's samples were dropped from the front of a looping capture after it
@@ -76,6 +80,8 @@ struct StreamCursor {
     from: u64,
     /// Events the stream has decoded so far, those a looping capture dropped included.
     events: u64,
+    /// Of those, the events matching the event filter (counted only with `after_events`).
+    matches: u64,
 }
 
 /// Compiled matcher evaluated incrementally against a live [`DecodeSet`]: each look reads
@@ -153,30 +159,44 @@ impl ProtocolStopMatcher {
                 };
                 let events_before = cursor.events;
                 let events_now = events_before.saturating_add(window.events as u64);
+                let matches_before = cursor.matches;
                 cursor.from = window.starts.end;
                 cursor.events = events_now;
 
-                let first = |filter: &EventFilter, skip: u32| {
-                    first_match_in(decoding, dec.index, st.index, &window, filter, skip)
+                let nth = |filter: &EventFilter, skip: u64| {
+                    let skip = u32::try_from(skip).unwrap_or(u32::MAX);
+                    nth_match_in(decoding, dec.index, st.index, &window, filter, skip)
                 };
+                let mut match_count = None;
                 let found = if self.on_error
-                    && let Some(row) = first(&self.errors, 0)
+                    && let (Some(row), _) = nth(&self.errors, 0)
                 {
                     Some(("error", events_now, row))
-                } else if let Some(filter) = &self.event_filter
-                    && let Some(row) = first(filter, 0)
-                {
-                    Some(("event", events_now, row))
+                } else if let Some(filter) = &self.event_filter {
+                    match self.after_events {
+                        None => nth(filter, 0).0.map(|row| ("event", events_now, row)),
+                        // The target-th match: pass over the ones still missing before it.
+                        Some(target) => {
+                            let need = target.saturating_sub(matches_before).max(1);
+                            let (row, seen) = nth(filter, need - 1);
+                            let matches_now = matches_before.saturating_add(u64::from(seen));
+                            if let Some(cursor) = self.cursors.get_mut(&(dec.index, st.index)) {
+                                cursor.matches = matches_now;
+                            }
+                            row.map(|row| {
+                                match_count = Some(matches_now);
+                                ("eventCount", events_now, row)
+                            })
+                        }
+                    }
                 } else if let Some(target) = self.after_events
                     && events_now >= target
                 {
                     // The target-th event of the stream lies in this window.
                     let skip = target.saturating_sub(events_before).saturating_sub(1);
-                    first(
-                        &EventFilter::default(),
-                        u32::try_from(skip).unwrap_or(u32::MAX),
-                    )
-                    .map(|row| ("eventCount", target, row))
+                    nth(&EventFilter::default(), skip)
+                        .0
+                        .map(|row| ("eventCount", target, row))
                 } else {
                     None
                 };
@@ -185,6 +205,7 @@ impl ProtocolStopMatcher {
                         reason: reason.into(),
                         stream: st.name,
                         event_count,
+                        match_count,
                         matched_event: Some(timed_row(row.clone(), samplerate, trigger_sample)),
                         evicted_from_buffer: false,
                         anchor: Some(HitAnchor {
@@ -205,28 +226,24 @@ impl ProtocolStopMatcher {
 }
 
 /// The first row of stream `stream` of decoder `index` starting in `window` that matches
-/// `filter`, after passing over `skip` matches.
-fn first_match_in(
+/// `filter` after passing over `skip` matches, and the number of matches seen: all of them
+/// in the window when there is no such row.
+fn nth_match_in(
     decoding: &DecodeSet,
     index: u32,
     stream: u32,
     window: &SettledWindow,
     filter: &EventFilter,
     skip: u32,
-) -> Option<EventRow> {
+) -> (Option<EventRow>, u32) {
     let mut found = None;
-    decoding.for_each_match_starting(
-        index,
-        stream,
-        window.starts.clone(),
-        filter,
-        skip,
-        |row| {
+    let seen = decoding
+        .for_each_match_starting(index, stream, window.starts.clone(), filter, skip, |row| {
             found = Some(row);
             false
-        },
-    )?;
-    found
+        })
+        .unwrap_or(0);
+    (found, seen)
 }
 
 /// A protocol stop following a live capture: polled through the capture loop's watch hook, it

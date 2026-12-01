@@ -579,7 +579,7 @@ fn capture_schema(include_one_shot: bool) -> Value {
         );
         props.insert(
             "stopAfterEvents".into(),
-            json!({ "type": "integer", "minimum": 1, "description": "Stop live capture once a matching decoded stream reaches N events." }),
+            json!({ "type": "integer", "minimum": 1, "description": "Stop live capture at a stream's Nth decoded event, or at its Nth event matching stopOnEvent/stopWhere when either is given." }),
         );
         props.insert(
             "stopStream".into(),
