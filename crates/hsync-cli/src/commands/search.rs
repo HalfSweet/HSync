@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use hsync_core::{ChannelIndex, SampleIndex};
-use hsync_session::{EventFilter, PatternCondition, PatternLevel, Workspace};
+use hsync_session::{EventFilter, PatternCondition, PatternLevel, SessionError, Workspace};
 use hsync_uiharu::Needle;
 use serde::Serialize;
 
@@ -101,6 +101,13 @@ fn search_pattern(
     }
 
     let conditions = parse_pattern(raw_pattern, &names)?;
+    // `find_pattern` finds nothing on a missing channel; report the typo instead of 0 hits.
+    if let Some(missing) = conditions
+        .iter()
+        .find(|c| capture.channel(c.channel).is_none())
+    {
+        return Err(SessionError::UnknownChannel(missing.channel).into());
+    }
     let reverse = args.flag("reverse");
     let mut hits: Vec<SampleIndex> = Vec::new();
     let mut truncated = false;
