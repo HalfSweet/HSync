@@ -159,6 +159,8 @@ impl McpSession {
 
     /// Dispatches one MCP `tools/call` invocation.
     pub fn call_tool(&mut self, name: &str, args: &Value) -> Result<Value, CliError> {
+        // A mistyped or misspelled argument must fail, not fall back to a default.
+        super::schema::check_arguments(name, args)?;
         match name {
             "doctor" => self.tool_doctor(),
             "devices_list" => self.tool_devices_list(),

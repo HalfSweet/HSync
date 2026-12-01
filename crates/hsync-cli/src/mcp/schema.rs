@@ -1,10 +1,149 @@
 //! MCP tool definitions (`tools/list`) with JSON Schema `inputSchema` for every stateful
-//! HSync tool.
+//! HSync tool, and the check of a call's arguments against them.
 
-use serde_json::{Value, json};
+use std::sync::OnceLock;
+
+use serde_json::{Map, Value, json};
+
+use crate::error::CliError;
 
 /// Returns the complete MCP `tools` array advertised by `tools/list`.
 pub fn tools_list() -> Vec<Value> {
+    tools().to_vec()
+}
+
+/// The tools, built once.
+fn tools() -> &'static [Value] {
+    static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
+    TOOLS.get_or_init(build_tools)
+}
+
+/// Checks the arguments of a call to tool `name` against its input schema: every parameter
+/// must be one the tool declares and of the declared type, range and choices, and every
+/// required one must be there. `null` counts as leaving a parameter out. An unknown tool
+/// passes; the dispatcher reports it.
+pub fn check_arguments(name: &str, args: &Value) -> Result<(), CliError> {
+    let Some(schema) = tools()
+        .iter()
+        .find(|tool| tool["name"] == name)
+        .map(|tool| &tool["inputSchema"])
+    else {
+        return Ok(());
+    };
+    let empty = Map::new();
+    let props = schema["properties"].as_object().unwrap_or(&empty);
+    let given = args.as_object().unwrap_or(&empty);
+    for (key, value) in given {
+        let Some(prop) = props.get(key) else {
+            let mut known: Vec<&str> = props.keys().map(String::as_str).collect();
+            known.sort_unstable();
+            return Err(
+                CliError::usage(format!("unknown parameter '{key}' for tool '{name}'")).with_hint(
+                    if known.is_empty() {
+                        format!("Tool '{name}' takes no parameters.")
+                    } else {
+                        format!("Parameters of '{name}': {}.", known.join(", "))
+                    },
+                ),
+            );
+        };
+        if !value.is_null() {
+            check_value(key, value, prop)?;
+        }
+    }
+    for key in schema["required"].as_array().into_iter().flatten() {
+        let key = key.as_str().unwrap_or_default();
+        if given.get(key).is_none_or(Value::is_null) {
+            return Err(CliError::usage(format!(
+                "missing required parameter '{key}' for tool '{name}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Checks one value against its property schema (`type`, `enum`, `minimum`, `maximum`,
+/// `items`, `additionalProperties`).
+fn check_value(path: &str, value: &Value, schema: &Value) -> Result<(), CliError> {
+    let types: Vec<&str> = match &schema["type"] {
+        Value::String(t) => vec![t.as_str()],
+        Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    if !types.is_empty() && !types.iter().any(|t| has_type(value, t)) {
+        return Err(CliError::usage(format!(
+            "parameter '{path}' must be {}, not {}",
+            types.join(" or "),
+            type_name(value)
+        )));
+    }
+    if let Some(choices) = schema["enum"].as_array()
+        && !choices.contains(value)
+    {
+        let names: Vec<String> = choices.iter().map(Value::to_string).collect();
+        return Err(CliError::usage(format!(
+            "parameter '{path}' must be one of {}",
+            names.join(", ")
+        )));
+    }
+    if let Some(n) = value.as_f64() {
+        if let Some(min) = schema["minimum"].as_f64()
+            && n < min
+        {
+            return Err(CliError::usage(format!(
+                "parameter '{path}' must be at least {min}"
+            )));
+        }
+        if let Some(max) = schema["maximum"].as_f64()
+            && n > max
+        {
+            return Err(CliError::usage(format!(
+                "parameter '{path}' must be at most {max}"
+            )));
+        }
+    }
+    if let (Some(items), Some(list)) = (schema.get("items"), value.as_array()) {
+        for (i, item) in list.iter().enumerate() {
+            check_value(&format!("{path}[{i}]"), item, items)?;
+        }
+    }
+    if let (Some(inner), Some(map)) = (
+        schema.get("additionalProperties").filter(|v| v.is_object()),
+        value.as_object(),
+    ) {
+        for (key, item) in map {
+            check_value(&format!("{path}.{key}"), item, inner)?;
+        }
+    }
+    Ok(())
+}
+
+fn has_type(value: &Value, ty: &str) -> bool {
+    match ty {
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "number" => value.is_number(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        "null" => value.is_null(),
+        _ => true,
+    }
+}
+
+fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(n) if n.is_i64() || n.is_u64() => "an integer",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
+}
+
+fn build_tools() -> Vec<Value> {
     vec![
         tool(
             "doctor",
@@ -282,7 +421,13 @@ pub fn tools_list() -> Vec<Value> {
     ]
 }
 
-fn tool(name: &str, description: &str, input_schema: Value) -> Value {
+fn tool(name: &str, description: &str, mut input_schema: Value) -> Value {
+    // Every tool rejects parameters it does not declare (see `check_arguments`).
+    if let Some(schema) = input_schema.as_object_mut() {
+        schema
+            .entry("additionalProperties")
+            .or_insert(Value::Bool(false));
+    }
     json!({
         "name": name,
         "description": description,
@@ -334,7 +479,7 @@ fn capture_schema(include_one_shot: bool) -> Value {
     );
     props.insert(
         "options".into(),
-        json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "Raw device options (e.g. {\"pattern\": \"counter\", \"rle\": \"true\"})." }),
+        json!({ "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] }, "description": "Raw device options (e.g. {\"pattern\": \"counter\", \"rle\": true})." }),
     );
     props.insert(
         "trigger".into(),
