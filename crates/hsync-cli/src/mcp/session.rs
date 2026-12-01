@@ -380,10 +380,11 @@ impl McpSession {
             Some(raw) => parse_bytes(raw)?,
             None => DEFAULT_MAX_MEMORY,
         };
-        let trigger_pos = u64_arg(args, "triggerPos").unwrap_or(10) as u8;
-        if trigger_pos > 90 {
-            return Err(CliError::usage("'triggerPos' must be between 0 and 90"));
-        }
+        // Range-check before narrowing: `300 as u8` would wrap to 44.
+        let trigger_pos = u8::try_from(u64_arg(args, "triggerPos").unwrap_or(10))
+            .ok()
+            .filter(|&pos| pos <= 90)
+            .ok_or_else(|| CliError::usage("'triggerPos' must be between 0 and 90"))?;
 
         let state = self.ensure_device_open(args)?;
         let options = parse_options_object(args.get("options"))?;
@@ -1049,7 +1050,7 @@ impl McpSession {
             Some(raw) => Some(parse_span_samples(raw, rate)?),
             None => None,
         };
-        let max_bursts = u64_arg(args, "maxBursts").unwrap_or(32) as usize;
+        let max_bursts = usize_arg(args, "maxBursts", 32);
         let report = inspect::build_report(
             &capture,
             &summary,
@@ -1070,7 +1071,7 @@ impl McpSession {
 
     fn tool_decode_set(&mut self, args: &Value) -> Result<Value, CliError> {
         let specs = require_str_array(args, "decoders")?;
-        let error_limit = u64_arg(args, "errorLimit").unwrap_or(10) as usize;
+        let error_limit = usize_arg(args, "errorLimit", 10);
         let (handle, stored) = self.get_capture_mut(args)?;
         let summary = stored.workspace.summary().ok_or_else(|| {
             CliError::runtime("error.session.noCapture", "capture missing", false, None)
@@ -1103,7 +1104,7 @@ impl McpSession {
     }
 
     fn tool_decode_summary(&self, args: &Value) -> Result<Value, CliError> {
-        let error_limit = u64_arg(args, "errorLimit").unwrap_or(10) as usize;
+        let error_limit = usize_arg(args, "errorLimit", 10);
         let (handle, stored) = self.get_capture(args)?;
         let summary = stored.workspace.summary().ok_or_else(|| {
             CliError::runtime("error.session.noCapture", "capture missing", false, None)
@@ -1139,8 +1140,9 @@ impl McpSession {
         let len = summary.info.sample_count;
         let trig = summary.info.trigger_sample;
         let view = str_arg(args, "view").unwrap_or("transcript");
-        let offset = u64_arg(args, "offset").unwrap_or(0) as u32;
-        let limit = u64_arg(args, "limit").unwrap_or(DEFAULT_LIMIT as u64) as usize;
+        let offset = u32::try_from(u64_arg(args, "offset").unwrap_or(0))
+            .map_err(|_| CliError::usage(format!("'offset' must be at most {}", u32::MAX)))?;
+        let limit = usize_arg(args, "limit", DEFAULT_LIMIT);
         let stream_filter = str_arg(args, "stream");
 
         let range = if str_arg(args, "from").is_some() || str_arg(args, "to").is_some() {
@@ -1199,9 +1201,13 @@ impl McpSession {
                 }
                 match view {
                     "rows" => {
-                        let Some(page) =
-                            decoding.filter(dec.index, st.index, &filter, offset, limit as u32)
-                        else {
+                        let Some(page) = decoding.filter(
+                            dec.index,
+                            st.index,
+                            &filter,
+                            offset,
+                            u32::try_from(limit).unwrap_or(u32::MAX),
+                        ) else {
                             continue;
                         };
                         let truncated =
@@ -1285,7 +1291,7 @@ impl McpSession {
         if from > to {
             return Err(CliError::usage("'from' must not exceed 'to'"));
         }
-        let limit = u64_arg(args, "limit").unwrap_or(100) as usize;
+        let limit = usize_arg(args, "limit", 100);
         let channels = match str_arg(args, "channels") {
             Some(raw) => parse_channel_list(raw, &names)?,
             None => summary.channels.iter().map(|c| c.index).collect(),
@@ -1343,7 +1349,7 @@ impl McpSession {
         if from >= to {
             return Err(CliError::usage("'from' must be strictly less than 'to'"));
         }
-        let width = u64_arg(args, "width").unwrap_or(80) as usize;
+        let width = usize_arg(args, "width", 80);
         if !(16..=240).contains(&width) {
             return Err(CliError::usage("'width' must be between 16 and 240"));
         }
@@ -1406,7 +1412,7 @@ impl McpSession {
         if from > to {
             return Err(CliError::usage("'from' must not exceed 'to'"));
         }
-        let limit = u64_arg(args, "limit").unwrap_or(DEFAULT_LIMIT as u64) as usize;
+        let limit = usize_arg(args, "limit", DEFAULT_LIMIT);
         let to_ns = |s: SampleIndex| (rate > 0).then(|| s as f64 * 1e9 / rate as f64);
 
         match mode {
@@ -1570,7 +1576,7 @@ impl McpSession {
         let rate = summary.info.samplerate;
         let len = summary.info.sample_count;
         let trig = summary.info.trigger_sample;
-        let limit = u64_arg(args, "limit").unwrap_or(DEFAULT_LIMIT as u64) as usize;
+        let limit = usize_arg(args, "limit", DEFAULT_LIMIT);
 
         match (str_arg(args, "pattern"), str_arg(args, "query")) {
             (Some(raw_pattern), None) => {
@@ -1863,6 +1869,11 @@ fn bool_arg(args: &Value, key: &str) -> Option<bool> {
 
 fn u64_arg(args: &Value, key: &str) -> Option<u64> {
     args.get(key).and_then(Value::as_u64)
+}
+
+/// A count parameter; a value beyond `usize` (only on narrow targets) saturates.
+fn usize_arg(args: &Value, key: &str, default: usize) -> usize {
+    u64_arg(args, key).map_or(default, |v| usize::try_from(v).unwrap_or(usize::MAX))
 }
 
 fn opt_str_array(args: &Value, key: &str) -> Result<Vec<String>, CliError> {
