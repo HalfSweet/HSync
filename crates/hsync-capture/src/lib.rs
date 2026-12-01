@@ -9,6 +9,7 @@ mod capture;
 mod channel;
 mod ingest;
 mod pattern;
+mod profile;
 mod summary;
 mod words;
 
@@ -17,4 +18,9 @@ pub use capture::{CaptureInfo, LogicCapture};
 pub use channel::{ChannelData, EdgeCount, Pulse, cell};
 pub use ingest::CrossDeinterleaver;
 pub use pattern::{PatternCondition, PatternLevel};
+pub use profile::{
+    AnalogProfile, BurstInterval, ChannelActivity, ChannelProfile, DEFAULT_MAX_BURSTS,
+    DEFAULT_PROFILE_EDGE_LIMIT, EdgeDeltaHit, EdgeDeltaSummary, EdgeKind, GlitchHit,
+    ProfileOptions, PulseDistribution, TransitionRow,
+};
 pub use words::{CHUNK_SAMPLES, CHUNK_WORDS, ChunkView};

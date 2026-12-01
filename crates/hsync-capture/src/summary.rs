@@ -140,9 +140,8 @@ impl Summary {
             return;
         }
         // Below the top, a chunk covers whole blocks of units: drop them.
-        for depth in 0..LEVELS - 1 {
+        for (depth, level) in self.levels[..LEVELS - 1].iter_mut().enumerate() {
             let units = 1usize << (6 * (LEVELS - 1 - depth));
-            let level = &mut self.levels[depth];
             let blocks = (units / 64 * count).min(level.mixed.len());
             level.mixed.drain(..blocks);
             level.high.drain(..blocks);

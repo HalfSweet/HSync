@@ -119,7 +119,7 @@ struct Shared {
 pub struct Decoder {
     shared: Arc<Shared>,
     control: Sender<Signal>,
-    thread: Option<JoinHandle<()>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl std::fmt::Debug for Decoder {
@@ -253,7 +253,7 @@ impl Decoder {
         Ok(Self {
             shared,
             control,
-            thread: Some(thread),
+            thread: Mutex::new(Some(thread)),
         })
     }
 
@@ -271,8 +271,9 @@ impl Decoder {
     }
 
     /// Waits for the thread to end, after [`Decoder::cancel`] or the end of the capture.
-    pub fn join(&mut self) {
-        if let Some(thread) = self.thread.take() {
+    pub fn join(&self) {
+        let mut slot = self.thread.lock();
+        if let Some(thread) = slot.take() {
             let _ = thread.join();
         }
     }

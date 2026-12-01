@@ -470,9 +470,8 @@ async fn run(mut signal: SignalCursor, mut out: Outbox<E>, c: SdcardSdConfig) {
                                     d.crc_start = tick;
                                     d.start = tick;
                                 }
-                                for lane in 0..width {
-                                    d.received[lane] = (d.received[lane] << 1)
-                                        | u16::from(symbol & (1 << lane) != 0);
+                                for (lane, slot) in d.received.iter_mut().enumerate().take(width) {
+                                    *slot = (*slot << 1) | u16::from(symbol & (1 << lane) != 0);
                                 }
                                 if d.clocks == payload_clocks + 15 {
                                     for lane in 0..width {

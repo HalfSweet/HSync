@@ -4,13 +4,15 @@
 
 use std::collections::VecDeque;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 use uiharu_registry::{EventKind, Role};
 
 /// What an event is to someone reading the bus, whatever the protocol (uiharu's [`Role`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, TS)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS,
+)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum EventRole {

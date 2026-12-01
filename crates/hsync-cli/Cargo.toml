@@ -1,0 +1,37 @@
+[package]
+name = "hsync-cli"
+description = "Standalone, agent-friendly command-line interface for HSync logic analyzers and captures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hsync-cli"
+path = "src/main.rs"
+
+[dependencies]
+crossbeam-channel.workspace = true
+hsync-atklogic.workspace = true
+hsync-capture.workspace = true
+hsync-core.workspace = true
+hsync-demo.workspace = true
+hsync-driver.workspace = true
+hsync-dslogic.workspace = true
+hsync-fileio.workspace = true
+hsync-pxlogic.workspace = true
+hsync-session.workspace = true
+hsync-slogic.workspace = true
+hsync-uiharu.workspace = true
+indexmap.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uiharu-registry.workspace = true
+
+[lints]
+workspace = true

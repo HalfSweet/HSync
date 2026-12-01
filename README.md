@@ -100,6 +100,11 @@ Sipeed has given strong support to HSync's work on its SLogic analyzers.
 - **Keyboard shortcuts** for zooming, panning, searching, opening, saving and more, all of which you can change.
 - **Updates inside the app**: HSync checks at startup and installs a new version in one click.
 
+### Command line & automation (`hsync-cli`)
+
+- **Standalone headless CLI (`hsync-cli`)** for scripts, hardware-in-the-loop tests and AI coding agents: `doctor`, `devices`, `catalog`, declarative `capture` (with `--trigger-timeout`, `--fallback-instant`, memory guardrails and `--exec` arm-then-act DUT stimulation), L0 signal `inspect`, L1/L2 `decode` (shorthand pipelines, summaries, structured `--where` filters, compact protocol transcripts and NDJSON), L3 `transitions`, Unicode `wave`, `measure` (pulses, edges, glitches, cross-channel deltas), `search` and `export`.
+- **Structured `--json` mode** across every command (including dual sample/time coordinates and actionable error hints) plus a ready-to-use Agent Skill in [skills/hsync-cli/SKILL.md](skills/hsync-cli/SKILL.md). See the [CLI guide](docs/cli.md).
+
 ## Download
 
 Get the latest version from the [Releases page](https://github.com/HalfSweet/HSync/releases/latest).

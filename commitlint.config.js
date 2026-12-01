@@ -21,6 +21,7 @@ export default {
         'decode',
         'fileio',
         'session',
+        'cli',
         'app',
         // The uiharu decode engine (uiharu/)
         'uiharu',
