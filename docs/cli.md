@@ -207,6 +207,17 @@ Starts a stateful Model Context Protocol (MCP) server over stdio JSON-RPC 2.0 (s
 - Holds opened or captured waveforms in memory under handles (`cap-1`, `cap-2`, ...) so repeated L0/L1/L2/L3 queries avoid reloading large `.hsync` files from disk.
 - Exposes two-phase Arm-then-Act tools (`capture_arm` → stimulate DUT externally → `capture_collect` / `capture_stop`) alongside one-shot `capture`, `module_load` (hot-loading custom `uiharu` DSL IR JSON modules) and MCP resources (`hsync://skill/hsync-cli`, `hsync://docs/cli`).
 
+How the tools behave:
+
+- **Arguments are checked** against each tool's input schema: an unknown parameter, a value of the wrong type (such as `"samples": 4096` instead of `"4096"`), a value out of range or not among the choices, or a missing required parameter is a `cli.usage` error, never silently replaced by a default.
+- **Timeouts.** `capture` takes the CLI's timeouts: `triggerTimeout` applies only until the trigger fires (buffer-mode captures that fired but are still filling are not cut off), the default `timeout` grows with the requested length (×1.5, plus `triggerTimeout` when armed, plus 10 s, at least 60 s), and `exec` gets `execGrace` (default `10s`) to finish after the capture ends. `capture_collect` counts its `triggerTimeout` and `timeout` from the collect call, not from `capture_arm`.
+- **Cancellation.** A `notifications/cancelled` naming a running `capture` or `capture_collect` stops the acquisition (and any decoding after it); the cancelled request gets no response. A cancellation without a `requestId` is ignored.
+- **Saving.** `outPath` is checked (extension and existing folder) before anything is captured. If saving still fails, the capture is kept in memory and the error's `params.captureId` names it, so it can be saved elsewhere with `capture_save`.
+- **Memory.** `maxMemory` (default `512M`) covers the new capture plus every capture the session holds; `capture_close` frees memory.
+- **Decoders and modules.** A `decode_set` that fails leaves the capture's previous decoders in place. `module_load` keeps the module in memory, so its file may change or go afterwards, and loads it into the captures held and the armed capture too; `failed` lists any capture it could not be loaded into.
+- **Devices.** `device_open`, `device_info` and `devices_list` rescan, so an analyzer that was unplugged or plugged back in is opened again instead of reusing a dead handle.
+- `exec` commands get an empty stdin, since stdin is the JSON-RPC stream.
+
 Example MCP client configuration (Claude Code, Cursor, Antigravity, etc.):
 
 ```json
