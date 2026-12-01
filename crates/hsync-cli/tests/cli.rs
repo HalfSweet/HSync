@@ -1,8 +1,9 @@
 //! End-to-end integration tests for `hsync-cli` using the bundled `protocol.dsl` demo capture
 //! and the built-in `virtual-demo` device.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -519,4 +520,231 @@ fn cli_rejects_unknown_flags_invalid_channels_and_respects_query_bounds() {
         "--json",
     ]);
     assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn raw_rate_option_sizes_duration_and_conflicts_are_rejected() {
+    // A raw sample rate must apply before --duration is turned into samples:
+    // 1 ms at 10 MHz is 10 000 samples, aligned up to the demo's 1024-sample step.
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--option",
+        "samplerate=10MHz",
+        "--duration",
+        "1ms",
+        "--dry-run",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dry = parse_json(&out);
+    assert_eq!(dry["samplerate"], 10_000_000);
+    assert_eq!(dry["sampleLimit"], 10_240);
+
+    for conflict in [
+        ["--option", "samplerate=10MHz", "--rate", "1MHz"],
+        ["--option", "samples=4096", "--duration", "1ms"],
+    ] {
+        let mut args = vec!["capture", "--demo", "--dry-run", "--json"];
+        args.extend(conflict);
+        let out = run_cli(&args);
+        assert_eq!(out.status.code(), Some(2), "{conflict:?}");
+    }
+}
+
+#[test]
+fn decode_save_keeps_the_view_session_of_an_hsync_file() {
+    let dsl = demo_protocol_dsl();
+    let source = temp_path("with-session.hsync");
+    let resaved = temp_path("resaved.hsync");
+    let session = serde_json::json!({ "cursors": [{ "at": 1234 }], "note": "keep me" });
+
+    let mut workspace = hsync_session::Workspace::new();
+    let opened = workspace.open_file(&dsl).expect("opens protocol.dsl");
+    workspace
+        .save(opened.id, &source, session.clone())
+        .expect("saves an .hsync file with a session");
+
+    let out = run_cli(&[
+        "decode",
+        source.to_str().expect("utf8"),
+        "--view",
+        "summary",
+        "--save",
+        resaved.to_str().expect("utf8"),
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let mut workspace = hsync_session::Workspace::new();
+    let back = workspace
+        .open_file(&resaved)
+        .expect("opens the re-saved file");
+    assert_eq!(back.session, Some(session));
+    let _ = std::fs::remove_file(source);
+    let _ = std::fs::remove_file(resaved);
+}
+
+#[test]
+fn pulses_cut_off_by_the_capture_are_marked_truncated_without_a_period() {
+    let dsl = demo_protocol_dsl();
+    let dsl_str = dsl.to_str().expect("utf-8 path");
+
+    let out = run_cli(&["measure", dsl_str, "--pulse", "0@start", "--json"]);
+    assert!(out.status.success());
+    let cut = parse_json(&out);
+    assert_eq!(cut["startIsEdge"], false);
+    assert_eq!(cut["truncated"], true);
+    assert!(cut.get("periodSamples").is_none(), "{cut}");
+    assert!(cut.get("frequencyHz").is_none(), "{cut}");
+    assert!(cut.get("dutyCycle").is_none(), "{cut}");
+
+    let out = run_cli(&["measure", dsl_str, "--pulse", "0@end", "--json"]);
+    assert!(out.status.success());
+    let tail = parse_json(&out);
+    assert_eq!(tail["endIsEdge"], false);
+    assert_eq!(tail["truncated"], true);
+
+    // A pulse between two edges keeps its period.
+    let out = run_cli(&[
+        "transitions",
+        dsl_str,
+        "--channels",
+        "0",
+        "--limit",
+        "3",
+        "--json",
+    ]);
+    assert!(out.status.success());
+    let edge = parse_json(&out)["rows"][1]["at"]["sample"]
+        .as_u64()
+        .expect("first edge");
+    let spec = format!("0@@{edge}");
+    let out = run_cli(&["measure", dsl_str, "--pulse", &spec, "--json"]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let whole = parse_json(&out);
+    assert_eq!(whole["startIsEdge"], true);
+    assert_eq!(whole["truncated"], false);
+    assert!(whole["periodSamples"].as_u64().is_some(), "{whole}");
+}
+
+#[test]
+fn wave_draws_one_column_per_sample_in_narrow_windows() {
+    let dsl = demo_protocol_dsl();
+    let out = run_cli(&[
+        "wave",
+        dsl.to_str().expect("utf-8 path"),
+        "--from",
+        "@100",
+        "--to",
+        "@120",
+        "--width",
+        "80",
+        "--channels",
+        "0,1",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let wave = parse_json(&out);
+    assert_eq!(wave["width"], 20);
+    for row in wave["channels"].as_array().expect("channels") {
+        let drawn = row["waveform"].as_str().expect("waveform");
+        assert_eq!(drawn.chars().count(), 20, "{drawn:?}");
+        assert!(!drawn.contains(' '), "gaps in {drawn:?}");
+    }
+}
+
+#[test]
+fn search_pattern_on_a_missing_channel_fails() {
+    let dsl = demo_protocol_dsl();
+    let out = run_cli(&[
+        "search",
+        dsl.to_str().expect("utf-8 path"),
+        "--pattern",
+        "D20=R",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let err: Value = serde_json::from_slice(&out.stderr).expect("json error on stderr");
+    assert_eq!(err["error"]["code"], "error.session.unknownChannel");
+}
+
+#[test]
+fn closing_stdout_early_ends_quietly_with_exit_code_0() {
+    let dsl = demo_protocol_dsl();
+    let mut child = Command::new(cli_bin())
+        .args([
+            "decode",
+            dsl.to_str().expect("utf-8 path"),
+            "--view",
+            "ndjson",
+            "--all",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("runs hsync-cli");
+    let mut first = String::new();
+    // The reader is dropped at the end of the statement, closing the pipe with most of the
+    // (well over 64 KiB of) output still unwritten.
+    BufReader::new(child.stdout.take().expect("stdout"))
+        .read_line(&mut first)
+        .expect("reads the first row");
+    assert!(first.starts_with('{'), "{first:?}");
+    let out = child.wait_with_output().expect("waits for hsync-cli");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    assert!(!stderr.contains("panicked"), "stderr: {stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_keeps_running_within_exec_grace_after_the_capture() {
+    let base = [
+        "capture",
+        "--demo",
+        "--option",
+        "pattern=counter",
+        "--samples",
+        "4096",
+        "--json",
+    ];
+    // Longer than the old fixed 2 s, within the default 10 s grace.
+    let mut args = base.to_vec();
+    args.extend(["--exec", "sleep 3; echo done"]);
+    let out = run_cli(&args);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report = parse_json(&out);
+    assert_eq!(report["exec"]["success"], true, "{report}");
+    assert_eq!(
+        report["exec"]["stdout"].as_str().map(str::trim),
+        Some("done")
+    );
+
+    let mut args = base.to_vec();
+    args.extend(["--exec", "sleep 20", "--exec-grace", "200ms"]);
+    let out = run_cli(&args);
+    assert!(out.status.success());
+    let report = parse_json(&out);
+    assert_eq!(report["exec"]["success"], false, "{report}");
 }
