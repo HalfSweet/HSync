@@ -484,8 +484,27 @@ pub fn evaluate_assertions(
                 let (ch_a, edge_a, ch_b, edge_b) = parse_delta_spec(delta, &names)?;
                 let min_s = parse_span_samples(min, rate)?;
                 let max_s = parse_span_samples(max, rate)?;
-                let stats = capture
-                    .measure_edge_deltas((ch_a, edge_a), (ch_b, edge_b), 0..capture.len(), None, 5)
+                // Every pair counts: one outside the bounds anywhere fails the check.
+                let mut count = 0u64;
+                let mut lo: Option<u64> = None;
+                let mut hi: Option<u64> = None;
+                let mut violation = None;
+                capture
+                    .for_each_edge_delta(
+                        (ch_a, edge_a),
+                        (ch_b, edge_b),
+                        0..capture.len(),
+                        None,
+                        |hit| {
+                            count += 1;
+                            lo = Some(lo.map_or(hit.delta, |v| v.min(hit.delta)));
+                            hi = Some(hi.map_or(hit.delta, |v| v.max(hit.delta)));
+                            if violation.is_none() && (hit.delta < min_s || hit.delta > max_s) {
+                                violation = Some(hit);
+                            }
+                            true
+                        },
+                    )
                     .ok_or_else(|| {
                         CliError::config(
                             "error.session.unknownChannel",
@@ -493,9 +512,7 @@ pub fn evaluate_assertions(
                             None,
                         )
                     })?;
-                let passed = stats.count > 0
-                    && stats.min.is_some_and(|v| v >= min_s)
-                    && stats.max.is_some_and(|v| v <= max_s);
+                let passed = count > 0 && violation.is_none();
                 let fmt = |s: u64| {
                     if rate > 0 {
                         format_ns_clean(s as f64 * 1e9 / rate as f64)
@@ -503,9 +520,9 @@ pub fn evaluate_assertions(
                         format!("@{s}")
                     }
                 };
-                let actual = match (stats.min, stats.max) {
+                let actual = match (lo, hi) {
                     (Some(lo), Some(hi)) => {
-                        format!("{}..{} ({} pairs)", fmt(lo), fmt(hi), stats.count)
+                        format!("{}..{} ({} pairs)", fmt(lo), fmt(hi), count)
                     }
                     _ => "0 edge pairs measured".into(),
                 };
@@ -514,7 +531,16 @@ pub fn evaluate_assertions(
                     passed,
                     expected: format!("{min}..{max}"),
                     actual,
-                    evidence: serde_json::to_value(&stats).ok(),
+                    evidence: Some(serde_json::json!({
+                        "count": count,
+                        "minSamples": lo,
+                        "maxSamples": hi,
+                        "firstViolation": violation.map(|hit| serde_json::json!({
+                            "from": Timestamp::of(hit.from_sample, rate, trig),
+                            "to": Timestamp::of(hit.to_sample, rate, trig),
+                            "deltaSamples": hit.delta,
+                        })),
+                    })),
                 }
             }
         };
