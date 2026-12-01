@@ -566,24 +566,9 @@ fn emit_ndjson(
             {
                 continue;
             }
-            let mut cursor = remaining_skip;
-            let mut skipped_all_in_stream = false;
-            while emitted < limit {
-                let batch = (limit - emitted).min(1024) as u32;
-                let Some(page) = decoding.filter(dec.index, st.index, filter, cursor, batch) else {
-                    break;
-                };
-                if cursor >= page.total {
-                    remaining_skip = cursor - page.total;
-                    skipped_all_in_stream = true;
-                    break;
-                }
-                remaining_skip = 0;
-                if page.rows.is_empty() {
-                    break;
-                }
-                let got = page.rows.len() as u32;
-                for row in page.rows {
+            // One pass per stream: `--offset` skips matches across streams in order.
+            let seen =
+                decoding.for_each_match(dec.index, st.index, filter, remaining_skip, |row| {
                     let line = serde_json::json!({
                         "decoder": dec.index,
                         "stream": st.name,
@@ -597,15 +582,9 @@ fn emit_ndjson(
                     });
                     println!("{line}");
                     emitted += 1;
-                }
-                cursor = cursor.saturating_add(got);
-                if cursor >= page.total {
-                    break;
-                }
-            }
-            if !skipped_all_in_stream {
-                remaining_skip = 0;
-            }
+                    emitted < limit
+                });
+            remaining_skip = remaining_skip.saturating_sub(seen.unwrap_or(0));
         }
     }
     Ok(())
