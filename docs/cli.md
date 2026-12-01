@@ -45,6 +45,8 @@ Exit codes:
 | `2`  | Invalid arguments, unsupported device configuration, memory limit or pipeline validation error |
 | `3`  | Trigger timed out before firing (`cli.triggerTimeout`)                                         |
 
+Output piped into a reader that stops early (`hsync-cli decode … | head`) ends the command quietly with exit code `0`.
+
 ## Time, frequency & position syntax
 
 - **Frequencies**: `25MHz`, `400kHz`, `1.4GHz`, `115200`
@@ -113,9 +115,11 @@ hsync-cli capture --trigger D0=R --trigger-timeout 3s --fallback-instant --json
 
 Key behaviors:
 
-- Resolves `OperationMode`, `RateTier` / `ChannelMode`, enabled channels, sample rate, sample limit and threshold voltage in dependency order.
+- Resolves `OperationMode`, `RateTier` / `ChannelMode`, enabled channels, sample rate, raw `--option` overrides, sample limit and threshold voltage in dependency order, so `--option samplerate=10MHz --duration 10ms` sizes the capture at 10 MHz. Setting the rate both with `--rate` and `--option samplerate`, or the sample count both with `--samples`/`--duration` and `--option samples`, is a usage error.
 - Enforces `--max-memory` (default `512M`) before starting acquisition.
-- Distinguishes trigger timeout (exit code `3`) from hardware/runtime errors (exit code `1`).
+- Distinguishes trigger timeout (exit code `3`) from hardware/runtime errors (exit code `1`). A trigger counts as fired as soon as the hardware reports it, even while a buffer-mode device is still filling its memory.
+- `--timeout` defaults to the requested capture length plus half again, the trigger timeout when a trigger is armed and 10 s, but at least 60 s. A capture that does not end within 10 s of being stopped fails with `cli.captureTimeout`.
+- `--exec` starts once the device is armed. A command still running when the capture ends gets `--exec-grace` (default `10s`) to finish before it is killed; its `exec` result then reports `success: false`.
 
 ### `inspect` (L0 signal triage)
 
@@ -163,6 +167,8 @@ hsync-cli transitions capture.hsync --channels 0,1 --from t-10us --to t+50us --l
 hsync-cli wave capture.hsync --channels 0-3 --from t-10us --to t+50us --width 80
 ```
 
+`wave` draws at most one column per sample, so a window holding fewer samples than `--width` is drawn that many columns wide.
+
 ### `measure` (L3 precision timing)
 
 ```sh
@@ -171,6 +177,8 @@ hsync-cli measure capture.hsync --edges --channels 0-3 --from 0 --to 10ms --json
 hsync-cli measure capture.hsync --glitches D0 --max-width 200ns --limit 50 --json
 hsync-cli measure capture.hsync --delta CS:fall..CLK:rise --max-delta 50us --json
 ```
+
+`--pulse` reports `startIsEdge`, `endIsEdge` and `truncated`. A pulse cut off by the start or end of the capture is `truncated`: its width is only a lower bound, and when it has no start edge the period, frequency and duty cycle are left out.
 
 ### `search`
 
