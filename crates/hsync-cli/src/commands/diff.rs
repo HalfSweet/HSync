@@ -98,7 +98,9 @@ pub struct StreamDiff {
     pub errors_after: u64,
     pub transcript_lines_before: usize,
     pub transcript_lines_after: usize,
+    /// Same totals and error counts, and no divergence in the transcript lines compared.
     pub identical: bool,
+    /// Only the first transcript lines were compared (see `transcriptLinesBefore`/`After`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,6 +118,9 @@ pub struct DiffReport {
     pub channels_changed: usize,
     pub streams_diverged: usize,
     pub identical: bool,
+    /// Some stream was compared only in part (see [`StreamDiff::truncated`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
     pub channels: Vec<ChannelDiff>,
     pub streams: Vec<StreamDiff>,
 }
@@ -328,9 +333,10 @@ pub fn compute_diff(
 
         let divergence = find_first_divergence(lines_a, lines_b, context);
         let truncated = a.is_some_and(|s| s.truncated) || b.is_some_and(|s| s.truncated);
+        // A long stream is compared on its first lines only; equal totals and error counts
+        // with no divergence there still count as identical, flagged `truncated`.
         let identical = a.is_some()
             && b.is_some()
-            && !truncated
             && divergence.is_none()
             && a.map_or(0, |s| s.total) == b.map_or(0, |s| s.total)
             && a.map_or(0, |s| s.errors) == b.map_or(0, |s| s.errors);
@@ -353,6 +359,7 @@ pub fn compute_diff(
     let channels_changed = channels.iter().filter(|c| c.changed).count();
     let streams_diverged = streams.iter().filter(|s| !s.identical).count();
     let identical = channels_changed == 0 && streams_diverged == 0;
+    let truncated = streams.iter().any(|s| s.truncated);
 
     Ok(DiffReport {
         before_samplerate: sum_a.info.samplerate,
@@ -362,6 +369,7 @@ pub fn compute_diff(
         channels_changed,
         streams_diverged,
         identical,
+        truncated,
         channels,
         streams,
     })
@@ -505,6 +513,9 @@ fn print_human_diff(before: &str, after: &str, report: &DiffReport) {
         report.channels_changed,
         report.streams_diverged
     );
+    if report.truncated {
+        outln!("  note: long streams were compared on their first transcript lines only");
+    }
     let changed_ch: Vec<&ChannelDiff> = report.channels.iter().filter(|c| c.changed).collect();
     if !changed_ch.is_empty() {
         outln!("\nChanged channels:");
@@ -547,6 +558,12 @@ fn print_human_diff(before: &str, after: &str, report: &DiffReport) {
                 s.errors_before,
                 s.errors_after
             );
+            if s.truncated {
+                outln!(
+                    "    partial: compared the first {} transcript line(s)",
+                    s.transcript_lines_before.min(s.transcript_lines_after)
+                );
+            }
             if let Some(div) = &s.first_divergence {
                 outln!(
                     "    first divergence at transcript line #{}:",
