@@ -19,7 +19,6 @@ use crate::pipeline::{load_graph_file, parse_decoder_spec};
 use crate::transcript::{TranscriptLine, build_transcript};
 use crate::units::{format_freq_hz, parse_channel_list};
 
-const DIFF_PAGE_SIZE: u32 = 4_096;
 const DIFF_MAX_RAW_EVENTS: usize = 100_000;
 const DIFF_LINE_LIMIT: usize = 25_000;
 
@@ -406,26 +405,17 @@ fn extract_stream_transcripts(
             } else {
                 st.name.clone()
             };
+            // One pass over the stream: paging through it rescanned it for every page.
             let mut rows = Vec::new();
-            let mut cursor = 0u32;
             let mut raw_truncated = false;
-            loop {
-                let Some(page) =
-                    decoding.filter(dec.index, st.index, &filter, cursor, DIFF_PAGE_SIZE)
-                else {
-                    break;
-                };
-                let got = page.rows.len();
-                rows.extend(page.rows);
-                cursor = cursor.saturating_add(got as u32);
-                if cursor >= page.total || got == 0 {
-                    break;
-                }
+            decoding.for_each_match(dec.index, st.index, &filter, 0, |row| {
                 if rows.len() >= DIFF_MAX_RAW_EVENTS {
                     raw_truncated = true;
-                    break;
+                    return false;
                 }
-            }
+                rows.push(row);
+                true
+            });
             let (lines, lines_truncated) =
                 build_transcript(&st.schema, &rows, rate, trig, DIFF_LINE_LIMIT);
             out.insert(
