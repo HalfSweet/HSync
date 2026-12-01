@@ -378,3 +378,35 @@ fn handle_resources_read(params: &Value) -> Result<Value, (i32, String)> {
         }]
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellations_are_noted_from_single_and_batched_messages() {
+        let cancelled = CancelledRequests::default();
+        cancelled.note(
+            br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}"#,
+        );
+        cancelled.note(
+            br#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"abc"}}]"#,
+        );
+        assert!(cancelled.contains(&json!(7)));
+        assert!(cancelled.contains(&json!("abc")));
+        assert!(!cancelled.contains(&json!("7")), "ids keep their type");
+        cancelled.forget(&json!(7));
+        assert!(!cancelled.contains(&json!(7)));
+    }
+
+    #[test]
+    fn cancellations_without_a_request_id_name_nothing() {
+        let cancelled = CancelledRequests::default();
+        cancelled.note(br#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}"#);
+        cancelled.note(
+            br#"{"jsonrpc":"2.0","id":3,"method":"notifications/cancelled","params":{"requestId":3}}"#,
+        );
+        cancelled.note(b"\xff not json");
+        assert!(cancelled.0.lock().is_empty());
+    }
+}

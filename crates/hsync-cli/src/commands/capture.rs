@@ -1791,6 +1791,112 @@ mod tests {
         assert_eq!(default_total_timeout(u64::MAX, 1, None), Duration::MAX);
     }
 
+    fn idle_instrument() -> Instrument {
+        Instrument::new(hsync_driver::DeviceManager::new(Vec::new()))
+    }
+
+    #[test]
+    fn statuses_queued_before_collect_are_read_before_any_timeout() {
+        // capture_collect 20 s after arming: the first queued status is the old Waiting one,
+        // but the trigger fired and the capture ended since.
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(waiting()).expect("send");
+        tx.send(LiveStatus {
+            phase: LivePhase::Capturing,
+            trigger_sample: Some(100),
+            ..waiting()
+        })
+        .expect("send");
+        tx.send(LiveStatus {
+            phase: LivePhase::Ended,
+            trigger_sample: Some(100),
+            end: Some(EndKind::Completed),
+            ..waiting()
+        })
+        .expect("send");
+        let started = Instant::now()
+            .checked_sub(Duration::from_secs(20))
+            .expect("20 s ago");
+        let run = drive_capture(
+            &idle_instrument(),
+            &rx,
+            waiting(),
+            CaptureLoop {
+                started,
+                trigger_timeout: Some(Duration::from_secs(10)),
+                total_timeout: Duration::from_secs(60),
+                exec: None,
+                exec_grace: Duration::ZERO,
+                cancelled: &|| false,
+            },
+        )
+        .expect("the capture ends");
+        assert!(!run.trigger_timed_out);
+        assert!(!run.total_timed_out);
+        assert_eq!(run.latest.phase, LivePhase::Ended);
+        assert_eq!(run.latest.trigger_sample, Some(100));
+    }
+
+    #[test]
+    fn a_cancelled_capture_is_stopped_and_reported_as_cancelled() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let ender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = tx.send(LiveStatus {
+                phase: LivePhase::Ended,
+                end: Some(EndKind::Stopped),
+                ..waiting()
+            });
+        });
+        let run = drive_capture(
+            &idle_instrument(),
+            &rx,
+            waiting(),
+            CaptureLoop {
+                started: Instant::now(),
+                trigger_timeout: Some(Duration::from_secs(10)),
+                total_timeout: Duration::from_secs(60),
+                exec: None,
+                exec_grace: Duration::ZERO,
+                cancelled: &|| true,
+            },
+        )
+        .expect("the stopped capture ends");
+        ender.join().expect("sender thread");
+        assert!(run.cancelled);
+        assert!(!run.trigger_timed_out);
+        assert_eq!(run.latest.end, Some(EndKind::Stopped));
+    }
+
+    #[test]
+    fn output_paths_are_checked_before_capturing() {
+        assert!(check_output_path(Path::new("run.hsync")).is_ok());
+        assert!(check_output_path(Path::new("run")).is_ok());
+        assert!(check_output_path(&std::env::temp_dir().join("run.vcd")).is_ok());
+        assert_eq!(
+            check_output_path(Path::new("run.txt"))
+                .expect_err("unknown extension")
+                .code(),
+            "cli.usage"
+        );
+        assert_eq!(
+            check_output_path(Path::new("/nonexistent-hsync-dir/run.hsync"))
+                .expect_err("missing folder")
+                .code(),
+            "cli.outputDirMissing"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_reads_an_empty_stdin() {
+        let result = spawn_exec("cat; echo end".into())
+            .finish(false, Duration::from_secs(10))
+            .expect("exec result");
+        assert!(result.success, "{result:?}");
+        assert_eq!(result.stdout.trim(), "end");
+    }
+
     #[cfg(unix)]
     #[test]
     fn exec_with_a_background_child_holding_its_pipes_still_finishes() {

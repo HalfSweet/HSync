@@ -540,3 +540,70 @@ fn capture_schema(include_one_shot: bool) -> Value {
         "properties": props,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tool_rejects_undeclared_parameters() {
+        for tool in tools() {
+            assert_eq!(
+                tool["inputSchema"]["additionalProperties"],
+                Value::Bool(false),
+                "{}",
+                tool["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn misspelled_or_mistyped_arguments_are_usage_errors() {
+        let unknown = check_arguments("capture", &json!({ "sampleRate": "1MHz" }))
+            .expect_err("unknown parameter");
+        assert_eq!(unknown.code(), "cli.usage");
+        assert!(unknown.message().contains("sampleRate"));
+        assert!(unknown.hint().is_some_and(|h| h.contains("rate")));
+
+        let numeric = check_arguments("capture", &json!({ "samples": 4096 }))
+            .expect_err("a number where a string is declared");
+        assert!(numeric.message().contains("'samples' must be string"));
+        assert!(check_arguments("capture", &json!({ "inspect": "true" })).is_err());
+        assert!(check_arguments("capture_close", &json!({ "captureId": 1 })).is_err());
+        assert!(check_arguments("decode_set", &json!({ "decoders": [1] })).is_err());
+        assert!(check_arguments("decode_query", &json!({ "view": "row" })).is_err());
+        assert!(check_arguments("decode_query", &json!({ "offset": -1 })).is_err());
+        assert!(check_arguments("capture_wave", &json!({ "width": 12.5 })).is_err());
+    }
+
+    #[test]
+    fn out_of_range_and_missing_required_arguments_are_usage_errors() {
+        let pos = check_arguments("capture", &json!({ "triggerPos": 300 }))
+            .expect_err("beyond the maximum");
+        assert!(pos.message().contains("at most 90"));
+        let missing = check_arguments("catalog_show", &json!({})).expect_err("required parameter");
+        assert!(missing.message().contains("protocol"));
+        assert!(check_arguments("catalog_show", &json!({ "protocol": null })).is_err());
+    }
+
+    #[test]
+    fn declared_arguments_and_nulls_pass() {
+        check_arguments(
+            "capture",
+            &json!({
+                "demo": true,
+                "rate": "1MHz",
+                "samples": "4096",
+                "triggerPos": 50,
+                "names": { "0": "CLK" },
+                "options": { "pattern": "counter", "rle": true, "depth": 4 },
+                "decoders": ["i2c(scl=0,sda=1)"],
+                "outPath": null,
+            }),
+        )
+        .expect("valid arguments");
+        assert!(check_arguments("capture", &json!({ "names": { "0": 1 } })).is_err());
+        check_arguments("no_such_tool", &json!({ "anything": 1 }))
+            .expect("unknown tools are left to the dispatcher");
+    }
+}
