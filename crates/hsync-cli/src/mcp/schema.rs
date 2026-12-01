@@ -617,7 +617,7 @@ fn capture_schema(include_one_shot: bool) -> Value {
         );
         props.insert(
             "stopStream".into(),
-            json!({ "type": "string", "description": "Restrict software protocol trigger to this exposed stream." }),
+            json!({ "type": "string", "description": "Restrict software protocol trigger to this exposed stream, or to the streams of the decoder with this label." }),
         );
         props.insert(
             "postTrigger".into(),

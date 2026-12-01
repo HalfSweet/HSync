@@ -52,8 +52,8 @@ impl ProtocolStopSpec {
 pub struct ProtocolStopHit {
     pub reason: String,
     pub stream: String,
-    /// Events the stream had decoded when the condition matched, including any a looping
-    /// capture has since dropped.
+    /// Events the stream had decoded by the look that matched (with `--stop-after-events` and
+    /// no filter: the target), including any a looping capture has since dropped.
     pub event_count: u64,
     /// With `--stop-after-events` and an event filter: the matching events counted.
     #[serde(skip_serializing_if = "Option::is_none")]

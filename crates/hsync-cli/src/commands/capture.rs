@@ -99,7 +99,8 @@ hsync-cli capture [options]
       --stop-where <expr>       Software protocol trigger field filter (repeatable, e.g. address=0x62)
       --stop-after-events <N>   Stop at a stream's Nth decoded event, or at its Nth event matching
                                 --stop-on-event/--stop-where when either is given
-      --stop-stream <name>      Restrict software protocol trigger to this exposed stream
+      --stop-stream <name>      Restrict software protocol trigger to this exposed stream (or the
+                                streams of the decoder with this label)
       --post-trigger <time>     Trailing capture duration after protocol trigger hits (default 0s)
 
   Guardrails & outputs:

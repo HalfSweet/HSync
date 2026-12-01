@@ -127,7 +127,12 @@ Key behaviors:
 - Distinguishes trigger timeout (exit code `3`) from hardware/runtime errors (exit code `1`). A trigger counts as fired as soon as the hardware reports it, even while a buffer-mode device is still filling its memory.
 - `--timeout` defaults to the requested capture length plus half again, the trigger timeout when a trigger is armed and 10 s, but at least 60 s. A capture that does not end within 10 s of being stopped fails with `cli.captureTimeout`.
 - `--exec` starts once the device is armed. A command still running when the capture ends gets `--exec-grace` (default `10s`) to finish before it is killed; its `exec` result then reports `success: false`.
-- Supports live software protocol-event early stop (`--stop-on-error`, `--stop-on-event <query>`, `--stop-where <expr>`, `--stop-after-events <N>`, `--stop-stream <name>`, `--post-trigger <dur>`) powered by `uiharu`'s streaming decoder (enabling continuous ring-buffer looping on devices that support it).
+- Supports live software protocol-event early stop (`--stop-on-error`, `--stop-on-event <query>`, `--stop-where <expr>`, `--stop-after-events <N>`, `--stop-stream <name>`, `--post-trigger <dur>`) powered by `uiharu`'s streaming decoder (enabling continuous ring-buffer looping on devices that support it):
+  - Each look reads only the events decoded since the previous one, so stopping stays prompt on long hunts, and counts include events the ring has since dropped.
+  - `--stop-after-events <N>` stops at a stream's Nth decoded event; with `--stop-on-event` or `--stop-where` it stops at the Nth matching event instead (the hit reports `matchCount`). `--stop-stream` takes a stream name or a decoder label.
+  - A condition that can never match fails at once rather than at `--timeout`: with the decoder's own error (such as `error.decode.missingChannels`), or `cli.unknownStopStream` for a `--stop-stream` naming nothing. A device that fails or is unplugged reports its own error (exit code `1`), not a trigger timeout. `--stop-after-events 0`, and `--stop-stream` or `--post-trigger` without a stop condition, are usage errors.
+  - `endReason` is `protocolTrigger` only when the match stopped the capture; a match found only after another stop is still reported under `protocolTrigger`. `protocolTrigger.evictedFromBuffer` marks a matched event that the ring dropped before the capture ended.
+  - Explicit `--decoder`s run live and keep the device's own channel names (such as the Demo protocol pattern's), with `--name` applied over them.
 
 ### `inspect` (L0 signal triage)
 
@@ -203,6 +208,8 @@ hsync-cli diff <before> <after> [--channels <list>] [--decoder <spec>] [--stream
 
 Compares two captures (`.hsync`, `.dsl`, `.vcd`, `.fst`, `.ghw`) at both the physical signal level (per-channel activity, edge counts, duty cycle, frequency delta %) and the decoded protocol level (event counts, error counts, and the exact first transcript divergence with surrounding context lines).
 
+A stream is `identical` when both captures have it with the same event and error counts and its transcripts do not diverge. Streams longer than 100,000 events or 25,000 transcript lines are compared on their first lines only: they can still be identical, and are marked `truncated` (as is the report, and the human output says the comparison was partial).
+
 ### `assert` (declarative verification & HIL gates)
 
 ```sh
@@ -218,7 +225,31 @@ hsync-cli assert run.hsync \
   --min-events i2c=10 --delta-bound CS:fall..CLK:rise=100ns..50us --json
 ```
 
-Assertions can also be passed via `--rules <file.json>` containing a JSON array of tagged `AssertionSpec` objects (`noErrors`, `minEvents`, `maxEvents`, `expectEvent`, `forbidEvent`, `frequencyRange`, `channelActivity`, `noGlitches`, `deltaBound`).
+Assertions can also be passed via `--rules <file.json>` containing a JSON array of objects tagged by `kind`. Field names are camelCase and unknown fields are rejected:
+
+| `kind`            | Fields                                                                   |
+| ----------------- | ------------------------------------------------------------------------ |
+| `noErrors`        | `stream` (optional)                                                      |
+| `minEvents`       | `stream`, `min`                                                          |
+| `maxEvents`       | `stream`, `max`                                                          |
+| `expectEvent`     | `stream` (optional), `query`                                             |
+| `forbidEvent`     | `stream` (optional), `query`                                             |
+| `frequencyRange`  | `channel`, `minHz`, `maxHz`                                              |
+| `channelActivity` | `channel`, `expected` (`active`, `constantHigh`, `constantLow`, `empty`) |
+| `noGlitches`      | `channel`, `maxWidth` (e.g. `"200ns"`)                                   |
+| `deltaBound`      | `delta` (e.g. `"CS:fall..CLK:rise"`), `min`, `max`                       |
+
+```json
+[
+  { "kind": "frequencyRange", "channel": "CLK", "minHz": 95000, "maxHz": 105000 },
+  { "kind": "noGlitches", "channel": "SDA", "maxWidth": "200ns" },
+  { "kind": "maxEvents", "stream": "i2c", "max": 500 }
+]
+```
+
+- `stream` names a decoded stream or a decoder label (which selects all of its streams); `minEvents` and `maxEvents` add up the streams selected.
+- `deltaBound` checks every edge pair in the capture and reports the first one outside the bounds.
+- A decoder that failed decoded only part of the capture: upper bounds (`maxEvents`, `forbidEvent`) fail on it, and a lower bound that is not met (`minEvents`, `expectEvent`) names the failure.
 
 ### `export`
 

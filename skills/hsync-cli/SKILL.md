@@ -82,6 +82,7 @@ When iterating on firmware fixes or running hardware-in-the-loop regression chec
   hsync-cli capture --channels 0-1 --rate 4MHz --decoder 'i2c(scl=0,sda=1)' \
     --stop-on-error --post-trigger 5ms --timeout 30s -o /tmp/fault.hsync --json
   ```
+  `--stop-after-events N` with `--stop-on-event`/`--stop-where` stops at the Nth match (e.g. the third NACK). A decoder that cannot run, or a `--stop-stream` naming nothing, fails at once with its own error instead of a trigger timeout; check `endReason` (`protocolTrigger` only when the match stopped the capture) and `protocolTrigger.evictedFromBuffer`.
 - **Before/after diff**: compare a baseline capture against a post-fix capture across signal metrics and decoded transcripts to pinpoint the exact first divergence:
   ```sh
   hsync-cli diff /tmp/before.hsync /tmp/after.hsync --json
@@ -92,6 +93,7 @@ When iterating on firmware fixes or running hardware-in-the-loop regression chec
     --active SCL --freq SCL=95kHz..105kHz --no-errors \
     --expect-event 'i2c:address 0x62' --json
   ```
+  In `--rules` files and MCP `capture_assert`, every field is camelCase (`minHz`, `maxHz`, `maxWidth`) and `channelActivity.expected` is one of `active`, `constantHigh`, `constantLow`, `empty`. A `diff` stream can be `identical` and `truncated` at once: long streams are compared on their first transcript lines.
 
 ## 5. Custom Protocols (`--ir`)
 

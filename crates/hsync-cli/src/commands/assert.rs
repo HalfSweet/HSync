@@ -49,7 +49,8 @@ hsync-cli assert <file> [checks...] [options]
       --decoder <spec>            Attach decoder shorthand before asserting (repeatable)
       --graph <file>              Attach decoder pipeline JSON file (repeatable)
       --ir <file>                 Load custom uiharu DSL IR JSON module (repeatable)
-      --stream <name>             Limit --no-errors to this stream (repeatable)
+      --stream <name>             Limit --no-errors to this stream, or to the streams of the
+                                  decoder with this label (repeatable)
       --json                      Emit structured JSON report
 ";
 
