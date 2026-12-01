@@ -322,38 +322,13 @@ pub fn compute_diff(
     stream_names.sort();
     stream_names.dedup();
 
-    let mut streams = Vec::new();
-    for name in stream_names {
-        let a = streams_a.get(&name);
-        let b = streams_b.get(&name);
-        let schema = a.or(b).map(|s| s.schema.clone()).unwrap_or_default();
-        let lines_a: &[TranscriptLine] = a.map_or(&[], |s| s.lines.as_slice());
-        let lines_b: &[TranscriptLine] = b.map_or(&[], |s| s.lines.as_slice());
-
-        let divergence = find_first_divergence(lines_a, lines_b, context);
-        let truncated = a.is_some_and(|s| s.truncated) || b.is_some_and(|s| s.truncated);
-        // A long stream is compared on its first lines only; equal totals and error counts
-        // with no divergence there still count as identical, flagged `truncated`.
-        let identical = a.is_some()
-            && b.is_some()
-            && divergence.is_none()
-            && a.map_or(0, |s| s.total) == b.map_or(0, |s| s.total)
-            && a.map_or(0, |s| s.errors) == b.map_or(0, |s| s.errors);
-
-        streams.push(StreamDiff {
-            stream: name,
-            schema,
-            events_before: a.map_or(0, |s| s.total),
-            events_after: b.map_or(0, |s| s.total),
-            errors_before: a.map_or(0, |s| s.errors),
-            errors_after: b.map_or(0, |s| s.errors),
-            transcript_lines_before: lines_a.len(),
-            transcript_lines_after: lines_b.len(),
-            identical,
-            truncated,
-            first_divergence: divergence,
-        });
-    }
+    let streams: Vec<StreamDiff> = stream_names
+        .into_iter()
+        .map(|name| {
+            let (a, b) = (streams_a.get(&name), streams_b.get(&name));
+            diff_stream(name, a, b, context)
+        })
+        .collect();
 
     let channels_changed = channels.iter().filter(|c| c.changed).count();
     let streams_diverged = streams.iter().filter(|s| !s.identical).count();
@@ -372,6 +347,42 @@ pub fn compute_diff(
         channels,
         streams,
     })
+}
+
+/// Compares stream `name` as decoded from the captures before (`a`) and after (`b`).
+fn diff_stream(
+    name: String,
+    a: Option<&ExtractedStream>,
+    b: Option<&ExtractedStream>,
+    context: usize,
+) -> StreamDiff {
+    let schema = a.or(b).map(|s| s.schema.clone()).unwrap_or_default();
+    let lines_a: &[TranscriptLine] = a.map_or(&[], |s| s.lines.as_slice());
+    let lines_b: &[TranscriptLine] = b.map_or(&[], |s| s.lines.as_slice());
+
+    let divergence = find_first_divergence(lines_a, lines_b, context);
+    let truncated = a.is_some_and(|s| s.truncated) || b.is_some_and(|s| s.truncated);
+    // A long stream is compared on its first lines only; equal totals and error counts
+    // with no divergence there still count as identical, flagged `truncated`.
+    let identical = a.is_some()
+        && b.is_some()
+        && divergence.is_none()
+        && a.map_or(0, |s| s.total) == b.map_or(0, |s| s.total)
+        && a.map_or(0, |s| s.errors) == b.map_or(0, |s| s.errors);
+
+    StreamDiff {
+        stream: name,
+        schema,
+        events_before: a.map_or(0, |s| s.total),
+        events_after: b.map_or(0, |s| s.total),
+        errors_before: a.map_or(0, |s| s.errors),
+        errors_after: b.map_or(0, |s| s.errors),
+        transcript_lines_before: lines_a.len(),
+        transcript_lines_after: lines_b.len(),
+        identical,
+        truncated,
+        first_divergence: divergence,
+    }
 }
 
 struct ExtractedStream {
