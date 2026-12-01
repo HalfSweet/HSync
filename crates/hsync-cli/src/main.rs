@@ -210,7 +210,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             err.print(json);
-            err.kind.exit_code()
+            err.exit_code()
         }
     }
 }

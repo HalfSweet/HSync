@@ -484,8 +484,8 @@ pub fn print_summaries(decoders: &[DecoderSummaryReport], samplerate: u64) {
             dec.state
         );
         if let Some(err) = &dec.error {
-            println!("  error: {}", err.message);
-            if let Some(hint) = &err.hint {
+            println!("  error: {}", err.message());
+            if let Some(hint) = err.hint() {
                 println!("  hint: {hint}");
             }
         }
