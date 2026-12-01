@@ -42,6 +42,8 @@ const DEFAULT_TRIGGER_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a capture may take to end after it was told to stop before the CLI gives up on it.
 const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long `--exec` may keep running after a capture ends before it is killed.
+const DEFAULT_EXEC_GRACE: Duration = Duration::from_secs(10);
 const EXEC_OUTPUT_CAP: usize = 4096;
 /// How long `--exec` output readers may keep draining after the command has exited.
 const EXEC_DRAIN: Duration = Duration::from_millis(500);
@@ -83,6 +85,8 @@ hsync-cli capture [options]
       --timeout <time>          Maximum total wall-clock capture time (default 60s)
       --fallback-instant        On trigger timeout, take a short instant snapshot to inspect idle levels
       --exec <command>          Arm-then-act: run shell command once capture is armed/started
+      --exec-grace <time>       How long --exec may keep running after the capture ends before
+                                it is killed (default 10s)
 
   Guardrails & outputs:
       --max-memory <size>       Refuse captures estimated above this RAM limit (default 512M)
@@ -175,6 +179,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         "timeout",
         "fallback-instant",
         "exec",
+        "exec-grace",
         "max-memory",
         "dry-run",
         "out",
@@ -208,6 +213,10 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let total_timeout = match args.value("timeout") {
         Some(raw) => parse_duration(raw)?,
         None => DEFAULT_TOTAL_TIMEOUT,
+    };
+    let exec_grace = match args.value("exec-grace") {
+        Some(raw) => parse_duration(raw)?,
+        None => DEFAULT_EXEC_GRACE,
     };
     let trigger_pos: u8 = args.parsed("trigger-pos", 10u8)?;
     if trigger_pos > 90 {
@@ -428,8 +437,8 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         }
     }
 
-    let exec_result = exec_handle
-        .and_then(|h| h.finish(trigger_timed_out || total_timed_out, Duration::from_secs(2)));
+    let exec_result =
+        exec_handle.and_then(|h| h.finish(trigger_timed_out || total_timed_out, exec_grace));
 
     if trigger_timed_out {
         let timeout_ms = trigger_timeout.as_millis() as u64;
@@ -1323,7 +1332,7 @@ fn spawn_exec(command: String) -> ExecHandle {
         let (stdout, trunc_out) = truncate_utf8(&stdout_buf.lock(), EXEC_OUTPUT_CAP);
         let (mut stderr, trunc_err) = truncate_utf8(&stderr_buf.lock(), EXEC_OUTPUT_CAP);
         if killed && stderr.is_empty() {
-            stderr = "terminated after capture ended or timed out".into();
+            stderr = "terminated after the capture timed out or --exec-grace ran out".into();
         }
         ExecResult {
             command,

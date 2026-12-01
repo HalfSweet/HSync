@@ -97,6 +97,7 @@ fn options_for(command: Option<&str>) -> &'static [&'static str] {
             "trigger-timeout",
             "timeout",
             "exec",
+            "exec-grace",
             "max-memory",
             "out",
             "decoder",
