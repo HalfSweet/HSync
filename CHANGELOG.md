@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.10 (2026-12-01)
+
+### Features
+
+- **cli:** Add standalone agent-friendly hsync-cli (#82) ([212677d](https://github.com/HalfSweet/HSync/commit/212677d1b17efcf76fc57736c1c4ef1d2b760609))
+- **cli:** Add stateful stdio MCP server in hsync-cli mcp (#83) ([e6a9268](https://github.com/HalfSweet/HSync/commit/e6a9268902ea3f5e7c6c7ac126b4b4fd25ed7b29))
+- **cli:** Add diff, assert and live protocol-event early stop (#84) ([40d5499](https://github.com/HalfSweet/HSync/commit/40d5499ead461fc63e7015b8d4a07415bc04db28))
+
 ## 0.2.9 (2026-11-07)
 
 ### Features
