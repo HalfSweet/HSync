@@ -2,7 +2,7 @@
 //! hot-loaded custom DSL IR modules, and two-phase Arm-then-Act capture coordination.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use hsync_core::{ChannelIndex, SampleIndex};
 use hsync_driver::OptionKey;
 use hsync_session::{
     CaptureRequest, DeviceState, EndKind, EventFilter, EventRole, EventSink, ExportKind,
-    ExportRequest, Instrument, LivePhase, LiveStatus, SessionEvent, Workspace,
+    ExportRequest, Instrument, LivePhase, LiveStatus, SessionError, SessionEvent, Workspace,
 };
 use hsync_uiharu::Needle;
 use serde_json::{Value, json};
@@ -106,7 +106,15 @@ pub struct McpSession {
     armed: Option<ArmedJob>,
     current_request_id: Option<Value>,
     cancelled: CancelledRequests,
-    loaded_modules: Vec<PathBuf>,
+    loaded_modules: Vec<KeptModule>,
+}
+
+/// A decoder module `module_load` loaded, kept as text so that new workspaces load it even
+/// after its file has changed or gone.
+struct KeptModule {
+    name: String,
+    path: String,
+    json: String,
 }
 
 impl McpSession {
@@ -192,8 +200,8 @@ impl McpSession {
 
     fn new_workspace(&self) -> Result<Workspace, CliError> {
         let mut ws = Workspace::new();
-        for path in &self.loaded_modules {
-            ws.load_module(path)?;
+        for module in &self.loaded_modules {
+            ws.load_module_json(&module.path, &module.json)?;
         }
         Ok(ws)
     }
@@ -345,19 +353,37 @@ impl McpSession {
     }
 
     fn tool_module_load(&mut self, args: &Value) -> Result<Value, CliError> {
-        let path_str = require_str(args, "path")?;
-        let path = PathBuf::from(path_str);
-        // Validate immediately against a workspace.
-        let mut probe = self.new_workspace()?;
-        let info = probe.load_module(&path)?;
-        if !self.loaded_modules.contains(&path) {
-            self.loaded_modules.push(path.clone());
+        let path = require_str(args, "path")?;
+        let json = std::fs::read_to_string(path).map_err(|err| SessionError::Module {
+            path: path.to_owned(),
+            detail: err.to_string(),
+        })?;
+        // Validate against a fresh workspace before touching the session.
+        let info = self.new_workspace()?.load_module_json(path, &json)?;
+        self.loaded_modules
+            .retain(|module| module.name != info.name);
+        self.loaded_modules.push(KeptModule {
+            name: info.name.clone(),
+            path: path.to_owned(),
+            json: json.clone(),
+        });
+        // Load it into every capture held, and into the armed one, so their catalogs see it.
+        let mut failed = Vec::new();
+        for (handle, stored) in &mut self.captures {
+            if let Err(err) = stored.workspace.load_module_json(path, &json) {
+                failed.push(json!({ "captureId": handle, "error": CliError::from(err) }));
+            }
         }
-        // Reload into every existing in-memory capture so its catalog sees the module.
-        for stored in self.captures.values_mut() {
-            let _ = stored.workspace.load_module(&path);
+        if let Some(job) = &mut self.armed
+            && let Err(err) = job.running.workspace.load_module_json(path, &json)
+        {
+            failed.push(json!({ "jobId": job.job_id, "error": CliError::from(err) }));
         }
-        to_value(&info)
+        let mut value = to_value(&info)?;
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("failed".into(), Value::Array(failed));
+        }
+        Ok(value)
     }
 
     fn prepare_capture(&mut self, args: &Value) -> Result<PreparedCapture, CliError> {

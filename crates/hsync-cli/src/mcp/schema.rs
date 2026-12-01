@@ -207,7 +207,7 @@ fn build_tools() -> Vec<Value> {
         ),
         tool(
             "module_load",
-            "Hot-load a compiled uiharu TypeScript DSL IR JSON module into the MCP session for current and future captures.",
+            "Hot-load a compiled uiharu TypeScript DSL IR JSON module into the MCP session for the captures it holds, the armed one and future ones. The module is kept in memory, so its file may change or go afterwards; `failed` lists captures it could not be loaded into.",
             json!({
                 "type": "object",
                 "required": ["path"],
