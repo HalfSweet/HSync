@@ -371,6 +371,11 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         return Ok(());
     }
 
+    // A capture that cannot be saved would be lost after it was taken: check first.
+    if let Some(out_path) = args.value("out") {
+        check_output_path(Path::new(out_path))?;
+    }
+
     let request = CaptureRequest {
         triggers,
         trigger_position: trigger_pos.min(state.trigger.max_position),
@@ -1617,6 +1622,47 @@ pub fn take_fallback_snapshot(
     ))
 }
 
+/// The export format a capture saved to `path` gets, from its extension (`.hsync` when none).
+pub fn export_kind_for_path(path: &Path) -> Result<ExportKind, CliError> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_lowercase);
+    match ext.as_deref() {
+        Some("hsync") | None => Ok(ExportKind::Hsync),
+        Some("dsl") => Ok(ExportKind::Dsl),
+        Some("csv") => Ok(ExportKind::Csv),
+        Some("vcd") => Ok(ExportKind::Vcd),
+        Some("fst") => Ok(ExportKind::Fst),
+        Some("sr") => Ok(ExportKind::Sigrok),
+        Some("bin") => Ok(ExportKind::Binary),
+        Some(other) => Err(CliError::usage(format!(
+            "unsupported output format '.{other}' (expected .hsync, .dsl, .csv, .vcd, .fst, .sr, .bin)"
+        ))),
+    }
+}
+
+/// Checks, before anything is captured, that a capture can be saved to `path`: a known
+/// extension and an existing folder.
+pub fn check_output_path(path: &Path) -> Result<(), CliError> {
+    export_kind_for_path(path)?;
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+        && !dir.is_dir()
+    {
+        return Err(CliError::config(
+            "cli.outputDirMissing",
+            format!(
+                "cannot save to '{}': folder '{}' does not exist",
+                path.display(),
+                dir.display()
+            ),
+            Some("Create the folder first or choose another output path.".into()),
+        ));
+    }
+    Ok(())
+}
+
 /// Saves or exports capture `capture_id` based on the destination file extension.
 pub fn save_or_export_capture(
     workspace: &mut Workspace,
@@ -1624,24 +1670,7 @@ pub fn save_or_export_capture(
     path: &Path,
     every_sample: bool,
 ) -> Result<(), CliError> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_lowercase);
-    let kind = match ext.as_deref() {
-        Some("hsync") | None => ExportKind::Hsync,
-        Some("dsl") => ExportKind::Dsl,
-        Some("csv") => ExportKind::Csv,
-        Some("vcd") => ExportKind::Vcd,
-        Some("fst") => ExportKind::Fst,
-        Some("sr") => ExportKind::Sigrok,
-        Some("bin") => ExportKind::Binary,
-        Some(other) => {
-            return Err(CliError::usage(format!(
-                "unsupported output format '.{other}' (expected .hsync, .dsl, .csv, .vcd, .fst, .sr, .bin)"
-            )));
-        }
-    };
+    let kind = export_kind_for_path(path)?;
     if kind == ExportKind::Hsync {
         workspace.save(capture_id, path, serde_json::json!({}))?;
     } else {

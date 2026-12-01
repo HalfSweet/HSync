@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 
 use crate::commands::capture::{
     CaptureLoop, CaptureRun, DEFAULT_EXEC_GRACE, DEFAULT_MAX_MEMORY, DEFAULT_TRIGGER_TIMEOUT,
-    DeviceConfigInput, configure_device, current_choice_option, current_integer_option,
-    default_total_timeout, drive_capture, estimate_memory_bytes, save_or_export_capture,
-    take_fallback_snapshot,
+    DeviceConfigInput, check_output_path, configure_device, current_choice_option,
+    current_integer_option, default_total_timeout, drive_capture, estimate_memory_bytes,
+    save_or_export_capture, take_fallback_snapshot,
 };
 use crate::commands::catalog::{filter_catalog, inspect_protocol};
 use crate::commands::decode::{
@@ -195,6 +195,28 @@ impl McpSession {
         );
         self.active_capture = Some(handle.clone());
         handle
+    }
+
+    /// Saves the capture just kept under `handle` to `out_path`, if given. A failure names
+    /// the captureId the capture is still held under, so the agent can save it elsewhere.
+    fn save_kept_capture(&mut self, handle: &str, out_path: Option<&str>) -> Result<(), CliError> {
+        let Some(path) = out_path else {
+            return Ok(());
+        };
+        let stored = self
+            .captures
+            .get_mut(handle)
+            .expect("capture just registered");
+        match save_or_export_capture(&mut stored.workspace, stored.capture_id, Path::new(path), false)
+        {
+            Ok(()) => {
+                stored.source_label = path.to_owned();
+                Ok(())
+            }
+            Err(err) => Err(err.with_param("captureId", handle).with_hint(format!(
+                "The capture is still held in memory as {handle}; save it with capture_save and another outPath."
+            ))),
+        }
     }
 
     fn resolve_capture_key(&self, args: &Value) -> Result<String, CliError> {
@@ -401,6 +423,9 @@ impl McpSession {
     }
 
     fn tool_capture(&mut self, args: &Value) -> Result<Value, CliError> {
+        if let Some(path) = str_arg(args, "outPath") {
+            check_output_path(Path::new(path))?;
+        }
         let PreparedCapture {
             state,
             channel_names,
@@ -575,6 +600,9 @@ impl McpSession {
         let explicit_total = str_arg(args, "timeout").map(parse_duration).transpose()?;
         let fallback_instant = bool_arg(args, "fallbackInstant").unwrap_or(false);
         let out_path = str_arg(args, "outPath");
+        if let Some(path) = out_path {
+            check_output_path(Path::new(path))?;
+        }
         let do_inspect = bool_arg(args, "inspect").unwrap_or(false);
         let decoder_specs = opt_str_array(args, "decoders")?;
         let (decoder_entries, total_timeout) = {
@@ -694,12 +722,13 @@ impl McpSession {
                     &mut self.instrument,
                     &mut ws,
                     &state,
-                    out_path,
+                    None,
                     &channel_names,
                 )?;
                 let snap_id = ws.summary().map(|s| s.id).unwrap_or(cap_id);
                 let handle =
                     self.register_capture(ws, snap_id, format!("fallback:{}", state.info.model));
+                self.save_kept_capture(&handle, out_path)?;
                 return Ok(json!({
                     "captureId": handle,
                     "device": state.info.id,
@@ -753,13 +782,6 @@ impl McpSession {
             decoder_reports = collect_summaries(&decoding, &cap_summary, 10);
         }
 
-        let output_file = if let Some(path_str) = out_path {
-            save_or_export_capture(&mut ws, cap_id, Path::new(path_str), false)?;
-            Some(path_str.to_owned())
-        } else {
-            None
-        };
-
         let final_summary = ws.summary().ok_or_else(|| {
             CliError::runtime("error.session.noCapture", "capture missing", false, None)
         })?;
@@ -793,13 +815,10 @@ impl McpSession {
 
         let rate = final_summary.info.samplerate;
         let trig = final_summary.info.trigger_sample;
-        let handle = self.register_capture(
-            ws,
-            cap_id,
-            output_file
-                .clone()
-                .unwrap_or_else(|| format!("device:{}", state.info.model)),
-        );
+        // Keep the capture before saving it, so a failed save does not lose it.
+        let handle = self.register_capture(ws, cap_id, format!("device:{}", state.info.model));
+        self.save_kept_capture(&handle, out_path)?;
+        let output_file = out_path.map(str::to_owned);
 
         Ok(json!({
             "captureId": handle,
