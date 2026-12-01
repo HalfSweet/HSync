@@ -283,9 +283,16 @@ impl McpSession {
         Ok((key, stored))
     }
 
-    fn ensure_device_open(&mut self, args: &Value) -> Result<DeviceState, CliError> {
+    /// Opens the device `args` name, or keeps the open one. With `rescan` (device_open,
+    /// device_info) a scan first notices an open analyzer that was unplugged or plugged back
+    /// in, so that it is opened again instead of reusing its dead handle.
+    fn ensure_device_open(&mut self, args: &Value, rescan: bool) -> Result<DeviceState, CliError> {
         let demo = bool_arg(args, "demo").unwrap_or(false);
         let requested = str_arg(args, "device");
+        if rescan {
+            self.instrument.scan();
+            self.instrument.drop_if_gone();
+        }
         if requested.is_none()
             && !demo
             && let Some(state) = self.instrument.state()
@@ -293,6 +300,9 @@ impl McpSession {
             return Ok(state);
         }
         let target_id = resolve_device_id(&mut self.instrument, requested, demo)?;
+        // The scan above may show the open analyzer unplugged or plugged back in: then its
+        // handle is dead and the device must be opened again.
+        self.instrument.drop_if_gone();
         if self.instrument.open_id() == Some(target_id.as_str())
             && let Some(state) = self.instrument.state()
         {
@@ -308,6 +318,7 @@ impl McpSession {
 
     fn tool_devices_list(&mut self) -> Result<Value, CliError> {
         let devices = self.instrument.scan();
+        self.instrument.drop_if_gone();
         Ok(json!({
             "openDevice": self.instrument.open_id(),
             "devices": devices,
@@ -315,12 +326,12 @@ impl McpSession {
     }
 
     fn tool_device_open(&mut self, args: &Value) -> Result<Value, CliError> {
-        let state = self.ensure_device_open(args)?;
+        let state = self.ensure_device_open(args, true)?;
         to_value(&state)
     }
 
     fn tool_device_info(&mut self, args: &Value) -> Result<Value, CliError> {
-        let state = self.ensure_device_open(args)?;
+        let state = self.ensure_device_open(args, true)?;
         to_value(&state)
     }
 
@@ -412,7 +423,7 @@ impl McpSession {
             .filter(|&pos| pos <= 90)
             .ok_or_else(|| CliError::usage("'triggerPos' must be between 0 and 90"))?;
 
-        let state = self.ensure_device_open(args)?;
+        let state = self.ensure_device_open(args, false)?;
         let options = parse_options_object(args.get("options"))?;
         let config = DeviceConfigInput {
             mode: str_arg(args, "mode").map(str::to_owned),
