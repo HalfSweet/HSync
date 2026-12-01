@@ -383,7 +383,7 @@ fn build_tools() -> Vec<Value> {
         ),
         tool(
             "capture_measure",
-            "L3 precision timing measurements: pulse width/frequency at a point, edge counts in a window, narrow-pulse glitch scan, or cross-channel edge-to-edge deltas.",
+            "L3 precision timing measurements: pulse width/frequency at a point (a pulse cut off by the capture start or end is marked truncated and has no period), edge counts in a window, narrow-pulse glitch scan, or cross-channel edge-to-edge deltas.",
             json!({
                 "type": "object",
                 "required": ["mode"],

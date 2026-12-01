@@ -1501,7 +1501,12 @@ impl McpSession {
                 let info = hsync_session::pulse(&capture, ch, pos)?
                     .ok_or_else(|| CliError::usage("position lies outside capture"))?;
                 let width = info.end - info.start;
-                let period = info.next_end.map(|n| n - info.start);
+                // A pulse cut off by the capture start has no known start, so no period either;
+                // `next_end` is already `None` when the end or the following run is cut off.
+                let period = info
+                    .next_end
+                    .filter(|_| info.start_is_edge)
+                    .map(|n| n - info.start);
                 Ok(json!({
                     "captureId": handle,
                     "channel": ch,
@@ -1509,6 +1514,9 @@ impl McpSession {
                     "high": info.high,
                     "start": Timestamp::of(info.start, rate, trig),
                     "end": Timestamp::of(info.end, rate, trig),
+                    "startIsEdge": info.start_is_edge,
+                    "endIsEdge": info.end_is_edge,
+                    "truncated": !info.start_is_edge || !info.end_is_edge,
                     "widthSamples": width,
                     "widthNs": to_ns(width),
                     "periodSamples": period,
