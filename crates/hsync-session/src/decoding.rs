@@ -354,6 +354,28 @@ impl DecodeSet {
         }
     }
 
+    /// Like [`Self::wait`], but gives up once `cancelled` returns true, checked every few
+    /// milliseconds: then every decoder is cancelled, keeping what it decoded. Returns whether
+    /// decoding ended without being cancelled.
+    pub fn wait_unless(&self, mut cancelled: impl FnMut() -> bool) -> bool {
+        loop {
+            let ended = self
+                .entries
+                .read()
+                .iter()
+                .all(|entry| entry.decoder.as_ref().is_none_or(Decoder::has_ended));
+            if ended {
+                self.wait();
+                return true;
+            }
+            if cancelled() {
+                self.cancel();
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// Summarizes stream `stream` of decoder `index`, collecting at most `error_limit` leading
     /// error events.
     pub fn summary(&self, index: u32, stream: u32, error_limit: usize) -> Option<StreamSummary> {
@@ -382,6 +404,26 @@ impl DecodeSet {
                 events: progress.events,
                 inside: None,
             })
+        })
+    }
+
+    /// Visits the rows of stream `stream` of decoder `index` matching `filter`, passing over the
+    /// first `skip` matches, until `visit` returns `false`: one pass over the stream however
+    /// many rows are read. The decoder's entry and stream stay locked while `visit` runs, so
+    /// keep it short while the capture is live. Returns the number of matches seen, the skipped
+    /// ones included.
+    pub fn for_each_match(
+        &self,
+        index: u32,
+        stream: u32,
+        filter: &EventFilter,
+        skip: u32,
+        visit: impl FnMut(EventRow) -> bool,
+    ) -> Option<u32> {
+        self.with_decoder(index, |decoder| {
+            decoder
+                .for_each_match(stream as usize, filter, skip as usize, visit)
+                .map(|seen| u32::try_from(seen).unwrap_or(u32::MAX))
         })
     }
 

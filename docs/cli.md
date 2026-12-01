@@ -46,6 +46,8 @@ Exit codes:
 | `3`  | Trigger timed out before firing (`cli.triggerTimeout`)                                         |
 | `4`  | One or more declarative assertions failed in `assert` (`cli.assertionFailed`)                  |
 
+Output piped into a reader that stops early (`hsync-cli decode … | head`) ends the command quietly with exit code `0`.
+
 ## Time, frequency & position syntax
 
 - **Frequencies**: `25MHz`, `400kHz`, `1.4GHz`, `115200`
@@ -120,9 +122,11 @@ hsync-cli capture --demo --stop-on-event 'address 0x62' --post-trigger 5ms --tim
 
 Key behaviors:
 
-- Resolves `OperationMode`, `RateTier` / `ChannelMode`, enabled channels, sample rate, sample limit and threshold voltage in dependency order.
+- Resolves `OperationMode`, `RateTier` / `ChannelMode`, enabled channels, sample rate, raw `--option` overrides, sample limit and threshold voltage in dependency order, so `--option samplerate=10MHz --duration 10ms` sizes the capture at 10 MHz. Setting the rate both with `--rate` and `--option samplerate`, or the sample count both with `--samples`/`--duration` and `--option samples`, is a usage error.
 - Enforces `--max-memory` (default `512M`) before starting acquisition.
-- Distinguishes trigger timeout (exit code `3`) from hardware/runtime errors (exit code `1`).
+- Distinguishes trigger timeout (exit code `3`) from hardware/runtime errors (exit code `1`). A trigger counts as fired as soon as the hardware reports it, even while a buffer-mode device is still filling its memory.
+- `--timeout` defaults to the requested capture length plus half again, the trigger timeout when a trigger is armed and 10 s, but at least 60 s. A capture that does not end within 10 s of being stopped fails with `cli.captureTimeout`.
+- `--exec` starts once the device is armed. A command still running when the capture ends gets `--exec-grace` (default `10s`) to finish before it is killed; its `exec` result then reports `success: false`.
 - Supports live software protocol-event early stop (`--stop-on-error`, `--stop-on-event <query>`, `--stop-where <expr>`, `--stop-after-events <N>`, `--stop-stream <name>`, `--post-trigger <dur>`) powered by `uiharu`'s streaming decoder (enabling continuous ring-buffer looping on devices that support it).
 
 ### `inspect` (L0 signal triage)
@@ -171,6 +175,8 @@ hsync-cli transitions capture.hsync --channels 0,1 --from t-10us --to t+50us --l
 hsync-cli wave capture.hsync --channels 0-3 --from t-10us --to t+50us --width 80
 ```
 
+`wave` draws at most one column per sample, so a window holding fewer samples than `--width` is drawn that many columns wide.
+
 ### `measure` (L3 precision timing)
 
 ```sh
@@ -179,6 +185,8 @@ hsync-cli measure capture.hsync --edges --channels 0-3 --from 0 --to 10ms --json
 hsync-cli measure capture.hsync --glitches D0 --max-width 200ns --limit 50 --json
 hsync-cli measure capture.hsync --delta CS:fall..CLK:rise --max-delta 50us --json
 ```
+
+`--pulse` reports `startIsEdge`, `endIsEdge` and `truncated`. A pulse cut off by the start or end of the capture is `truncated`: its width is only a lower bound, and when it has no start edge the period, frequency and duty cycle are left out.
 
 ### `search`
 
@@ -231,6 +239,17 @@ Starts a stateful Model Context Protocol (MCP) server over stdio JSON-RPC 2.0 (s
 - Keeps the opened USB logic analyzer open across captures so DSLogic/PXLogic firmware and FPGA bitstreams stay loaded without re-enumerating.
 - Holds opened or captured waveforms in memory under handles (`cap-1`, `cap-2`, ...) so repeated L0/L1/L2/L3 queries avoid reloading large `.hsync` files from disk.
 - Exposes two-phase Arm-then-Act tools (`capture_arm` → stimulate DUT externally → `capture_collect` / `capture_stop`), one-shot `capture` (including software protocol-event early stop via `stopOnError`, `stopOnEvent`, `stopWhere`, `stopAfterEvents`, `stopStream` and `postTrigger`), closed-loop verification tools (`capture_diff`, `capture_assert`), `module_load` (hot-loading custom `uiharu` DSL IR JSON modules) and MCP resources (`hsync://skill/hsync-cli`, `hsync://docs/cli`).
+
+How the tools behave:
+
+- **Arguments are checked** against each tool's input schema: an unknown parameter, a value of the wrong type (such as `"samples": 4096` instead of `"4096"`), a value out of range or not among the choices, or a missing required parameter is a `cli.usage` error, never silently replaced by a default.
+- **Timeouts.** `capture` takes the CLI's timeouts: `triggerTimeout` applies only until the trigger fires (buffer-mode captures that fired but are still filling are not cut off), the default `timeout` grows with the requested length (×1.5, plus `triggerTimeout` when armed, plus 10 s, at least 60 s), and `exec` gets `execGrace` (default `10s`) to finish after the capture ends. `capture_collect` counts its `triggerTimeout` and `timeout` from the collect call, not from `capture_arm`.
+- **Cancellation.** A `notifications/cancelled` naming a running `capture` or `capture_collect` stops the acquisition (and any decoding after it); the cancelled request gets no response. A cancellation without a `requestId` is ignored.
+- **Saving.** `outPath` is checked (extension and existing folder) before anything is captured. If saving still fails, the capture is kept in memory and the error's `params.captureId` names it, so it can be saved elsewhere with `capture_save`.
+- **Memory.** `maxMemory` (default `512M`) covers the new capture plus every capture the session holds; `capture_close` frees memory.
+- **Decoders and modules.** A `decode_set` that fails leaves the capture's previous decoders in place. `module_load` keeps the module in memory, so its file may change or go afterwards, and loads it into the captures held and the armed capture too; `failed` lists any capture it could not be loaded into.
+- **Devices.** `device_open`, `device_info` and `devices_list` rescan, so an analyzer that was unplugged or plugged back in is opened again instead of reusing a dead handle.
+- `exec` commands get an empty stdin, since stdin is the JSON-RPC stream.
 
 Example MCP client configuration (Claude Code, Cursor, Antigravity, etc.):
 

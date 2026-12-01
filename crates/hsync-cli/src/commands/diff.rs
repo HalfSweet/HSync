@@ -174,7 +174,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     )?;
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -494,8 +494,8 @@ fn apply_decoders(
 }
 
 fn print_human_diff(before: &str, after: &str, report: &DiffReport) {
-    println!("Diff: {before} -> {after}");
-    println!(
+    outln!("Diff: {before} -> {after}");
+    outln!(
         "  status: {} ({} channel(s) changed, {} stream(s) diverged)",
         if report.identical {
             "IDENTICAL"
@@ -507,7 +507,7 @@ fn print_human_diff(before: &str, after: &str, report: &DiffReport) {
     );
     let changed_ch: Vec<&ChannelDiff> = report.channels.iter().filter(|c| c.changed).collect();
     if !changed_ch.is_empty() {
-        println!("\nChanged channels:");
+        outln!("\nChanged channels:");
         for c in changed_ch {
             let name = c
                 .name_after
@@ -523,17 +523,21 @@ fn print_human_diff(before: &str, after: &str, report: &DiffReport) {
                 ),
                 _ => String::new(),
             };
-            println!(
+            outln!(
                 "  D{:<3} {:<10} edges {} -> {} ({:+}){freq}",
-                c.channel, name, c.edges_before, c.edges_after, c.edges_delta
+                c.channel,
+                name,
+                c.edges_before,
+                c.edges_after,
+                c.edges_delta
             );
         }
     }
     if !report.streams.is_empty() {
-        println!("\nDecoded streams:");
+        outln!("\nDecoded streams:");
         for s in &report.streams {
             let status = if s.identical { "IDENTICAL" } else { "DIVERGED" };
-            println!(
+            outln!(
                 "  {:<14} ({}) {}: events {} -> {}, errors {} -> {}",
                 s.stream,
                 s.schema,
@@ -544,18 +548,18 @@ fn print_human_diff(before: &str, after: &str, report: &DiffReport) {
                 s.errors_after
             );
             if let Some(div) = &s.first_divergence {
-                println!(
+                outln!(
                     "    first divergence at transcript line #{}:",
                     div.line_index
                 );
                 for ctx in &div.context_before {
-                    println!("      | {ctx}");
+                    outln!("      | {ctx}");
                 }
                 if let Some(b) = &div.before {
-                    println!("      - {}", b.text);
+                    outln!("      - {}", b.text);
                 }
                 if let Some(a) = &div.after {
-                    println!("      + {}", a.text);
+                    outln!("      + {}", a.text);
                 }
             }
         }

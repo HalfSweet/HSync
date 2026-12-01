@@ -1,10 +1,11 @@
 //! Live software protocol-event early stop ("protocol trigger") powered by `uiharu`'s
 //! streaming decode engine during active captures.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use hsync_core::SampleIndex;
-use hsync_session::{DecodeSet, EventFilter};
+use hsync_session::{DecodeSet, EventFilter, LiveStatus};
 use hsync_uiharu::Needle;
 use serde::Serialize;
 
@@ -152,5 +153,65 @@ impl ProtocolStopMatcher {
             }
         }
         None
+    }
+}
+
+/// A protocol stop following a live capture: polled through the capture loop's watch hook, it
+/// remembers the first hit and asks for the capture to stop once the post-trigger window after
+/// it has passed.
+#[derive(Debug)]
+pub struct ProtocolWatch {
+    matcher: ProtocolStopMatcher,
+    decoding: Arc<DecodeSet>,
+    samplerate: u64,
+    hit: Option<ProtocolStopHit>,
+    hit_at: Option<Instant>,
+}
+
+impl ProtocolWatch {
+    /// Watches `decoding`, the live decoders of a capture taken at `samplerate`.
+    pub fn new(matcher: ProtocolStopMatcher, decoding: Arc<DecodeSet>, samplerate: u64) -> Self {
+        Self {
+            matcher,
+            decoding,
+            samplerate,
+            hit: None,
+            hit_at: None,
+        }
+    }
+
+    /// Looks for a hit; true once the post-trigger window after the hit has passed.
+    pub fn poll(&mut self, status: &LiveStatus) -> bool {
+        if self.hit.is_none()
+            && let Some(hit) =
+                self.matcher
+                    .check(&self.decoding, self.samplerate, status.trigger_sample)
+        {
+            self.hit = Some(hit);
+            self.hit_at = Some(Instant::now());
+        }
+        self.hit_at
+            .is_some_and(|at| at.elapsed() >= self.matcher.post_trigger())
+    }
+
+    /// After the capture has ended and its decoders have finished: checks once more against
+    /// the final capture (at `samplerate`, triggered at `trigger_sample`) and returns the hit,
+    /// if any.
+    pub fn finish(
+        self,
+        samplerate: u64,
+        trigger_sample: Option<SampleIndex>,
+    ) -> Option<ProtocolStopHit> {
+        let rechecked = self
+            .matcher
+            .check(&self.decoding, samplerate, trigger_sample);
+        match (self.hit, rechecked) {
+            (_, Some(fresh)) => Some(fresh),
+            (Some(mut prior), None) => {
+                prior.evicted_from_buffer = true;
+                Some(prior)
+            }
+            (None, None) => None,
+        }
     }
 }

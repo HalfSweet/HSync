@@ -5,8 +5,9 @@
 //! into the library crates.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::error::Error as StdError;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use hsync_core::UiError;
 use hsync_session::SessionError;
@@ -38,32 +39,71 @@ impl ErrorKind {
     }
 }
 
-/// Structured error rendered either as readable stderr text or as JSON (`--json`).
-#[derive(Debug, Clone, Serialize)]
+/// What every CLI error reports: a machine code, an English message, its parameters, whether a
+/// retry may help, an optional recovery hint and the underlying error, if any.
+#[derive(Debug, Clone, Serialize, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
-pub struct CliError {
-    #[serde(skip)]
-    pub kind: ErrorKind,
-    pub code: String,
-    pub message: String,
+#[error("[{code}] {message}")]
+pub struct ErrorDetails {
+    code: String,
+    message: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub params: BTreeMap<String, Value>,
-    pub retryable: bool,
+    params: BTreeMap<String, Value>,
+    retryable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
+    hint: Option<String>,
+    #[serde(skip)]
+    #[source]
+    source: Option<Arc<dyn StdError + Send + Sync>>,
+}
+
+impl ErrorDetails {
+    fn new(code: impl Into<String>, message: impl Into<String>, retryable: bool) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            params: BTreeMap::new(),
+            retryable,
+            hint: None,
+            source: None,
+        }
+    }
+}
+
+/// Structured CLI error, rendered as readable stderr text or as JSON (`--json`, MCP). The
+/// variant decides the exit code; serialized, every variant is the same
+/// `{code, message, params?, retryable, hint?}` object.
+#[derive(Debug, Clone, Serialize, thiserror::Error)]
+#[serde(untagged)]
+pub enum CliError {
+    /// Invalid arguments, syntax, pipeline description or hardware setting (exit code 2).
+    #[error(transparent)]
+    Usage(Box<ErrorDetails>),
+    /// Operational, I/O or hardware failure (exit code 1).
+    #[error(transparent)]
+    Runtime(Box<ErrorDetails>),
+    /// A capture was armed but its trigger never fired within the timeout (exit code 3).
+    #[error(transparent)]
+    TriggerTimeout(Box<ErrorDetails>),
+    /// One or more declarative assertions failed (exit code 4).
+    #[error(transparent)]
+    AssertionFailed(Box<ErrorDetails>),
 }
 
 impl CliError {
+    fn of_kind(kind: ErrorKind, details: ErrorDetails) -> Self {
+        let details = Box::new(details);
+        match kind {
+            ErrorKind::Usage => Self::Usage(details),
+            ErrorKind::Runtime => Self::Runtime(details),
+            ErrorKind::TriggerTimeout => Self::TriggerTimeout(details),
+            ErrorKind::AssertionFailed => Self::AssertionFailed(details),
+        }
+    }
+
     /// Usage or argument error (exit code 2).
     pub fn usage(message: impl Into<String>) -> Self {
-        Self {
-            kind: ErrorKind::Usage,
-            code: "cli.usage".into(),
-            message: message.into(),
-            params: BTreeMap::new(),
-            retryable: false,
-            hint: None,
-        }
+        Self::Usage(Box::new(ErrorDetails::new("cli.usage", message, false)))
     }
 
     /// Configuration / validation error with a specific machine code and recovery hint.
@@ -72,14 +112,10 @@ impl CliError {
         message: impl Into<String>,
         hint: impl Into<Option<String>>,
     ) -> Self {
-        Self {
-            kind: ErrorKind::Usage,
-            code: code.into(),
-            message: message.into(),
-            params: BTreeMap::new(),
-            retryable: false,
+        Self::Usage(Box::new(ErrorDetails {
             hint: hint.into(),
-        }
+            ..ErrorDetails::new(code, message, false)
+        }))
     }
 
     /// Runtime / I/O / operational error (exit code 1).
@@ -89,42 +125,33 @@ impl CliError {
         retryable: bool,
         hint: impl Into<Option<String>>,
     ) -> Self {
-        Self {
-            kind: ErrorKind::Runtime,
-            code: code.into(),
-            message: message.into(),
-            params: BTreeMap::new(),
-            retryable,
+        Self::Runtime(Box::new(ErrorDetails {
             hint: hint.into(),
-        }
+            ..ErrorDetails::new(code, message, retryable)
+        }))
     }
 
     /// Trigger timeout error (exit code 3).
     pub fn trigger_timeout(timeout_ms: u64, hint: impl Into<Option<String>>) -> Self {
-        let mut params = BTreeMap::new();
-        params.insert("timeoutMs".into(), Value::from(timeout_ms));
-        Self {
-            kind: ErrorKind::TriggerTimeout,
-            code: "cli.triggerTimeout".into(),
-            message: format!("trigger did not fire within {timeout_ms} ms"),
-            params,
-            retryable: true,
+        Self::TriggerTimeout(Box::new(ErrorDetails {
             hint: hint.into(),
-        }
+            ..ErrorDetails::new(
+                "cli.triggerTimeout",
+                format!("trigger did not fire within {timeout_ms} ms"),
+                true,
+            )
+        }))
+        .with_param("timeoutMs", timeout_ms)
     }
 
     /// Assertion failure (exit code 4).
     pub fn assertion_failed(failed_count: usize) -> Self {
-        let mut params = BTreeMap::new();
-        params.insert("failedCount".into(), Value::from(failed_count));
-        Self {
-            kind: ErrorKind::AssertionFailed,
-            code: "cli.assertionFailed".into(),
-            message: format!("{failed_count} assertion(s) failed"),
-            params,
-            retryable: false,
-            hint: None,
-        }
+        Self::AssertionFailed(Box::new(ErrorDetails::new(
+            "cli.assertionFailed",
+            format!("{failed_count} assertion(s) failed"),
+            false,
+        )))
+        .with_param("failedCount", failed_count)
     }
 
     /// Translates a [`UiError`] into a [`CliError`] with English text and recovery guidance.
@@ -132,14 +159,83 @@ impl CliError {
         let (kind, template, retryable, hint) = describe_ui_code(&error.code);
         let message = interpolate(template, &error.code, &error.params);
         let hint = hint.map(|h| interpolate(h, &error.code, &error.params));
-        Self {
+        Self::of_kind(
             kind,
-            code: error.code.clone(),
-            message,
-            params: error.params.clone(),
-            retryable,
-            hint,
+            ErrorDetails {
+                params: error.params.clone(),
+                hint,
+                ..ErrorDetails::new(error.code.clone(), message, retryable)
+            },
+        )
+    }
+
+    fn details(&self) -> &ErrorDetails {
+        match self {
+            Self::Usage(details)
+            | Self::Runtime(details)
+            | Self::TriggerTimeout(details)
+            | Self::AssertionFailed(details) => details,
         }
+    }
+
+    fn details_mut(&mut self) -> &mut ErrorDetails {
+        match self {
+            Self::Usage(details)
+            | Self::Runtime(details)
+            | Self::TriggerTimeout(details)
+            | Self::AssertionFailed(details) => details,
+        }
+    }
+
+    /// The exit classification of this error.
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Self::Usage(_) => ErrorKind::Usage,
+            Self::Runtime(_) => ErrorKind::Runtime,
+            Self::TriggerTimeout(_) => ErrorKind::TriggerTimeout,
+            Self::AssertionFailed(_) => ErrorKind::AssertionFailed,
+        }
+    }
+
+    /// Exit code returned to the calling shell or agent.
+    pub fn exit_code(&self) -> ExitCode {
+        self.kind().exit_code()
+    }
+
+    /// Machine-readable code (`cli.*` or a library i18n key such as `error.device.usb`).
+    pub fn code(&self) -> &str {
+        &self.details().code
+    }
+
+    /// English description of what went wrong.
+    pub fn message(&self) -> &str {
+        &self.details().message
+    }
+
+    /// Actionable recovery hint, if any.
+    pub fn hint(&self) -> Option<&str> {
+        self.details().hint.as_deref()
+    }
+
+    /// Adds or replaces the parameter `key`.
+    #[must_use]
+    pub fn with_param(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.details_mut().params.insert(key.into(), value.into());
+        self
+    }
+
+    /// Replaces the recovery hint.
+    #[must_use]
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.details_mut().hint = Some(hint.into());
+        self
+    }
+
+    /// Records `source` as the underlying cause (see [`std::error::Error::source`]).
+    #[must_use]
+    pub fn with_source(mut self, source: impl StdError + Send + Sync + 'static) -> Self {
+        self.details_mut().source = Some(Arc::new(source));
+        self
     }
 
     /// Emits this error to stderr, as JSON when `json` is true.
@@ -148,30 +244,25 @@ impl CliError {
             let envelope = serde_json::json!({ "error": self });
             eprintln!("{envelope}");
         } else {
-            eprintln!("error [{}]: {}", self.code, self.message);
-            if let Some(hint) = &self.hint {
+            eprintln!("error [{}]: {}", self.code(), self.message());
+            if let Some(hint) = self.hint() {
                 eprintln!("hint: {hint}");
             }
         }
     }
 }
 
-impl fmt::Display for CliError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[{}] {}", self.code, self.message)
-    }
-}
-
 impl From<SessionError> for CliError {
     fn from(error: SessionError) -> Self {
         let ui = UiError::from(&error);
-        Self::from_ui_error(&ui)
+        Self::from_ui_error(&ui).with_source(error)
     }
 }
 
 impl From<std::io::Error> for CliError {
     fn from(error: std::io::Error) -> Self {
         Self::runtime("error.file.io", format!("I/O error: {error}"), false, None)
+            .with_source(error)
     }
 }
 
@@ -530,24 +621,20 @@ mod tests {
     fn translates_ui_error_with_params_and_hint() {
         let ui = UiError::new("error.device.firmwareMissing").with("file", "DSLogicU2Pro16.bin");
         let err = CliError::from_ui_error(&ui);
-        assert_eq!(err.code, "error.device.firmwareMissing");
-        assert!(err.message.contains("DSLogicU2Pro16.bin"));
-        assert!(
-            err.hint
-                .as_deref()
-                .is_some_and(|h| h.contains("HSYNC_FIRMWARE_DIR"))
-        );
+        assert_eq!(err.code(), "error.device.firmwareMissing");
+        assert!(err.message().contains("DSLogicU2Pro16.bin"));
+        assert!(err.hint().is_some_and(|h| h.contains("HSYNC_FIRMWARE_DIR")));
 
         let cfg = UiError::new("decode.config.address");
         let cfg_err = CliError::from_ui_error(&cfg);
-        assert_eq!(cfg_err.kind, ErrorKind::Usage);
-        assert!(cfg_err.message.contains("decode.config.address"));
-        assert!(!cfg_err.message.contains("{code}"));
+        assert_eq!(cfg_err.kind(), ErrorKind::Usage);
+        assert!(cfg_err.message().contains("decode.config.address"));
+        assert!(!cfg_err.message().contains("{code}"));
 
         let unk = UiError::new("error.custom.unexpected");
         let unk_err = CliError::from_ui_error(&unk);
-        assert_eq!(unk_err.kind, ErrorKind::Runtime);
-        assert!(unk_err.message.contains("error.custom.unexpected"));
-        assert!(!unk_err.message.contains("{code}"));
+        assert_eq!(unk_err.kind(), ErrorKind::Runtime);
+        assert!(unk_err.message().contains("error.custom.unexpected"));
+        assert!(!unk_err.message().contains("{code}"));
     }
 }

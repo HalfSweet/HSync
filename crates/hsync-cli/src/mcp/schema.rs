@@ -1,10 +1,149 @@
 //! MCP tool definitions (`tools/list`) with JSON Schema `inputSchema` for every stateful
-//! HSync tool.
+//! HSync tool, and the check of a call's arguments against them.
 
-use serde_json::{Value, json};
+use std::sync::OnceLock;
+
+use serde_json::{Map, Value, json};
+
+use crate::error::CliError;
 
 /// Returns the complete MCP `tools` array advertised by `tools/list`.
 pub fn tools_list() -> Vec<Value> {
+    tools().to_vec()
+}
+
+/// The tools, built once.
+fn tools() -> &'static [Value] {
+    static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
+    TOOLS.get_or_init(build_tools)
+}
+
+/// Checks the arguments of a call to tool `name` against its input schema: every parameter
+/// must be one the tool declares and of the declared type, range and choices, and every
+/// required one must be there. `null` counts as leaving a parameter out. An unknown tool
+/// passes; the dispatcher reports it.
+pub fn check_arguments(name: &str, args: &Value) -> Result<(), CliError> {
+    let Some(schema) = tools()
+        .iter()
+        .find(|tool| tool["name"] == name)
+        .map(|tool| &tool["inputSchema"])
+    else {
+        return Ok(());
+    };
+    let empty = Map::new();
+    let props = schema["properties"].as_object().unwrap_or(&empty);
+    let given = args.as_object().unwrap_or(&empty);
+    for (key, value) in given {
+        let Some(prop) = props.get(key) else {
+            let mut known: Vec<&str> = props.keys().map(String::as_str).collect();
+            known.sort_unstable();
+            return Err(
+                CliError::usage(format!("unknown parameter '{key}' for tool '{name}'")).with_hint(
+                    if known.is_empty() {
+                        format!("Tool '{name}' takes no parameters.")
+                    } else {
+                        format!("Parameters of '{name}': {}.", known.join(", "))
+                    },
+                ),
+            );
+        };
+        if !value.is_null() {
+            check_value(key, value, prop)?;
+        }
+    }
+    for key in schema["required"].as_array().into_iter().flatten() {
+        let key = key.as_str().unwrap_or_default();
+        if given.get(key).is_none_or(Value::is_null) {
+            return Err(CliError::usage(format!(
+                "missing required parameter '{key}' for tool '{name}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Checks one value against its property schema (`type`, `enum`, `minimum`, `maximum`,
+/// `items`, `additionalProperties`).
+fn check_value(path: &str, value: &Value, schema: &Value) -> Result<(), CliError> {
+    let types: Vec<&str> = match &schema["type"] {
+        Value::String(t) => vec![t.as_str()],
+        Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    if !types.is_empty() && !types.iter().any(|t| has_type(value, t)) {
+        return Err(CliError::usage(format!(
+            "parameter '{path}' must be {}, not {}",
+            types.join(" or "),
+            type_name(value)
+        )));
+    }
+    if let Some(choices) = schema["enum"].as_array()
+        && !choices.contains(value)
+    {
+        let names: Vec<String> = choices.iter().map(Value::to_string).collect();
+        return Err(CliError::usage(format!(
+            "parameter '{path}' must be one of {}",
+            names.join(", ")
+        )));
+    }
+    if let Some(n) = value.as_f64() {
+        if let Some(min) = schema["minimum"].as_f64()
+            && n < min
+        {
+            return Err(CliError::usage(format!(
+                "parameter '{path}' must be at least {min}"
+            )));
+        }
+        if let Some(max) = schema["maximum"].as_f64()
+            && n > max
+        {
+            return Err(CliError::usage(format!(
+                "parameter '{path}' must be at most {max}"
+            )));
+        }
+    }
+    if let (Some(items), Some(list)) = (schema.get("items"), value.as_array()) {
+        for (i, item) in list.iter().enumerate() {
+            check_value(&format!("{path}[{i}]"), item, items)?;
+        }
+    }
+    if let (Some(inner), Some(map)) = (
+        schema.get("additionalProperties").filter(|v| v.is_object()),
+        value.as_object(),
+    ) {
+        for (key, item) in map {
+            check_value(&format!("{path}.{key}"), item, inner)?;
+        }
+    }
+    Ok(())
+}
+
+fn has_type(value: &Value, ty: &str) -> bool {
+    match ty {
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "number" => value.is_number(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        "null" => value.is_null(),
+        _ => true,
+    }
+}
+
+fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(n) if n.is_i64() || n.is_u64() => "an integer",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
+}
+
+fn build_tools() -> Vec<Value> {
     vec![
         tool(
             "doctor",
@@ -68,7 +207,7 @@ pub fn tools_list() -> Vec<Value> {
         ),
         tool(
             "module_load",
-            "Hot-load a compiled uiharu TypeScript DSL IR JSON module into the MCP session for current and future captures.",
+            "Hot-load a compiled uiharu TypeScript DSL IR JSON module into the MCP session for the captures it holds, the armed one and future ones. The module is kept in memory, so its file may change or go afterwards; `failed` lists captures it could not be loaded into.",
             json!({
                 "type": "object",
                 "required": ["path"],
@@ -93,8 +232,8 @@ pub fn tools_list() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "triggerTimeout": { "type": "string", "description": "Max time to wait for trigger (e.g. '10s', '500ms'; default '10s')." },
-                    "timeout": { "type": "string", "description": "Max total wall-clock wait time (default '60s')." },
+                    "triggerTimeout": { "type": "string", "description": "Max time to wait for the trigger, counted from this call (e.g. '10s', '500ms'; default '10s')." },
+                    "timeout": { "type": "string", "description": "Max total wall-clock wait, counted from this call (default: the armed capture's length x1.5, plus triggerTimeout, plus 10s; at least '60s')." },
                     "fallbackInstant": { "type": "boolean", "description": "On trigger timeout, take a brief instant snapshot to inspect idle pin states." },
                     "outPath": { "type": "string", "description": "Optional path to save (.hsync/.dsl/.csv/.vcd/.fst/.sr/.bin)." },
                     "decoders": { "type": "array", "items": { "type": "string" }, "description": "Shorthand decoder chains or JSON specs to attach immediately." },
@@ -238,13 +377,13 @@ pub fn tools_list() -> Vec<Value> {
                     "channels": { "type": "string", "description": "Channels to render (default: all)." },
                     "from": { "type": "string" },
                     "to": { "type": "string" },
-                    "width": { "type": "integer", "minimum": 16, "maximum": 240, "description": "Columns (default 80)." }
+                    "width": { "type": "integer", "minimum": 16, "maximum": 240, "description": "Columns (default 80; never more than one column per sample)." }
                 }
             }),
         ),
         tool(
             "capture_measure",
-            "L3 precision timing measurements: pulse width/frequency at a point, edge counts in a window, narrow-pulse glitch scan, or cross-channel edge-to-edge deltas.",
+            "L3 precision timing measurements: pulse width/frequency at a point (a pulse cut off by the capture start or end is marked truncated and has no period), edge counts in a window, narrow-pulse glitch scan, or cross-channel edge-to-edge deltas.",
             json!({
                 "type": "object",
                 "required": ["mode"],
@@ -313,7 +452,13 @@ pub fn tools_list() -> Vec<Value> {
     ]
 }
 
-fn tool(name: &str, description: &str, input_schema: Value) -> Value {
+fn tool(name: &str, description: &str, mut input_schema: Value) -> Value {
+    // Every tool rejects parameters it does not declare (see `check_arguments`).
+    if let Some(schema) = input_schema.as_object_mut() {
+        schema
+            .entry("additionalProperties")
+            .or_insert(Value::Bool(false));
+    }
     json!({
         "name": name,
         "description": description,
@@ -365,7 +510,7 @@ fn capture_schema(include_one_shot: bool) -> Value {
     );
     props.insert(
         "options".into(),
-        json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "Raw device options (e.g. {\"pattern\": \"counter\", \"rle\": \"true\"})." }),
+        json!({ "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] }, "description": "Raw device options (e.g. {\"pattern\": \"counter\", \"rle\": true})." }),
     );
     props.insert(
         "trigger".into(),
@@ -381,7 +526,7 @@ fn capture_schema(include_one_shot: bool) -> Value {
     );
     props.insert(
         "maxMemory".into(),
-        json!({ "type": "string", "description": "RAM guardrail (default '512M')." }),
+        json!({ "type": "string", "description": "RAM guardrail for the new capture plus every capture held in the session (default '512M'); capture_close frees memory." }),
     );
     if include_one_shot {
         props.insert(
@@ -394,7 +539,7 @@ fn capture_schema(include_one_shot: bool) -> Value {
         );
         props.insert(
             "timeout".into(),
-            json!({ "type": "string", "description": "Max total wall-clock capture time (default '60s')." }),
+            json!({ "type": "string", "description": "Max total wall-clock capture time (default: the requested length x1.5, plus triggerTimeout when armed, plus 10s; at least '60s')." }),
         );
         props.insert(
             "fallbackInstant".into(),
@@ -402,7 +547,11 @@ fn capture_schema(include_one_shot: bool) -> Value {
         );
         props.insert(
             "exec".into(),
-            json!({ "type": "string", "description": "Shell command executed once capture is armed/started." }),
+            json!({ "type": "string", "description": "Shell command executed once capture is armed/started (stdin is empty)." }),
+        );
+        props.insert(
+            "execGrace".into(),
+            json!({ "type": "string", "description": "How long exec may keep running after the capture ends before it is killed (default '10s')." }),
         );
         props.insert(
             "outPath".into(),
@@ -445,4 +594,71 @@ fn capture_schema(include_one_shot: bool) -> Value {
         "type": "object",
         "properties": props,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tool_rejects_undeclared_parameters() {
+        for tool in tools() {
+            assert_eq!(
+                tool["inputSchema"]["additionalProperties"],
+                Value::Bool(false),
+                "{}",
+                tool["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn misspelled_or_mistyped_arguments_are_usage_errors() {
+        let unknown = check_arguments("capture", &json!({ "sampleRate": "1MHz" }))
+            .expect_err("unknown parameter");
+        assert_eq!(unknown.code(), "cli.usage");
+        assert!(unknown.message().contains("sampleRate"));
+        assert!(unknown.hint().is_some_and(|h| h.contains("rate")));
+
+        let numeric = check_arguments("capture", &json!({ "samples": 4096 }))
+            .expect_err("a number where a string is declared");
+        assert!(numeric.message().contains("'samples' must be string"));
+        assert!(check_arguments("capture", &json!({ "inspect": "true" })).is_err());
+        assert!(check_arguments("capture_close", &json!({ "captureId": 1 })).is_err());
+        assert!(check_arguments("decode_set", &json!({ "decoders": [1] })).is_err());
+        assert!(check_arguments("decode_query", &json!({ "view": "row" })).is_err());
+        assert!(check_arguments("decode_query", &json!({ "offset": -1 })).is_err());
+        assert!(check_arguments("capture_wave", &json!({ "width": 12.5 })).is_err());
+    }
+
+    #[test]
+    fn out_of_range_and_missing_required_arguments_are_usage_errors() {
+        let pos = check_arguments("capture", &json!({ "triggerPos": 300 }))
+            .expect_err("beyond the maximum");
+        assert!(pos.message().contains("at most 90"));
+        let missing = check_arguments("catalog_show", &json!({})).expect_err("required parameter");
+        assert!(missing.message().contains("protocol"));
+        assert!(check_arguments("catalog_show", &json!({ "protocol": null })).is_err());
+    }
+
+    #[test]
+    fn declared_arguments_and_nulls_pass() {
+        check_arguments(
+            "capture",
+            &json!({
+                "demo": true,
+                "rate": "1MHz",
+                "samples": "4096",
+                "triggerPos": 50,
+                "names": { "0": "CLK" },
+                "options": { "pattern": "counter", "rle": true, "depth": 4 },
+                "decoders": ["i2c(scl=0,sda=1)"],
+                "outPath": null,
+            }),
+        )
+        .expect("valid arguments");
+        assert!(check_arguments("capture", &json!({ "names": { "0": 1 } })).is_err());
+        check_arguments("no_such_tool", &json!({ "anything": 1 }))
+            .expect("unknown tools are left to the dispatcher");
+    }
 }

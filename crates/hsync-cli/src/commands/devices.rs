@@ -120,7 +120,7 @@ fn list_devices(resources: &Resources, json: bool) -> Result<(), CliError> {
     let devices = instrument.scan();
     if json {
         let out = DeviceListOutput { devices };
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&out).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -131,14 +131,21 @@ fn list_devices(resources: &Resources, json: bool) -> Result<(), CliError> {
         );
         return Ok(());
     }
-    println!(
+    outln!(
         "{:<24} {:<14} {:<16} {:<18} STATUS",
-        "ID", "DRIVER", "VENDOR", "MODEL"
+        "ID",
+        "DRIVER",
+        "VENDOR",
+        "MODEL"
     );
     for dev in &devices {
-        println!(
+        outln!(
             "{:<24} {:<14} {:<16} {:<18} {:?}",
-            dev.id, dev.driver, dev.vendor, dev.model, dev.status
+            dev.id,
+            dev.driver,
+            dev.vendor,
+            dev.model,
+            dev.status
         );
     }
     Ok(())
@@ -149,7 +156,7 @@ fn device_info(resources: &Resources, query: &str, json: bool) -> Result<(), Cli
     let id = resolve_device_id(&mut instrument, Some(query), false)?;
     let state = instrument.open(&id)?;
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&state).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -165,12 +172,15 @@ fn device_info(resources: &Resources, query: &str, json: bool) -> Result<(), Cli
 }
 
 fn print_device_state(state: &DeviceState) {
-    println!(
+    outln!(
         "{} {} ({}) [id={}]",
-        state.info.vendor, state.info.model, state.info.driver, state.info.id
+        state.info.vendor,
+        state.info.model,
+        state.info.driver,
+        state.info.id
     );
     if let Some(fw) = &state.info.firmware {
-        println!("  firmware: {fw}");
+        outln!("  firmware: {fw}");
     }
     if let Some(speed) = &state.info.usb_speed {
         let slow = if state.info.slow_port {
@@ -178,25 +188,27 @@ fn print_device_state(state: &DeviceState) {
         } else {
             ""
         };
-        println!("  usb speed: {speed}{slow}");
+        outln!("  usb speed: {speed}{slow}");
     }
-    println!(
+    outln!(
         "  channels: {} total, {} enabled ({:?})",
         state.channel_count,
         state.enabled_channels.len(),
         state.enabled_channels
     );
     if let Some(depth) = state.hardware_depth {
-        println!("  hardware memory depth: {depth} samples/ch");
+        outln!("  hardware memory depth: {depth} samples/ch");
     }
-    println!(
+    outln!(
         "  trigger: max_position={}%, advanced={}, loop={}",
-        state.trigger.max_position, state.trigger.advanced, state.can_loop
+        state.trigger.max_position,
+        state.trigger.advanced,
+        state.can_loop
     );
     if !state.analog_inputs.is_empty() {
-        println!("  analog inputs:");
+        outln!("  analog inputs:");
         for a in &state.analog_inputs {
-            println!(
+            outln!(
                 "    A{} (replaces {:?}, {:.1}..{:.1} V, enabled={})",
                 a.index - hsync_core::ANALOG_BASE,
                 a.inputs,
@@ -207,7 +219,7 @@ fn print_device_state(state: &DeviceState) {
         }
     }
     if !state.rate_tiers.is_empty() {
-        println!("  rate tiers:");
+        outln!("  rate tiers:");
         for (i, tier) in state.rate_tiers.iter().enumerate() {
             let active = if state.rate_tier == Some(i as u32) {
                 "*"
@@ -223,14 +235,14 @@ fn print_device_state(state: &DeviceState) {
                     tier.span.saturating_sub(1)
                 )
             };
-            println!(
+            outln!(
                 "   {active}[{i}] {span_desc}: max {} ({} rates)",
                 format_freq_hz(tier.max_samplerate as f64),
                 tier.samplerates.len()
             );
         }
     }
-    println!("  options:");
+    outln!("  options:");
     for opt in &state.options {
         let key = serde_json::to_value(opt.key)
             .ok()
@@ -258,7 +270,7 @@ fn print_device_state(state: &DeviceState) {
             OptionKind::Range { min, max, step } => format!("range={min}..{max} step={step}"),
         };
         let disabled = if opt.enabled { "" } else { " [disabled]" };
-        println!("    {key:<18} = {val:<14} ({allowed}){disabled}");
+        outln!("    {key:<18} = {val:<14} ({allowed}){disabled}");
     }
 }
 

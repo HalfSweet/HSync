@@ -181,7 +181,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     let report = evaluate_assertions(&workspace, summary.id, &specs)?;
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -191,7 +191,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             ))?
         );
     } else {
-        println!(
+        outln!(
             "Assertions: {} ({} passed, {} failed)",
             if report.passed { "PASS" } else { "FAIL" },
             report.passed_count,
@@ -199,9 +199,11 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
         );
         for c in &report.checks {
             let mark = if c.passed { "PASS" } else { "FAIL" };
-            println!(
+            outln!(
                 "  [{mark}] {}: expected {}, actual {}",
-                c.check, c.expected, c.actual
+                c.check,
+                c.expected,
+                c.actual
             );
         }
     }
@@ -282,7 +284,7 @@ pub fn evaluate_assertions(
                         check: label,
                         passed: false,
                         expected: "0 errors and healthy decoders".into(),
-                        actual: format!("decoder '{dec_label}' failed: {}", err.message),
+                        actual: format!("decoder '{dec_label}' failed: {}", err.message()),
                         evidence: Some(serde_json::json!({
                             "decoder": dec_label,
                             "error": err,

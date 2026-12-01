@@ -3,6 +3,9 @@
 
 #![forbid(unsafe_code)]
 
+#[macro_use]
+mod output;
+
 mod args;
 mod commands;
 mod error;
@@ -107,6 +110,7 @@ fn options_for(command: Option<&str>) -> &'static [&'static str] {
             "trigger-timeout",
             "timeout",
             "exec",
+            "exec-grace",
             "stop-on-event",
             "stop-where",
             "stop-after-events",
@@ -177,17 +181,17 @@ fn dispatch(raw: Vec<String>) -> (bool, Result<(), CliError>) {
 
     if args.flag("version") {
         if json {
-            println!(
+            outln!(
                 "{}",
                 serde_json::json!({ "name": "hsync-cli", "version": env!("CARGO_PKG_VERSION") })
             );
         } else {
-            println!("hsync-cli {}", env!("CARGO_PKG_VERSION"));
+            outln!("hsync-cli {}", env!("CARGO_PKG_VERSION"));
         }
         return (json, Ok(()));
     }
     if args.flag("help") || command.is_none() {
-        print!("{}", subcommand_usage(command));
+        out!("{}", subcommand_usage(command));
         return (json, Ok(()));
     }
 
@@ -246,7 +250,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             err.print(json);
-            err.kind.exit_code()
+            err.exit_code()
         }
     }
 }

@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -18,6 +19,51 @@ fn demo_protocol_dsl() -> PathBuf {
         .join("resources")
         .join("demo")
         .join("protocol.dsl")
+}
+
+fn temp_path(name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock")
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "hsync-mcp-test-{}-{nanos}-{name}",
+        std::process::id()
+    ))
+}
+
+/// The compiled UART decoder module renamed `uartcopy`, so that it names no built-in decoder;
+/// prepared by `pnpm dsl:generate`.
+fn renamed_uart_module(path: &Path) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../uiharu/dsl/ir/uart.json");
+    let text = std::fs::read_to_string(&source).unwrap_or_else(|err| {
+        panic!(
+            "{} is missing ({err}); run `pnpm dsl:generate` before Cargo tests",
+            source.display()
+        )
+    });
+    let mut module: Value = serde_json::from_str(&text).expect("module JSON");
+    module["name"] = json!("uartcopy");
+    std::fs::write(path, module.to_string()).expect("write module");
+}
+
+/// A demo capture of the counter pattern: 4096 samples at 1 MHz on channels 0-3.
+fn counter_capture() -> Value {
+    json!({
+        "demo": true,
+        "options": { "pattern": "counter" },
+        "rate": "1MHz",
+        "samples": "4096",
+        "channels": "0-3",
+    })
+}
+
+fn with(mut base: Value, extra: Value) -> Value {
+    let map = base.as_object_mut().expect("object");
+    for (k, v) in extra.as_object().expect("object") {
+        map.insert(k.clone(), v.clone());
+    }
+    base
 }
 
 struct McpClient {
@@ -56,7 +102,8 @@ impl McpClient {
         self.stdin.flush().expect("flush");
     }
 
-    fn request(&mut self, method: &str, params: Value) -> Value {
+    /// Sends a request without waiting for its response; returns its id.
+    fn send_request(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         let msg = json!({
@@ -67,10 +114,20 @@ impl McpClient {
         });
         writeln!(self.stdin, "{msg}").expect("write request");
         self.stdin.flush().expect("flush");
+        id
+    }
+
+    /// Reads the next message the server sends.
+    fn read_message(&mut self) -> Value {
         let mut line = String::new();
         let read = self.stdout.read_line(&mut line).expect("read response");
         assert!(read > 0, "unexpected EOF from MCP server");
-        let parsed: Value = serde_json::from_str(line.trim()).expect("valid JSON-RPC response");
+        serde_json::from_str(line.trim()).expect("valid JSON-RPC response")
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send_request(method, params);
+        let parsed = self.read_message();
         assert_eq!(parsed["id"], id);
         parsed
     }
@@ -345,6 +402,328 @@ fn mcp_batch_strict_validation_and_recoverable_arm_collect() {
             .expect("decoders")
             .is_empty()
     );
+}
+
+fn error_of(result: &Value) -> &Value {
+    assert_eq!(result["isError"], true, "expected a tool error: {result}");
+    &result["structuredContent"]["error"]
+}
+
+#[test]
+fn mcp_survives_non_utf8_input_and_rejects_bad_arguments() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    client
+        .stdin
+        .write_all(b"\xff\xfe not utf-8\n")
+        .expect("write");
+    client.stdin.flush().expect("flush");
+    let parse_error = client.read_message();
+    assert_eq!(parse_error["error"]["code"], -32700);
+    assert_eq!(parse_error["id"], Value::Null);
+    assert!(client.request("ping", json!({}))["result"].is_object());
+
+    let numeric = client.call_tool("capture", json!({ "demo": true, "samples": 4096 }));
+    assert_eq!(error_of(&numeric)["code"], "cli.usage");
+    assert!(
+        error_of(&numeric)["message"]
+            .as_str()
+            .expect("message")
+            .contains("samples")
+    );
+    let misspelled = client.call_tool("capture", json!({ "demo": true, "sampleRate": "1MHz" }));
+    assert!(
+        error_of(&misspelled)["hint"]
+            .as_str()
+            .expect("hint")
+            .contains("rate")
+    );
+    let pos = client.call_tool("capture", json!({ "demo": true, "triggerPos": 300 }));
+    assert_eq!(error_of(&pos)["code"], "cli.usage");
+    let view = client.call_tool("decode_query", json!({ "view": "row" }));
+    assert_eq!(error_of(&view)["code"], "cli.usage");
+    // Nothing was captured on the way.
+    let list = client.call_tool("capture_list", json!({}));
+    assert_eq!(list["structuredContent"]["captures"], json!([]));
+}
+
+#[test]
+fn mcp_cancels_a_running_capture_without_answering_it() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+    let _ = client.call_tool("device_open", json!({ "demo": true }));
+
+    // 1 Mi samples at 10 kHz: the demo takes about 100 s in real time.
+    let long = json!({
+        "options": { "pattern": "counter" },
+        "rate": "10kHz",
+        "samples": "1M",
+        "timeout": "120s",
+    });
+    let capture_id = client.send_request(
+        "tools/call",
+        json!({ "name": "capture", "arguments": long.clone() }),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    client.send_notification(
+        "notifications/cancelled",
+        json!({ "requestId": capture_id, "reason": "test" }),
+    );
+    let started = Instant::now();
+    let ping_id = client.send_request("ping", json!({}));
+    let next = client.read_message();
+    assert_eq!(
+        next["id"], ping_id,
+        "the cancelled capture sends no response"
+    );
+    assert!(started.elapsed() < Duration::from_secs(20));
+    let list = client.call_tool("capture_list", json!({}));
+    assert_eq!(list["structuredContent"]["captures"], json!([]));
+
+    // A cancellation without a requestId names nothing: the armed capture keeps running
+    // until collect's own timeout stops it.
+    let mut arm = long;
+    arm.as_object_mut().expect("object").remove("timeout");
+    let armed = client.call_tool("capture_arm", arm);
+    assert_eq!(armed["isError"], false, "{armed}");
+    client.send_notification("notifications/cancelled", json!({ "reason": "no id" }));
+    let collected = client.call_tool("capture_collect", json!({ "timeout": "1s" }));
+    assert_eq!(collected["isError"], false, "{collected}");
+    assert_eq!(collected["structuredContent"]["endReason"], "timeout");
+}
+
+#[test]
+fn mcp_collect_counts_its_timeouts_from_the_collect_call() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+    let armed = client.call_tool(
+        "capture_arm",
+        with(counter_capture(), json!({ "trigger": "D0=R" })),
+    );
+    assert_eq!(armed["isError"], false);
+    // The agent stimulates the DUT for longer than triggerTimeout.
+    std::thread::sleep(Duration::from_millis(1500));
+    let collected = client.call_tool("capture_collect", json!({ "triggerTimeout": "1s" }));
+    assert_eq!(collected["isError"], false, "{collected}");
+    assert_eq!(collected["structuredContent"]["triggered"], true);
+}
+
+#[test]
+fn mcp_decode_set_failure_keeps_the_previous_decoders() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+    let dsl = demo_protocol_dsl();
+    let _ = client.call_tool(
+        "capture_open",
+        json!({ "path": dsl.to_str().expect("utf8") }),
+    );
+    let before = client.call_tool("decode_summary", json!({}));
+    let rejected = client.call_tool("decode_set", json!({ "decoders": ["i2c(scl=40,sda=41)"] }));
+    assert_eq!(rejected["isError"], true);
+    let after = client.call_tool("decode_summary", json!({}));
+    assert_eq!(
+        after["structuredContent"]["decoders"],
+        before["structuredContent"]["decoders"]
+    );
+}
+
+#[test]
+fn mcp_checks_out_path_first_and_keeps_a_capture_whose_save_fails() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+    let missing = client.call_tool(
+        "capture",
+        with(
+            counter_capture(),
+            json!({ "outPath": "/nonexistent-hsync-dir/run.hsync" }),
+        ),
+    );
+    assert_eq!(error_of(&missing)["code"], "cli.outputDirMissing");
+    let bad_ext = client.call_tool(
+        "capture",
+        with(counter_capture(), json!({ "outPath": "run.txt" })),
+    );
+    assert_eq!(error_of(&bad_ext)["code"], "cli.usage");
+    let list = client.call_tool("capture_list", json!({}));
+    assert_eq!(list["structuredContent"]["captures"], json!([]));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_path("read-only");
+        std::fs::create_dir(&dir).expect("create dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+            .expect("make read-only");
+        let out = dir.join("run.hsync");
+        let failed = client.call_tool(
+            "capture",
+            with(
+                counter_capture(),
+                json!({ "outPath": out.to_str().expect("utf8") }),
+            ),
+        );
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
+            .expect("make writable");
+        let _ = std::fs::remove_dir_all(&dir);
+        let kept = error_of(&failed)["params"]["captureId"]
+            .as_str()
+            .expect("the error names the kept capture")
+            .to_owned();
+        let list = client.call_tool("capture_list", json!({}));
+        assert_eq!(list["structuredContent"]["captures"][0]["captureId"], kept);
+    }
+}
+
+#[test]
+fn mcp_max_memory_counts_the_captures_held() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+    // 1 Mi samples on 16 channels: about 2.2 MiB each.
+    let big = json!({
+        "demo": true,
+        "options": { "pattern": "counter" },
+        "rate": "100MHz",
+        "samples": "1M",
+        "maxMemory": "3M",
+    });
+    let first = client.call_tool("capture", big.clone());
+    assert_eq!(first["isError"], false, "{first}");
+    let cap = first["structuredContent"]["captureId"]
+        .as_str()
+        .expect("captureId")
+        .to_owned();
+    let second = client.call_tool("capture", big.clone());
+    let err = error_of(&second);
+    assert_eq!(err["code"], "cli.memoryLimit");
+    assert!(err["params"]["heldBytes"].as_u64().expect("heldBytes") > 0);
+    assert!(
+        err["hint"]
+            .as_str()
+            .expect("hint")
+            .contains("capture_close")
+    );
+    let _ = client.call_tool("capture_close", json!({ "captureId": cap }));
+    let third = client.call_tool("capture", big);
+    assert_eq!(third["isError"], false, "{third}");
+}
+
+#[test]
+fn mcp_modules_stay_in_memory_and_reach_the_armed_capture() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+    let module = temp_path("uartcopy.json");
+    renamed_uart_module(&module);
+
+    let armed = client.call_tool("capture_arm", counter_capture());
+    assert_eq!(armed["isError"], false);
+    let loaded = client.call_tool(
+        "module_load",
+        json!({ "path": module.to_str().expect("utf8") }),
+    );
+    assert_eq!(loaded["isError"], false, "{loaded}");
+    assert_eq!(loaded["structuredContent"]["failed"], json!([]));
+    std::fs::remove_file(&module).expect("remove module");
+
+    let collected = client.call_tool(
+        "capture_collect",
+        json!({ "decoders": ["uartcopy(line=0)"] }),
+    );
+    assert_eq!(collected["isError"], false, "{collected}");
+    assert_eq!(
+        collected["structuredContent"]["decoders"][0]["label"],
+        "uartcopy"
+    );
+
+    // New workspaces load the module from memory, its file gone.
+    let dsl = demo_protocol_dsl();
+    let opened = client.call_tool(
+        "capture_open",
+        json!({ "path": dsl.to_str().expect("utf8") }),
+    );
+    assert_eq!(opened["isError"], false, "{opened}");
+    let shown = client.call_tool("catalog_show", json!({ "protocol": "uartcopy" }));
+    assert_eq!(shown["isError"], false, "{shown}");
+}
+
+#[test]
+fn mcp_measures_waves_searches_and_saves_like_the_cli() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    // An .hsync file carrying a view session.
+    let dsl = demo_protocol_dsl();
+    let source = temp_path("with-session.hsync");
+    let session = json!({ "cursors": [{ "at": 1234 }], "note": "keep me" });
+    let mut workspace = hsync_session::Workspace::new();
+    let opened = workspace.open_file(&dsl).expect("opens the demo capture");
+    workspace
+        .save(opened.id, &source, session.clone())
+        .expect("saves an .hsync file with a session");
+    let _ = client.call_tool(
+        "capture_open",
+        json!({ "path": source.to_str().expect("utf8") }),
+    );
+
+    let pulse = client.call_tool(
+        "capture_measure",
+        json!({ "mode": "pulse", "channel": "0", "at": "@0" }),
+    );
+    let pulse = &pulse["structuredContent"];
+    assert_eq!(pulse["startIsEdge"], false);
+    assert_eq!(pulse["truncated"], true);
+    assert_eq!(pulse["periodSamples"], Value::Null);
+    assert_eq!(pulse["frequencyHz"], Value::Null);
+
+    let wave = client.call_tool(
+        "capture_wave",
+        json!({ "channels": "0", "from": "@0", "to": "@10", "width": 80 }),
+    );
+    assert_eq!(wave["structuredContent"]["width"], 10);
+    assert_eq!(
+        wave["structuredContent"]["channels"][0]["waveform"]
+            .as_str()
+            .expect("waveform")
+            .chars()
+            .count(),
+        10
+    );
+
+    let search = client.call_tool("capture_search", json!({ "pattern": "D40=R" }));
+    assert_eq!(error_of(&search)["code"], "error.session.unknownChannel");
+
+    let saved = temp_path("saved.hsync");
+    let result = client.call_tool(
+        "capture_save",
+        json!({ "outPath": saved.to_str().expect("utf8") }),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let mut check = hsync_session::Workspace::new();
+    let back = check.open_file(&saved).expect("reopens the saved file");
+    assert_eq!(back.session, Some(session));
+    let _ = std::fs::remove_file(&source);
+    let _ = std::fs::remove_file(&saved);
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_exec_gets_an_empty_stdin_and_its_grace() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+    // `cat` would read the JSON-RPC stream if it inherited stdin; `sleep 3` outlasts the
+    // capture but not execGrace.
+    let captured = client.call_tool(
+        "capture",
+        with(
+            counter_capture(),
+            json!({ "exec": "cat; sleep 3; echo done", "execGrace": "10s" }),
+        ),
+    );
+    assert_eq!(captured["isError"], false, "{captured}");
+    let exec = &captured["structuredContent"]["exec"];
+    assert_eq!(exec["success"], true, "{exec}");
+    assert_eq!(exec["stdout"].as_str().expect("stdout").trim(), "done");
+    assert!(client.request("ping", json!({}))["result"].is_object());
 }
 
 #[test]

@@ -28,6 +28,7 @@ Always pass `--json` when parsing fields programmatically; `hsync-cli` returns s
     --rate 25MHz --duration 100ms --trigger CS=F --trigger-timeout 5s \
     --exec "python trigger_dut.py" -o /tmp/cap.hsync --json
   ```
+  A stimulus still running when the capture ends gets `--exec-grace` (default `10s`) before it is killed; raise it for slow flashing or reset scripts.
 - **Always save `.hsync` (`-o`)** so you can run multiple analysis queries against the saved capture without re-capturing, and so a human engineer can open the exact same capture (with channel names and attached decoders) in the HSync desktop app.
 - **Handling exit code 3 (`cli.triggerTimeout`)**: do not blindly retry in a loop. Re-run with `--fallback-instant` to inspect whether lines are stuck high/low, wrong polarity, or floating.
 
@@ -69,6 +70,7 @@ When decoding shows framing errors, NACKs, wrong CPOL/CPHA, or glitches, inspect
 - Visual phase check: `hsync-cli wave /tmp/cap.hsync --channels 0-3 --from t-20us --to t+100us --width 80`
 - Exact edge table: `hsync-cli transitions /tmp/cap.hsync --channels 0-3 --from t-20us --to t+100us --limit 60 --json`
 - Glitch scan: `hsync-cli measure /tmp/cap.hsync --glitches D0 --max-width 200ns --json`
+- Pulse width and period: `hsync-cli measure /tmp/cap.hsync --pulse CLK@t+10us --json`; when the result says `truncated`, the capture cut the pulse off, so do not read its width (or a missing period) as the signal's.
 - Setup/hold or latency: `hsync-cli measure /tmp/cap.hsync --delta CS:fall..CLK:rise --json`
 
 ## 4. Closed-Loop Verification (`diff`, `assert` & Live Protocol Stop)
@@ -101,4 +103,6 @@ When connected via MCP (`hsync-cli mcp`), prefer the stateful workflow:
 
 - Call `device_open` once at the start of debugging so firmware/bitstreams stay resident across captures, and `device_close` when finished to release the USB interface.
 - For complex DUT stimulation (flashing firmware, resetting via OpenOCD, sending serial commands), use two-phase `capture_arm` → stimulate DUT → `capture_collect` instead of stuffing everything into a shell command.
-- Keep captures in memory (`captureId`) while running `capture_inspect`, `decode_set`, `decode_summary`, `decode_query`, `capture_wave`, `capture_measure`, `capture_diff`, and `capture_assert`; call `capture_save` to persist `.hsync` artifacts for human review and `capture_close` to free RAM when done.
+- Keep captures in memory (`captureId`) while running `capture_inspect`, `decode_set`, `decode_summary`, `decode_query`, `capture_wave`, `capture_measure`, `capture_diff`, and `capture_assert`; call `capture_save` to persist `.hsync` artifacts for human review and `capture_close` to free RAM when done. `maxMemory` counts every capture the session holds, so close the ones you no longer need.
+- Pass arguments with the types the tool schema declares (sizes, rates and durations are strings such as `"4096"`, `"1MHz"`, `"10ms"`); unknown or mistyped parameters are rejected.
+- `capture_collect` counts `triggerTimeout` and `timeout` from the collect call, so stimulate the DUT for as long as needed after `capture_arm`. If saving to `outPath` fails, the capture stays in memory under the `captureId` the error names.
