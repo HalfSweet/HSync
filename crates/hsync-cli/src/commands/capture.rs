@@ -40,6 +40,8 @@ use crate::units::{
 const DEFAULT_MAX_MEMORY: u64 = 512 * 1024 * 1024;
 const DEFAULT_TRIGGER_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a capture may take to end after it was told to stop before the CLI gives up on it.
+const STOP_GRACE: Duration = Duration::from_secs(10);
 const EXEC_OUTPUT_CAP: usize = 4096;
 
 pub const FLAGS: &[&str] = &[
@@ -377,7 +379,12 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     };
     let mut trigger_timed_out = false;
     let mut total_timed_out = false;
-    let mut stop_sent = false;
+    let deadlines = CaptureDeadlines {
+        trigger: has_trigger.then_some(trigger_timeout),
+        total: total_timeout,
+        stop_grace: STOP_GRACE,
+    };
+    let mut stopped_at: Option<Duration> = None;
 
     loop {
         match rx.recv_timeout(Duration::from_millis(25)) {
@@ -398,14 +405,24 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }
         let elapsed = started.elapsed();
-        if !stop_sent && latest.phase == LivePhase::Waiting && elapsed >= trigger_timeout {
-            trigger_timed_out = true;
-            stop_sent = true;
-            instrument.stop();
-        } else if !stop_sent && elapsed >= total_timeout {
-            total_timed_out = true;
-            stop_sent = true;
-            instrument.stop();
+        match deadlines.check(trigger_fired(&latest), elapsed, stopped_at) {
+            DeadlineAction::Wait => {}
+            DeadlineAction::StopTrigger => {
+                trigger_timed_out = true;
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::StopTotal => {
+                total_timed_out = true;
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::GiveUp => {
+                if let Some(handle) = exec_handle {
+                    let _ = handle.finish(true, Duration::ZERO);
+                }
+                return Err(stop_timeout_error(STOP_GRACE));
+            }
         }
     }
 
@@ -1099,6 +1116,79 @@ fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channels: u
     raw.saturating_add(raw / 10)
 }
 
+/// What the capture loop must do next, as decided by [`CaptureDeadlines::check`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeadlineAction {
+    /// Keep waiting for the capture.
+    Wait,
+    /// The trigger did not fire in time: stop the capture.
+    StopTrigger,
+    /// The capture ran past the total timeout: stop it.
+    StopTotal,
+    /// The capture did not end within the grace period after being stopped.
+    GiveUp,
+}
+
+/// Wall-clock limits of a running capture: how long the trigger may take to fire, how long the
+/// whole capture may take, and how long the device may take to end once stopped.
+#[derive(Debug, Clone, Copy)]
+struct CaptureDeadlines {
+    /// Trigger timeout; `None` for an instant capture.
+    trigger: Option<Duration>,
+    total: Duration,
+    stop_grace: Duration,
+}
+
+impl CaptureDeadlines {
+    /// Decides the next step from whether the trigger has fired (see [`trigger_fired`]), the
+    /// time since the capture started and, once stop has been sent, the time it was sent.
+    fn check(
+        &self,
+        fired: bool,
+        elapsed: Duration,
+        stopped_at: Option<Duration>,
+    ) -> DeadlineAction {
+        if let Some(at) = stopped_at {
+            return if elapsed.saturating_sub(at) >= self.stop_grace {
+                DeadlineAction::GiveUp
+            } else {
+                DeadlineAction::Wait
+            };
+        }
+        if let Some(trigger) = self.trigger
+            && !fired
+            && elapsed >= trigger
+        {
+            return DeadlineAction::StopTrigger;
+        }
+        if elapsed >= self.total {
+            return DeadlineAction::StopTotal;
+        }
+        DeadlineAction::Wait
+    }
+}
+
+/// Whether the trigger has fired. In buffer mode, DSLogic and ATK-Logic stay `Waiting` until
+/// the filled buffer uploads, but report the trigger earlier through `hardware_triggered`.
+fn trigger_fired(status: &LiveStatus) -> bool {
+    status.phase != LivePhase::Waiting
+        || status.hardware_triggered
+        || status.trigger_sample.is_some()
+}
+
+/// The error returned when a stopped capture never ends.
+fn stop_timeout_error(grace: Duration) -> CliError {
+    CliError::runtime(
+        "cli.captureTimeout",
+        format!(
+            "capture did not end within {} ms after it was stopped",
+            grace.as_millis()
+        ),
+        true,
+        Some("Unplug the logic analyzer, plug it back in, and retry.".into()),
+    )
+}
+
 /// Killable background handle for `--exec` DUT stimulus commands so timeouts never hang.
 pub struct ExecHandle {
     kill_flag: Arc<AtomicBool>,
@@ -1287,20 +1377,38 @@ fn take_fallback_snapshot(
             return Err(err.into());
         }
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let snapshot_started = Instant::now();
+    let deadlines = CaptureDeadlines {
+        trigger: None,
+        total: Duration::from_secs(5),
+        stop_grace: STOP_GRACE,
+    };
+    let mut stopped_at: Option<Duration> = None;
+    let mut gave_up = false;
     loop {
-        if Instant::now() >= deadline {
-            instrument.stop();
-        }
         match rx.recv_timeout(Duration::from_millis(25)) {
             Ok(status) if status.phase == LivePhase::Ended => break,
-            Ok(_) => {}
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Ok(_) | Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+        let elapsed = snapshot_started.elapsed();
+        match deadlines.check(true, elapsed, stopped_at) {
+            DeadlineAction::Wait => {}
+            DeadlineAction::StopTrigger | DeadlineAction::StopTotal => {
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::GiveUp => {
+                gave_up = true;
+                break;
+            }
         }
     }
     if let Some(orig) = original_limit {
         let _ = instrument.set_option(OptionKey::SampleLimit, &OptionValue::Integer(orig));
+    }
+    if gave_up {
+        return Err(stop_timeout_error(STOP_GRACE));
     }
     for (&ch, name) in channel_names {
         let _ = workspace.rename_channel(summary.id, ch, name);
