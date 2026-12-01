@@ -37,16 +37,16 @@ use crate::units::{
 };
 
 /// Default memory guardrail (512 MiB) so an agent cannot accidentally allocate gigabytes.
-const DEFAULT_MAX_MEMORY: u64 = 512 * 1024 * 1024;
-const DEFAULT_TRIGGER_TIMEOUT: Duration = Duration::from_secs(10);
+pub const DEFAULT_MAX_MEMORY: u64 = 512 * 1024 * 1024;
+pub const DEFAULT_TRIGGER_TIMEOUT: Duration = Duration::from_secs(10);
 /// Floor of the default `--timeout`.
-const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
+pub const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Fixed allowance of the default `--timeout` for arming, upload and saving.
 const TOTAL_TIMEOUT_MARGIN: Duration = Duration::from_secs(10);
 /// How long a capture may take to end after it was told to stop before the CLI gives up on it.
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// How long `--exec` may keep running after a capture ends before it is killed.
-const DEFAULT_EXEC_GRACE: Duration = Duration::from_secs(10);
+pub const DEFAULT_EXEC_GRACE: Duration = Duration::from_secs(10);
 const EXEC_OUTPUT_CAP: usize = 4096;
 /// How long `--exec` output readers may keep draining after the command has exited.
 const EXEC_DRAIN: Duration = Duration::from_millis(500);
@@ -89,6 +89,7 @@ hsync-cli capture [options]
                                 length x1.5 + trigger timeout + 10s, at least 60s)
       --fallback-instant        On trigger timeout, take a short instant snapshot to inspect idle levels
       --exec <command>          Arm-then-act: run shell command once capture is armed/started
+                                (its stdin is empty)
       --exec-grace <time>       How long --exec may keep running after the capture ends before
                                 it is killed (default 10s)
 
@@ -127,12 +128,25 @@ struct DryRunReport {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecResult {
-    command: String,
-    exit_code: Option<i32>,
-    success: bool,
-    stdout: String,
-    stderr: String,
-    truncated: bool,
+    pub command: String,
+    pub exit_code: Option<i32>,
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+}
+
+/// Declarative device configuration parameters shared by the CLI and MCP server.
+#[derive(Debug, Default, Clone)]
+pub struct DeviceConfigInput {
+    pub mode: Option<String>,
+    pub analog: Option<String>,
+    pub channels: Option<String>,
+    pub rate: Option<String>,
+    pub samples: Option<String>,
+    pub duration: Option<String>,
+    pub threshold: Option<String>,
+    pub options: Vec<(String, String)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -358,6 +372,11 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         return Ok(());
     }
 
+    // A capture that cannot be saved would be lost after it was taken: check first.
+    if let Some(out_path) = args.value("out") {
+        check_output_path(Path::new(out_path))?;
+    }
+
     let request = CaptureRequest {
         triggers,
         trigger_position: trigger_pos.min(state.trigger.max_position),
@@ -380,9 +399,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let summary = instrument.start(&mut workspace, request, sink)?;
     let capture_id = summary.id;
 
-    let exec_cmd = args.value("exec").map(str::to_owned);
-    let mut exec_handle: Option<ExecHandle> = None;
-    let mut latest = LiveStatus {
+    let initial = LiveStatus {
         capture_id,
         phase: if has_trigger {
             LivePhase::Waiting
@@ -399,57 +416,25 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         end: None,
         error: None,
     };
-    let mut trigger_timed_out = false;
-    let mut total_timed_out = false;
-    let deadlines = CaptureDeadlines {
-        trigger: has_trigger.then_some(trigger_timeout),
-        total: total_timeout,
-        stop_grace: STOP_GRACE,
-    };
-    let mut stopped_at: Option<Duration> = None;
-
-    loop {
-        match rx.recv_timeout(Duration::from_millis(25)) {
-            Ok(status) => {
-                latest = status;
-                // Spawn `--exec` stimulus as soon as hardware is armed (Waiting) or capturing.
-                if exec_handle.is_none()
-                    && let Some(cmd) = exec_cmd.clone()
-                    && matches!(latest.phase, LivePhase::Waiting | LivePhase::Capturing)
-                {
-                    exec_handle = Some(spawn_exec(cmd));
-                }
-                if latest.phase == LivePhase::Ended {
-                    break;
-                }
-            }
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
-        }
-        let elapsed = started.elapsed();
-        match deadlines.check(trigger_fired(&latest), elapsed, stopped_at) {
-            DeadlineAction::Wait => {}
-            DeadlineAction::StopTrigger => {
-                trigger_timed_out = true;
-                stopped_at = Some(elapsed);
-                instrument.stop();
-            }
-            DeadlineAction::StopTotal => {
-                total_timed_out = true;
-                stopped_at = Some(elapsed);
-                instrument.stop();
-            }
-            DeadlineAction::GiveUp => {
-                if let Some(handle) = exec_handle {
-                    let _ = handle.finish(true, Duration::ZERO);
-                }
-                return Err(stop_timeout_error(STOP_GRACE));
-            }
-        }
-    }
-
-    let exec_result =
-        exec_handle.and_then(|h| h.finish(trigger_timed_out || total_timed_out, exec_grace));
+    let CaptureRun {
+        latest,
+        trigger_timed_out,
+        total_timed_out,
+        exec: exec_result,
+        ..
+    } = drive_capture(
+        &instrument,
+        &rx,
+        initial,
+        CaptureLoop {
+            started,
+            trigger_timeout: has_trigger.then_some(trigger_timeout),
+            total_timeout,
+            exec: args.value("exec").map(str::to_owned),
+            exec_grace,
+            cancelled: &|| false,
+        },
+    )?;
 
     if trigger_timed_out {
         let timeout_ms = trigger_timeout.as_millis() as u64;
@@ -685,27 +670,60 @@ fn parse_name_bindings(raw_names: &[&str]) -> Result<BTreeMap<ChannelIndex, Stri
 
 fn apply_declarative_config(
     instrument: &mut Instrument,
-    mut state: DeviceState,
+    state: DeviceState,
     args: &Args,
     names: &BTreeMap<ChannelIndex, String>,
 ) -> Result<DeviceState, CliError> {
-    let raw_options = parse_raw_options(&args.values("option"))?;
+    let mut options = Vec::new();
+    for raw in args.values("option") {
+        let (k, v) = raw.split_once('=').ok_or_else(|| {
+            CliError::usage(format!("invalid --option '{raw}': expected key=value"))
+        })?;
+        options.push((k.trim().to_owned(), v.trim().to_owned()));
+    }
+    configure_device(
+        instrument,
+        state,
+        &DeviceConfigInput {
+            mode: args.value("mode").map(str::to_owned),
+            analog: args.value("analog").map(str::to_owned),
+            channels: args.value("channels").map(str::to_owned),
+            rate: args.value("rate").map(str::to_owned),
+            samples: args.value("samples").map(str::to_owned),
+            duration: args.value("duration").map(str::to_owned),
+            threshold: args.value("threshold").map(str::to_owned),
+            options,
+        },
+        names,
+    )
+}
+
+/// Applies declarative hardware/demo settings in dependency order (mode -> early options ->
+/// analog -> channels & rate tiers -> sample rate -> extra options -> sample limit -> threshold).
+pub fn configure_device(
+    instrument: &mut Instrument,
+    mut state: DeviceState,
+    input: &DeviceConfigInput,
+    names: &BTreeMap<ChannelIndex, String>,
+) -> Result<DeviceState, CliError> {
+    let mut raw_options = Vec::with_capacity(input.options.len());
+    for (k, v) in &input.options {
+        raw_options.push((parse_option_key(k)?, v.clone()));
+    }
     let raw_sets = |key: OptionKey| raw_options.iter().any(|(k, _)| *k == key);
-    if raw_sets(OptionKey::Samplerate) && args.value("rate").is_some() {
+    if raw_sets(OptionKey::Samplerate) && input.rate.is_some() {
         return Err(CliError::usage(
             "specify the sample rate once: either --rate or --option samplerate",
         ));
     }
-    if raw_sets(OptionKey::SampleLimit)
-        && (args.value("samples").is_some() || args.value("duration").is_some())
-    {
+    if raw_sets(OptionKey::SampleLimit) && (input.samples.is_some() || input.duration.is_some()) {
         return Err(CliError::usage(
             "specify the sample count once: either --samples/--duration or --option samples",
         ));
     }
 
     // 1. Operation mode first (changes available rate tiers, depth, and triggers).
-    if let Some(mode) = args.value("mode") {
+    if let Some(mode) = input.mode.as_deref() {
         state = set_choice_option(instrument, &state, OptionKey::OperationMode, mode)?;
     }
 
@@ -720,7 +738,7 @@ fn apply_declarative_config(
     }
 
     // 3. Analog inputs (e.g. SLogic32U3 ADC modules).
-    if let Some(analog_raw) = args.value("analog") {
+    if let Some(analog_raw) = input.analog.as_deref() {
         let requested = parse_analog_list(analog_raw)?;
         for input in state.analog_inputs.clone() {
             let want = requested.contains(&input.index);
@@ -731,11 +749,11 @@ fn apply_declarative_config(
     }
 
     // 4. Channels + Rate tier resolution.
-    let requested_channels = match args.value("channels") {
+    let requested_channels = match input.channels.as_deref() {
         Some(raw) => Some(parse_channel_list(raw, names)?),
         None => None,
     };
-    let requested_rate = match args.value("rate") {
+    let requested_rate = match input.rate.as_deref() {
         Some(raw) => Some(parse_frequency_hz(raw)?),
         None => None,
     };
@@ -838,9 +856,9 @@ fn apply_declarative_config(
 
     // 7. Sample limit from --samples or --duration.
     let effective_rate = current_integer_option(&state, OptionKey::Samplerate).unwrap_or(0);
-    let requested_samples = if let Some(raw) = args.value("samples") {
+    let requested_samples = if let Some(raw) = input.samples.as_deref() {
         Some(parse_count(raw)?)
-    } else if let Some(raw) = args.value("duration") {
+    } else if let Some(raw) = input.duration.as_deref() {
         if effective_rate == 0 {
             return Err(CliError::usage(
                 "--duration requires a non-zero sample rate; pass --samples instead",
@@ -862,7 +880,7 @@ fn apply_declarative_config(
     }
 
     // 8. Threshold voltage.
-    if let Some(raw) = args.value("threshold") {
+    if let Some(raw) = input.threshold.as_deref() {
         let volts: f64 = raw
             .trim()
             .trim_end_matches(['v', 'V'])
@@ -916,7 +934,7 @@ fn apply_declarative_config(
     Ok(state)
 }
 
-fn align_sample_limit(state: &DeviceState, samples: u64) -> u64 {
+pub fn align_sample_limit(state: &DeviceState, samples: u64) -> u64 {
     if let Some(opt) = state
         .options
         .iter()
@@ -997,18 +1015,6 @@ fn parse_analog_list(raw: &str) -> Result<Vec<ChannelIndex>, CliError> {
         if !out.contains(&full) {
             out.push(full);
         }
-    }
-    Ok(out)
-}
-
-fn parse_raw_options(raw_list: &[&str]) -> Result<Vec<(OptionKey, String)>, CliError> {
-    let mut out = Vec::new();
-    for raw in raw_list {
-        let (k, v) = raw.split_once('=').ok_or_else(|| {
-            CliError::usage(format!("invalid --option '{raw}': expected key=value"))
-        })?;
-        let key = parse_option_key(k.trim())?;
-        out.push((key, v.trim().to_owned()));
     }
     Ok(out)
 }
@@ -1127,7 +1133,7 @@ fn set_parsed_option(
     instrument.set_option(key, &val).map_err(Into::into)
 }
 
-fn current_integer_option(state: &DeviceState, key: OptionKey) -> Option<u64> {
+pub fn current_integer_option(state: &DeviceState, key: OptionKey) -> Option<u64> {
     state
         .options
         .iter()
@@ -1135,7 +1141,7 @@ fn current_integer_option(state: &DeviceState, key: OptionKey) -> Option<u64> {
         .and_then(|o| o.value.as_integer())
 }
 
-fn current_choice_option(state: &DeviceState, key: OptionKey) -> Option<String> {
+pub fn current_choice_option(state: &DeviceState, key: OptionKey) -> Option<String> {
     state
         .options
         .iter()
@@ -1143,7 +1149,7 @@ fn current_choice_option(state: &DeviceState, key: OptionKey) -> Option<String> 
         .and_then(|o| o.value.as_choice().map(str::to_owned))
 }
 
-fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channels: usize) -> u64 {
+pub fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channels: usize) -> u64 {
     let logic_bytes = samples.div_ceil(8).saturating_mul(logic_channels as u64);
     let analog_bytes = samples
         .saturating_mul(2)
@@ -1156,7 +1162,7 @@ fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channels: u
 /// The `--timeout` used when none is given: the requested capture length plus half again, the
 /// trigger timeout when a trigger is armed and a fixed margin, but never less than 60 s, so a
 /// long `--duration` is not cut off by the default.
-fn default_total_timeout(
+pub fn default_total_timeout(
     sample_limit: u64,
     samplerate: u64,
     trigger_wait: Option<Duration>,
@@ -1247,6 +1253,125 @@ fn stop_timeout_error(grace: Duration) -> CliError {
     )
 }
 
+/// What [`drive_capture`] needs besides the instrument and the capture's status channel.
+pub struct CaptureLoop<'a> {
+    /// The instant the trigger and total timeouts are counted from.
+    pub started: Instant,
+    /// How long the trigger may take to fire; `None` for an instant capture.
+    pub trigger_timeout: Option<Duration>,
+    /// How long the whole capture may take before it is stopped.
+    pub total_timeout: Duration,
+    /// `--exec` stimulus started once the hardware is armed or capturing.
+    pub exec: Option<String>,
+    /// How long the stimulus may keep running after the capture ends.
+    pub exec_grace: Duration,
+    /// Polled while the capture runs; once it returns true the capture is stopped.
+    pub cancelled: &'a dyn Fn() -> bool,
+}
+
+/// How [`drive_capture`] left a capture.
+pub struct CaptureRun {
+    /// The last status the capture reported.
+    pub latest: LiveStatus,
+    /// The trigger did not fire in time, so the capture was stopped.
+    pub trigger_timed_out: bool,
+    /// The capture ran past the total timeout, so it was stopped.
+    pub total_timed_out: bool,
+    /// [`CaptureLoop::cancelled`] asked for the capture to stop.
+    pub cancelled: bool,
+    /// What the `--exec` stimulus did, if one ran.
+    pub exec: Option<ExecResult>,
+}
+
+/// Follows a started capture through `rx` until it ends, applying the trigger timeout (only
+/// until the trigger has fired, see [`trigger_fired`]), the total timeout and cancellation.
+/// Statuses queued while nobody was reading (as after `capture_arm`) are read before any
+/// timeout is checked. Once stopped, the capture gets [`STOP_GRACE`] to end before this gives
+/// up with `cli.captureTimeout`.
+pub fn drive_capture(
+    instrument: &Instrument,
+    rx: &crossbeam_channel::Receiver<LiveStatus>,
+    mut latest: LiveStatus,
+    opts: CaptureLoop<'_>,
+) -> Result<CaptureRun, CliError> {
+    let deadlines = CaptureDeadlines {
+        trigger: opts.trigger_timeout,
+        total: opts.total_timeout,
+        stop_grace: STOP_GRACE,
+    };
+    let mut exec_cmd = opts.exec;
+    let mut exec_handle: Option<ExecHandle> = None;
+    let mut trigger_timed_out = false;
+    let mut total_timed_out = false;
+    let mut cancelled = false;
+    let mut stopped_at: Option<Duration> = None;
+
+    'capture: while latest.phase != LivePhase::Ended {
+        match rx.recv_timeout(Duration::from_millis(25)) {
+            Ok(first) => {
+                // Read everything queued before judging the deadlines: a capture collected late
+                // may have fired its trigger, or ended, long ago.
+                let mut next = Some(first);
+                while let Some(status) = next {
+                    // Start the `--exec` stimulus as soon as the hardware is armed or capturing.
+                    if exec_handle.is_none()
+                        && matches!(status.phase, LivePhase::Waiting | LivePhase::Capturing)
+                        && let Some(cmd) = exec_cmd.take()
+                    {
+                        exec_handle = Some(spawn_exec(cmd));
+                    }
+                    latest = status;
+                    if latest.phase == LivePhase::Ended {
+                        break 'capture;
+                    }
+                    next = rx.try_recv().ok();
+                }
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+        let elapsed = opts.started.elapsed();
+        if stopped_at.is_none() && (opts.cancelled)() {
+            cancelled = true;
+            stopped_at = Some(elapsed);
+            instrument.stop();
+        }
+        match deadlines.check(trigger_fired(&latest), elapsed, stopped_at) {
+            DeadlineAction::Wait => {}
+            DeadlineAction::StopTrigger => {
+                trigger_timed_out = true;
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::StopTotal => {
+                total_timed_out = true;
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::GiveUp => {
+                if let Some(handle) = exec_handle {
+                    let _ = handle.finish(true, Duration::ZERO);
+                }
+                return Err(stop_timeout_error(STOP_GRACE));
+            }
+        }
+    }
+
+    let exec = exec_handle.and_then(|h| {
+        h.finish(
+            trigger_timed_out || total_timed_out || cancelled,
+            opts.exec_grace,
+        )
+    });
+    Ok(CaptureRun {
+        latest,
+        trigger_timed_out,
+        total_timed_out,
+        cancelled,
+        exec,
+    })
+}
+
 /// Killable background handle for `--exec` DUT stimulus commands so timeouts never hang.
 pub struct ExecHandle {
     kill_flag: Arc<AtomicBool>,
@@ -1304,12 +1429,15 @@ fn parse_threshold_choice_volts(id: &str) -> Option<f64> {
     lower.trim_end_matches('v').parse::<f64>().ok()
 }
 
-fn spawn_exec(command: String) -> ExecHandle {
+pub fn spawn_exec(command: String) -> ExecHandle {
     let kill_flag = Arc::new(AtomicBool::new(false));
     let flag_bg = Arc::clone(&kill_flag);
     let thread = std::thread::spawn(move || {
         let mut cmd = shell_command(&command);
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Under `hsync-cli mcp`, stdin is the JSON-RPC stream: the command must not read it.
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let mut child = match cmd.spawn() {
             Ok(child) => child,
             Err(err) => {
@@ -1412,7 +1540,7 @@ fn truncate_utf8(bytes: &[u8], cap: usize) -> (String, bool) {
     }
 }
 
-fn take_fallback_snapshot(
+pub fn take_fallback_snapshot(
     instrument: &mut Instrument,
     workspace: &mut Workspace,
     state: &DeviceState,
@@ -1501,6 +1629,47 @@ fn take_fallback_snapshot(
     ))
 }
 
+/// The export format a capture saved to `path` gets, from its extension (`.hsync` when none).
+pub fn export_kind_for_path(path: &Path) -> Result<ExportKind, CliError> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_lowercase);
+    match ext.as_deref() {
+        Some("hsync") | None => Ok(ExportKind::Hsync),
+        Some("dsl") => Ok(ExportKind::Dsl),
+        Some("csv") => Ok(ExportKind::Csv),
+        Some("vcd") => Ok(ExportKind::Vcd),
+        Some("fst") => Ok(ExportKind::Fst),
+        Some("sr") => Ok(ExportKind::Sigrok),
+        Some("bin") => Ok(ExportKind::Binary),
+        Some(other) => Err(CliError::usage(format!(
+            "unsupported output format '.{other}' (expected .hsync, .dsl, .csv, .vcd, .fst, .sr, .bin)"
+        ))),
+    }
+}
+
+/// Checks, before anything is captured, that a capture can be saved to `path`: a known
+/// extension and an existing folder.
+pub fn check_output_path(path: &Path) -> Result<(), CliError> {
+    export_kind_for_path(path)?;
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+        && !dir.is_dir()
+    {
+        return Err(CliError::config(
+            "cli.outputDirMissing",
+            format!(
+                "cannot save to '{}': folder '{}' does not exist",
+                path.display(),
+                dir.display()
+            ),
+            Some("Create the folder first or choose another output path.".into()),
+        ));
+    }
+    Ok(())
+}
+
 /// Saves or exports capture `capture_id` based on the destination file extension.
 pub fn save_or_export_capture(
     workspace: &mut Workspace,
@@ -1508,24 +1677,7 @@ pub fn save_or_export_capture(
     path: &Path,
     every_sample: bool,
 ) -> Result<(), CliError> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_lowercase);
-    let kind = match ext.as_deref() {
-        Some("hsync") | None => ExportKind::Hsync,
-        Some("dsl") => ExportKind::Dsl,
-        Some("csv") => ExportKind::Csv,
-        Some("vcd") => ExportKind::Vcd,
-        Some("fst") => ExportKind::Fst,
-        Some("sr") => ExportKind::Sigrok,
-        Some("bin") => ExportKind::Binary,
-        Some(other) => {
-            return Err(CliError::usage(format!(
-                "unsupported output format '.{other}' (expected .hsync, .dsl, .csv, .vcd, .fst, .sr, .bin)"
-            )));
-        }
-    };
+    let kind = export_kind_for_path(path)?;
     if kind == ExportKind::Hsync {
         workspace.save(capture_id, path, serde_json::json!({}))?;
     } else {
@@ -1637,6 +1789,112 @@ mod tests {
         );
         assert_eq!(default_total_timeout(u64::MAX, 0, None), secs(60));
         assert_eq!(default_total_timeout(u64::MAX, 1, None), Duration::MAX);
+    }
+
+    fn idle_instrument() -> Instrument {
+        Instrument::new(hsync_driver::DeviceManager::new(Vec::new()))
+    }
+
+    #[test]
+    fn statuses_queued_before_collect_are_read_before_any_timeout() {
+        // capture_collect 20 s after arming: the first queued status is the old Waiting one,
+        // but the trigger fired and the capture ended since.
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(waiting()).expect("send");
+        tx.send(LiveStatus {
+            phase: LivePhase::Capturing,
+            trigger_sample: Some(100),
+            ..waiting()
+        })
+        .expect("send");
+        tx.send(LiveStatus {
+            phase: LivePhase::Ended,
+            trigger_sample: Some(100),
+            end: Some(EndKind::Completed),
+            ..waiting()
+        })
+        .expect("send");
+        let started = Instant::now()
+            .checked_sub(Duration::from_secs(20))
+            .expect("20 s ago");
+        let run = drive_capture(
+            &idle_instrument(),
+            &rx,
+            waiting(),
+            CaptureLoop {
+                started,
+                trigger_timeout: Some(Duration::from_secs(10)),
+                total_timeout: Duration::from_secs(60),
+                exec: None,
+                exec_grace: Duration::ZERO,
+                cancelled: &|| false,
+            },
+        )
+        .expect("the capture ends");
+        assert!(!run.trigger_timed_out);
+        assert!(!run.total_timed_out);
+        assert_eq!(run.latest.phase, LivePhase::Ended);
+        assert_eq!(run.latest.trigger_sample, Some(100));
+    }
+
+    #[test]
+    fn a_cancelled_capture_is_stopped_and_reported_as_cancelled() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let ender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = tx.send(LiveStatus {
+                phase: LivePhase::Ended,
+                end: Some(EndKind::Stopped),
+                ..waiting()
+            });
+        });
+        let run = drive_capture(
+            &idle_instrument(),
+            &rx,
+            waiting(),
+            CaptureLoop {
+                started: Instant::now(),
+                trigger_timeout: Some(Duration::from_secs(10)),
+                total_timeout: Duration::from_secs(60),
+                exec: None,
+                exec_grace: Duration::ZERO,
+                cancelled: &|| true,
+            },
+        )
+        .expect("the stopped capture ends");
+        ender.join().expect("sender thread");
+        assert!(run.cancelled);
+        assert!(!run.trigger_timed_out);
+        assert_eq!(run.latest.end, Some(EndKind::Stopped));
+    }
+
+    #[test]
+    fn output_paths_are_checked_before_capturing() {
+        assert!(check_output_path(Path::new("run.hsync")).is_ok());
+        assert!(check_output_path(Path::new("run")).is_ok());
+        assert!(check_output_path(&std::env::temp_dir().join("run.vcd")).is_ok());
+        assert_eq!(
+            check_output_path(Path::new("run.txt"))
+                .expect_err("unknown extension")
+                .code(),
+            "cli.usage"
+        );
+        assert_eq!(
+            check_output_path(Path::new("/nonexistent-hsync-dir/run.hsync"))
+                .expect_err("missing folder")
+                .code(),
+            "cli.outputDirMissing"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_reads_an_empty_stdin() {
+        let result = spawn_exec("cat; echo end".into())
+            .finish(false, Duration::from_secs(10))
+            .expect("exec result");
+        assert!(result.success, "{result:?}");
+        assert_eq!(result.stdout.trim(), "end");
     }
 
     #[cfg(unix)]

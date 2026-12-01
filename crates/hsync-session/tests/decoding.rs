@@ -3,13 +3,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use hsync_demo::DemoDriver;
-use hsync_driver::{CapturePreset, DeviceManager};
+use hsync_driver::{CapturePreset, DeviceManager, OptionKey, OptionValue};
 use hsync_session::{
-    CaptureRequest, DecodeState, EventSink, Instrument, LaneBlock, SessionEvent, Workspace,
+    CaptureRequest, DecodeState, EventSink, Instrument, LaneBlock, SessionError, SessionEvent,
+    Workspace,
 };
 use serde_json::{Value, json};
 
@@ -615,4 +616,66 @@ fn a_module_that_faults_stops_its_decoder_with_the_fault() {
         "{error:?}"
     );
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn a_module_loads_from_its_text_once_the_file_is_gone() {
+    let (mut workspace, events) = workspace();
+    let opened = workspace.open_demo(&demo_path()).expect("demo");
+    decoded(&events, opened.id, 4);
+    let json = std::fs::read_to_string(module_path("uart")).expect("module text");
+
+    let module = workspace
+        .load_module_json("/gone/uart.json", &json)
+        .expect("loads from text");
+    assert_eq!(module.name, "uart");
+    assert_eq!(module.path, "/gone/uart.json");
+    assert!(module.shadows);
+    assert_eq!(workspace.modules(), vec![module]);
+    // The demo's UART decoder decodes again, with the module.
+    decoded(&events, opened.id, 1);
+
+    let bad = workspace
+        .load_module_json("/gone/bad.json", "{}")
+        .expect_err("not a module");
+    assert!(
+        matches!(&bad, SessionError::Module { path, .. } if path == "/gone/bad.json"),
+        "{bad:?}"
+    );
+}
+
+#[test]
+fn a_decode_wait_gives_up_when_cancelled() {
+    let (mut workspace, events) = workspace();
+    let opened = workspace.open_demo(&demo_path()).expect("demo");
+    decoded(&events, opened.id, 4);
+    assert!(
+        workspace
+            .decoding(opened.id)
+            .expect("decoders")
+            .wait_unless(|| false)
+    );
+
+    // A capture still being taken (1 Mi samples at 1 kHz): its decoders cannot end yet.
+    let mut instrument = demo_instrument();
+    instrument
+        .set_option(OptionKey::Samplerate, &OptionValue::Integer(1_000))
+        .expect("rate");
+    instrument
+        .set_option(OptionKey::SampleLimit, &OptionValue::Integer(1 << 20))
+        .expect("limit");
+    let sink: EventSink = Arc::new(|_event: SessionEvent| {});
+    let summary = instrument
+        .start(&mut workspace, CaptureRequest::default(), sink)
+        .expect("start");
+    let decoding = workspace.decoding(summary.id).expect("decoders");
+    assert!(!decoding.statuses().is_empty(), "the decoders carry over");
+    let started = Instant::now();
+    let mut checks = 0;
+    assert!(!decoding.wait_unless(|| {
+        checks += 1;
+        checks > 3
+    }));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    instrument.stop();
 }

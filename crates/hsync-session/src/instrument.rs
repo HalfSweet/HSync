@@ -146,6 +146,9 @@ pub type EventSink = Arc<dyn Fn(SessionEvent) + Send + Sync>;
 struct OpenDevice {
     id: String,
     device: Box<dyn Device>,
+    /// The scan entry the device was opened from, to tell it from the same device plugged
+    /// back in (see [`Instrument::drop_if_gone`]).
+    candidate: Candidate,
 }
 
 struct Running {
@@ -178,6 +181,12 @@ fn driver_error(error: &DriverError) -> SessionError {
 fn now_ms() -> Option<i64> {
     let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     i64::try_from(elapsed.as_millis()).ok()
+}
+
+/// Whether two scan entries are the same USB connection: a device unplugged and plugged back
+/// into the same port keeps its id but enumerates anew. Devices off USB always match.
+fn same_usb_device(opened: &Candidate, now: &Candidate) -> bool {
+    opened.usb.as_ref().map(|usb| usb.id()) == now.usb.as_ref().map(|usb| usb.id())
 }
 
 impl Instrument {
@@ -224,19 +233,23 @@ impl Instrument {
             .cloned()
             .ok_or_else(|| SessionError::UnknownDevice(id.to_owned()))?;
         self.open = None;
-        let device = match self.manager.open(&candidate) {
+        let (device, candidate) = match self.manager.open(&candidate) {
             Err(DriverError::Restarting) => self.open_after_restart(id)?,
-            other => other.map_err(|error| driver_error(&error))?,
+            other => (other.map_err(|error| driver_error(&error))?, candidate),
         };
         log::info!("opened device {id}");
         self.open = Some(OpenDevice {
             id: id.to_owned(),
             device,
+            candidate,
         });
         self.state().ok_or(SessionError::NoDevice)
     }
 
-    fn open_after_restart(&mut self, id: &str) -> Result<Box<dyn Device>, SessionError> {
+    fn open_after_restart(
+        &mut self,
+        id: &str,
+    ) -> Result<(Box<dyn Device>, Candidate), SessionError> {
         let deadline = Instant::now() + RESTART_TIMEOUT;
         while Instant::now() < deadline {
             std::thread::sleep(RESTART_POLL);
@@ -248,6 +261,7 @@ impl Instrument {
                 return self
                     .manager
                     .open(&candidate)
+                    .map(|device| (device, candidate))
                     .map_err(|error| driver_error(&error));
             }
         }
@@ -263,12 +277,13 @@ impl Instrument {
         Ok(())
     }
 
-    /// Forgets the open device if a new scan no longer finds it; returns whether it did.
+    /// Forgets the open device if a new scan no longer finds it, or finds it plugged back in
+    /// under the same id (a USB location) since it was opened; returns whether it did.
     pub fn drop_if_gone(&mut self) -> bool {
-        let gone = self
-            .open
-            .as_ref()
-            .is_some_and(|open| self.candidate(&open.id).is_none());
+        let gone = self.open.as_ref().is_some_and(|open| {
+            self.candidate(&open.id)
+                .is_none_or(|now| !same_usb_device(&open.candidate, now))
+        });
         if gone && !self.is_capturing() {
             log::info!("the open device went away");
             self.open = None;

@@ -547,14 +547,25 @@ impl Workspace {
     /// captures whose decoders name it decode again with it.
     pub fn load_module(&mut self, path: &Path) -> Result<ModuleInfo, SessionError> {
         let shown = path.to_string_lossy().into_owned();
+        let json = std::fs::read_to_string(path).map_err(|error| SessionError::Module {
+            path: shown.clone(),
+            detail: error.to_string(),
+        })?;
+        self.load_module_json(&shown, &json)
+    }
+
+    /// Loads a decoder module from its IR `json`, read before from `path`, as
+    /// [`Self::load_module`] does from the file: a caller that keeps the text can load the
+    /// module again after the file has changed or gone.
+    pub fn load_module_json(&mut self, path: &str, json: &str) -> Result<ModuleInfo, SessionError> {
+        let shown = path.to_owned();
         let module = |detail: String| SessionError::Module {
             path: shown.clone(),
             detail,
         };
-        let json = std::fs::read_to_string(path).map_err(|error| module(error.to_string()))?;
         let loaded = self
             .catalog
-            .load_json(&json)
+            .load_json(json)
             .map_err(|error| module(error.to_string()))?;
         let info = ModuleInfo {
             name: loaded.name().to_owned(),

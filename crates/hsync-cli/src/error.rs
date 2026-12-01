@@ -204,6 +204,13 @@ impl CliError {
         self
     }
 
+    /// Replaces the recovery hint.
+    #[must_use]
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.details_mut().hint = Some(hint.into());
+        self
+    }
+
     /// Records `source` as the underlying cause (see [`std::error::Error::source`]).
     #[must_use]
     pub fn with_source(mut self, source: impl StdError + Send + Sync + 'static) -> Self {

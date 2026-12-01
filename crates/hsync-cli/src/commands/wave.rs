@@ -332,7 +332,7 @@ pub fn run_wave(args: &Args, json: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-fn render_bins(bins: &[u8]) -> String {
+pub fn render_bins(bins: &[u8]) -> String {
     let mut out = String::with_capacity(bins.len() * 3);
     for &b in bins {
         let ch = if b & cell::EMPTY != 0 {

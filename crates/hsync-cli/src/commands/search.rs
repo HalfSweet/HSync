@@ -352,7 +352,7 @@ fn search_decoded(
     Ok(())
 }
 
-fn parse_pattern(
+pub fn parse_pattern(
     raw: &str,
     names: &BTreeMap<ChannelIndex, String>,
 ) -> Result<Vec<PatternCondition>, CliError> {

@@ -270,6 +270,15 @@ impl Decoder {
         let _ = self.control.send(Signal::Cancel);
     }
 
+    /// Whether the decoding thread has ended — finished, failed or cancelled — so that
+    /// [`Decoder::join`] returns at once.
+    pub fn has_ended(&self) -> bool {
+        self.thread
+            .lock()
+            .as_ref()
+            .is_none_or(JoinHandle::is_finished)
+    }
+
     /// Waits for the thread to end, after [`Decoder::cancel`] or the end of the capture.
     pub fn join(&self) {
         let mut slot = self.thread.lock();

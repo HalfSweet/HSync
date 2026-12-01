@@ -26,22 +26,107 @@ hsync-cli catalog [list | show <protocol>] [options]
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CatalogSummaryItem {
-    name: String,
-    category: String,
-    inputs: Vec<String>,
-    outputs: Vec<String>,
-    summary: Option<String>,
-    custom: bool,
+pub struct CatalogSummaryItem {
+    pub name: String,
+    pub category: String,
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+    pub summary: Option<String>,
+    pub custom: bool,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CatalogShowOutput {
-    entry: CatalogEntry,
-    upstream_providers: Vec<String>,
-    stackable_downstream: Vec<String>,
-    example: String,
+pub struct CatalogShowOutput {
+    pub entry: CatalogEntry,
+    pub upstream_providers: Vec<String>,
+    pub stackable_downstream: Vec<String>,
+    pub example: String,
+}
+
+/// Filters `catalog` by optional category, substring search and input schema.
+pub fn filter_catalog(
+    catalog: &[CatalogEntry],
+    category: Option<&str>,
+    search: Option<&str>,
+    input_filter: Option<&str>,
+) -> Vec<CatalogSummaryItem> {
+    let category = category.map(str::to_lowercase);
+    let search = search.map(str::to_lowercase);
+    let input_filter = input_filter.map(str::to_lowercase);
+    catalog
+        .iter()
+        .filter(|entry| {
+            if let Some(cat) = &category
+                && !entry.category.eq_ignore_ascii_case(cat)
+            {
+                return false;
+            }
+            if let Some(inp) = &input_filter
+                && !entry
+                    .inputs
+                    .iter()
+                    .any(|p| p.schema.to_lowercase().contains(inp))
+            {
+                return false;
+            }
+            if let Some(q) = &search {
+                let summary = entry_summary(entry).unwrap_or_default().to_lowercase();
+                if !entry.name.to_lowercase().contains(q) && !summary.contains(q) {
+                    return false;
+                }
+            }
+            true
+        })
+        .map(|entry| CatalogSummaryItem {
+            name: entry.name.clone(),
+            category: entry.category.clone(),
+            inputs: entry.inputs.iter().map(|p| p.schema.clone()).collect(),
+            outputs: entry.outputs.iter().map(|p| p.schema.clone()).collect(),
+            summary: entry_summary(entry),
+            custom: entry.module.is_some(),
+        })
+        .collect()
+}
+
+/// Builds detailed protocol schema, stackable neighbors and shorthand example for `name`.
+pub fn inspect_protocol(
+    catalog: &[CatalogEntry],
+    name: &str,
+) -> Result<CatalogShowOutput, CliError> {
+    let entry = catalog
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| {
+            CliError::config(
+                "cli.unknownDecoder",
+                format!("unknown protocol '{name}'"),
+                Some(format!(
+                    "Run `hsync-cli catalog --search {name}` to search available protocols."
+                )),
+            )
+        })?;
+
+    let input_schemas: Vec<&str> = entry
+        .inputs
+        .iter()
+        .filter(|p| p.schema != "logic.samples")
+        .map(|p| p.schema.as_str())
+        .collect();
+    let upstreams = if input_schemas.is_empty() {
+        Vec::new()
+    } else {
+        upstream_providers(catalog, &input_schemas)
+    };
+    let downstreams = stackable_downstream(catalog, entry);
+    let example = build_example(entry, &upstreams);
+
+    Ok(CatalogShowOutput {
+        entry: entry.clone(),
+        upstream_providers: upstreams,
+        stackable_downstream: downstreams,
+        example,
+    })
 }
 
 pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
@@ -85,43 +170,12 @@ fn entry_summary(entry: &CatalogEntry) -> Option<String> {
 }
 
 fn list_catalog(args: &Args, catalog: &[CatalogEntry], json: bool) -> Result<(), CliError> {
-    let category = args.value("category").map(str::to_lowercase);
-    let search = args.value("search").map(str::to_lowercase);
-    let input_filter = args.value("input").map(str::to_lowercase);
-
-    let items: Vec<CatalogSummaryItem> = catalog
-        .iter()
-        .filter(|entry| {
-            if let Some(cat) = &category
-                && !entry.category.eq_ignore_ascii_case(cat)
-            {
-                return false;
-            }
-            if let Some(inp) = &input_filter
-                && !entry
-                    .inputs
-                    .iter()
-                    .any(|p| p.schema.to_lowercase().contains(inp))
-            {
-                return false;
-            }
-            if let Some(q) = &search {
-                let summary = entry_summary(entry).unwrap_or_default().to_lowercase();
-                if !entry.name.to_lowercase().contains(q) && !summary.contains(q) {
-                    return false;
-                }
-            }
-            true
-        })
-        .map(|entry| CatalogSummaryItem {
-            name: entry.name.clone(),
-            category: entry.category.clone(),
-            inputs: entry.inputs.iter().map(|p| p.schema.clone()).collect(),
-            outputs: entry.outputs.iter().map(|p| p.schema.clone()).collect(),
-            summary: entry_summary(entry),
-            custom: entry.module.is_some(),
-        })
-        .collect();
+    let items = filter_catalog(
+        catalog,
+        args.value("category"),
+        args.value("search"),
+        args.value("input"),
+    );
 
     if json {
         outln!(
@@ -167,39 +221,7 @@ fn list_catalog(args: &Args, catalog: &[CatalogEntry], json: bool) -> Result<(),
 }
 
 fn show_protocol(catalog: &[CatalogEntry], name: &str, json: bool) -> Result<(), CliError> {
-    let entry = catalog
-        .iter()
-        .find(|e| e.name.eq_ignore_ascii_case(name))
-        .ok_or_else(|| {
-            CliError::config(
-                "cli.unknownDecoder",
-                format!("unknown protocol '{name}'"),
-                Some(format!(
-                    "Run `hsync-cli catalog --search {name}` to search available protocols."
-                )),
-            )
-        })?;
-
-    let input_schemas: Vec<&str> = entry
-        .inputs
-        .iter()
-        .filter(|p| p.schema != "logic.samples")
-        .map(|p| p.schema.as_str())
-        .collect();
-    let upstreams = if input_schemas.is_empty() {
-        Vec::new()
-    } else {
-        upstream_providers(catalog, &input_schemas)
-    };
-    let downstreams = stackable_downstream(catalog, entry);
-    let example = build_example(entry, &upstreams);
-
-    let out = CatalogShowOutput {
-        entry: entry.clone(),
-        upstream_providers: upstreams,
-        stackable_downstream: downstreams,
-        example,
-    };
+    let out = inspect_protocol(catalog, name)?;
 
     if json {
         outln!(
