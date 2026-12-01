@@ -142,7 +142,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     };
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -152,7 +152,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             ))?
         );
     } else {
-        println!(
+        outln!(
             "Exported {} -> {} ({}, {} ch, samples {}..{})",
             report.input,
             report.output,

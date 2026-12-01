@@ -151,7 +151,7 @@ fn search_pattern(
     let timed: Vec<Timestamp> = hits.iter().map(|&s| Timestamp::of(s, rate, trig)).collect();
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "pattern": raw_pattern,
@@ -167,13 +167,13 @@ fn search_pattern(
             ))?
         );
     } else {
-        println!(
+        outln!(
             "Pattern '{raw_pattern}': {} hit(s){}",
             timed.len(),
             if truncated { " (truncated)" } else { "" }
         );
         for t in &timed {
-            println!(
+            outln!(
                 "  sample {:<10} ({})",
                 t.sample,
                 format_samples_time(t.sample, rate)
@@ -313,7 +313,7 @@ fn search_decoded(
     };
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "query": query,
@@ -329,13 +329,13 @@ fn search_decoded(
             ))?
         );
     } else {
-        println!(
+        outln!(
             "Search '{query}': {} hit(s){}",
             hits.len(),
             if truncated { " (truncated)" } else { "" }
         );
         for h in &hits {
-            println!(
+            outln!(
                 "  dec#{} st#{} row#{:<5} [{}] {} {}",
                 h.decoder,
                 h.stream,

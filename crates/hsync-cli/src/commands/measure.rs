@@ -219,7 +219,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             duty_cycle: period.filter(|&p| p > 0).map(|p| width as f64 / p as f64),
         };
         if json {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&out).map_err(|e| CliError::runtime(
                     "cli.json",
@@ -235,7 +235,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                 (true, false) => "  [truncated by capture end]",
                 (false, false) => "  [spans the whole capture]",
             };
-            println!(
+            outln!(
                 "Pulse on D{} ({}): level={} width={}{} ({} samples){cut}",
                 out.channel,
                 out.name,
@@ -253,7 +253,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                     .duty_cycle
                     .map(|d| format!("{:.1}%", d * 100.0))
                     .unwrap_or_else(|| "-".into());
-                println!(
+                outln!(
                     "  period={} ({p} samples)  freq={freq}  duty={duty}",
                     format_samples_time(p, rate)
                 );
@@ -302,7 +302,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                 .collect()
         };
         if json {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
                     "samplerate": rate,
@@ -318,13 +318,13 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                 ))?
             );
         } else {
-            println!(
+            outln!(
                 "Edges in {}..{}:",
                 format_samples_time(from, rate),
                 format_samples_time(to, rate)
             );
             for r in &rows {
-                println!(
+                outln!(
                     "  D{:<3} {:<12} rising={:<8} falling={:<8} total={}",
                     r.channel,
                     r.name,
@@ -362,7 +362,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             })
             .collect();
         if json {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
                     "channel": ch,
@@ -379,14 +379,14 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                 ))?
             );
         } else {
-            println!(
+            outln!(
                 "Glitches on D{ch} (width <= {} / {max_width} samples): {} found{}",
                 format_samples_time(max_width, rate),
                 rows.len(),
                 if truncated { " (truncated)" } else { "" }
             );
             for g in &rows {
-                println!(
+                outln!(
                     "  [{}] level={} width={} ({} samples)",
                     format_samples_time(g.start.sample, rate),
                     if g.high { "1" } else { "0" },
@@ -445,7 +445,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                 .collect(),
         };
         if json {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&out).map_err(|e| CliError::runtime(
                     "cli.json",
@@ -455,9 +455,13 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                 ))?
             );
         } else {
-            println!(
+            outln!(
                 "Edge delta D{}:{:?} -> D{}:{:?} ({} pairs)",
-                ch_a, edge_a, ch_b, edge_b, out.count
+                ch_a,
+                edge_a,
+                ch_b,
+                edge_b,
+                out.count
             );
             if let (Some(min), Some(med), Some(p95), Some(max)) = (
                 out.min_samples,
@@ -465,7 +469,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                 out.p95_samples,
                 out.max_samples,
             ) {
-                println!(
+                outln!(
                     "  min={}  median={}  p95={}  max={}",
                     format_samples_time(min, rate),
                     format_samples_time(med, rate),
@@ -478,7 +482,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                     .delta_ns
                     .map(format_ns_clean)
                     .unwrap_or_else(|| format!("@{}", hit.delta_samples));
-                println!(
+                outln!(
                     "  [{} -> {}] delta={d_str} ({} samples)",
                     format_samples_time(hit.from.sample, rate),
                     format_samples_time(hit.to.sample, rate),

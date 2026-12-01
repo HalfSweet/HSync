@@ -102,7 +102,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     };
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -114,34 +114,38 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         return Ok(());
     }
 
-    println!("HSync CLI {} ({})", report.version, report.platform);
-    println!(
+    outln!("HSync CLI {} ({})", report.version, report.platform);
+    outln!(
         "Firmware dir: {}",
         report.firmware_dir.as_deref().unwrap_or("(not found)")
     );
-    println!(
+    outln!(
         "  DSLogic: {}  PXLogic: {}  ATK-Logic: {}  SLogic: {}",
         ok_str(report.firmware.dslogic),
         ok_str(report.firmware.pxlogic),
         ok_str(report.firmware.atklogic),
         ok_str(report.firmware.slogic),
     );
-    println!(
+    outln!(
         "Demo capture: {}",
         report.demo_file.as_deref().unwrap_or("(not found)")
     );
-    println!("Built-in decoders: {}", report.builtin_decoders);
-    println!("Devices ({}):", report.devices.len());
+    outln!("Built-in decoders: {}", report.builtin_decoders);
+    outln!("Devices ({}):", report.devices.len());
     for dev in &report.devices {
-        println!(
+        outln!(
             "  - {:<24} {:<14} {} {} [{:?}]",
-            dev.id, dev.driver, dev.vendor, dev.model, dev.status
+            dev.id,
+            dev.driver,
+            dev.vendor,
+            dev.model,
+            dev.status
         );
     }
     if !report.notes.is_empty() {
-        println!("Notes:");
+        outln!("Notes:");
         for note in &report.notes {
-            println!("  * {note}");
+            outln!("  * {note}");
         }
     }
     Ok(())

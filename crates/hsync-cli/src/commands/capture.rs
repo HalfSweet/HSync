@@ -325,7 +325,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
             trigger_position_percent: trigger_pos,
         };
         if json {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                     "cli.json",
@@ -335,18 +335,20 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
                 ))?
             );
         } else {
-            println!(
+            outln!(
                 "Dry run: {} ({}) [id={}]",
-                report.model, report.driver, report.device
+                report.model,
+                report.driver,
+                report.device
             );
-            println!(
+            outln!(
                 "  rate={}  samples={} ({})  channels={:?}",
                 format_freq_hz(report.samplerate as f64),
                 report.sample_limit,
                 format_samples_time(report.sample_limit, report.samplerate),
                 report.enabled_channels
             );
-            println!(
+            outln!(
                 "  estimated memory={} (limit {})  trigger={}",
                 format_bytes(report.estimated_memory_bytes),
                 format_bytes(report.max_memory_bytes),
@@ -479,7 +481,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
                 fallback_snapshot: Some(fallback),
             };
             if json {
-                println!(
+                outln!(
                     "{}",
                     serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                         "cli.json",
@@ -619,7 +621,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     };
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -631,7 +633,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         return Ok(());
     }
 
-    println!(
+    outln!(
         "Captured {} samples ({}) @ {} from {} ({}) [{}]",
         report.sample_count,
         format_samples_time(report.sample_count, report.samplerate),
@@ -641,27 +643,27 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         report.end_reason
     );
     if let Some(trig) = &report.trigger {
-        println!(
+        outln!(
             "  trigger at sample {} ({})",
             trig.sample,
             format_samples_time(trig.sample, report.samplerate)
         );
     }
     if report.overflow {
-        println!("  warning: USB overflow occurred during capture");
+        outln!("  warning: USB overflow occurred during capture");
     }
     if let Some(file) = &report.output_file {
-        println!("  saved: {file}");
+        outln!("  saved: {file}");
     }
     if let Some(exec) = &report.exec {
-        println!("  exec `{}` -> exit={:?}", exec.command, exec.exit_code);
+        outln!("  exec `{}` -> exit={:?}", exec.command, exec.exit_code);
     }
     if let Some(inspect) = &report.inspect {
-        println!();
+        outln!();
         inspect::print_human_report(inspect);
     }
     if !report.decoders.is_empty() {
-        println!();
+        outln!();
         decode::print_summaries(&report.decoders, report.samplerate);
     }
     Ok(())

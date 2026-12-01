@@ -176,7 +176,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     );
 
     if json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&report).map_err(|e| CliError::runtime(
                 "cli.json",
@@ -291,7 +291,7 @@ pub fn build_report(
 
 /// Prints a concise, token-efficient human summary of an [`InspectReport`].
 pub fn print_human_report(report: &InspectReport) {
-    println!(
+    outln!(
         "Capture: {} samples ({}) @ {}",
         report.sample_count,
         format_samples_time(report.sample_count, report.samplerate),
@@ -302,18 +302,23 @@ pub fn print_human_report(report: &InspectReport) {
         }
     );
     if let Some(trig) = &report.trigger {
-        println!(
+        outln!(
             "  trigger: sample {} ({})",
             trig.sample,
             format_samples_time(trig.sample, report.samplerate)
         );
     }
     if !report.saved_decoders.is_empty() {
-        println!("  saved decoders: {}", report.saved_decoders.join(", "));
+        outln!("  saved decoders: {}", report.saved_decoders.join(", "));
     }
-    println!(
+    outln!(
         "\n{:<4} {:<12} {:<10} {:>8} {:>8} {:>6}  DETAILS",
-        "CH", "NAME", "STATE", "RISING", "FALLING", "HIGH%"
+        "CH",
+        "NAME",
+        "STATE",
+        "RISING",
+        "FALLING",
+        "HIGH%"
     );
     for ch in &report.channels {
         let state = match ch.activity {
@@ -352,7 +357,7 @@ pub fn print_human_report(report: &InspectReport) {
                 ));
             }
         }
-        println!(
+        outln!(
             "D{:<3} {:<12} {:<10} {:>8} {:>8} {:>6}  {}",
             ch.channel,
             ch.name,
@@ -364,18 +369,22 @@ pub fn print_human_report(report: &InspectReport) {
         );
     }
     if !report.analog.is_empty() {
-        println!("\nAnalog channels:");
+        outln!("\nAnalog channels:");
         for a in &report.analog {
-            println!(
+            outln!(
                 "  {:<8} min={:.3}V  max={:.3}V  mean={:.3}V  ({} samples)",
-                a.name, a.min_volts, a.max_volts, a.mean_volts, a.sample_count
+                a.name,
+                a.min_volts,
+                a.max_volts,
+                a.mean_volts,
+                a.sample_count
             );
         }
     }
     if !report.hints.is_empty() {
-        println!("\nHints:");
+        outln!("\nHints:");
         for hint in &report.hints {
-            println!("  * {hint}");
+            outln!("  * {hint}");
         }
     }
 }
