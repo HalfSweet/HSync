@@ -479,7 +479,7 @@ fn assertion_schema() -> Value {
             kind("expectEvent", &["query"], json!({ "stream": string, "query": string })),
             kind("forbidEvent", &["query"], json!({ "stream": string, "query": string })),
             kind("frequencyRange", &["channel", "minHz", "maxHz"], json!({ "channel": string, "minHz": { "type": "number" }, "maxHz": { "type": "number" } })),
-            kind("channelActivity", &["channel", "expected"], json!({ "channel": string, "expected": string })),
+            kind("channelActivity", &["channel", "expected"], json!({ "channel": string, "expected": { "enum": ["active", "constantHigh", "constantLow", "empty"] } })),
             kind("noGlitches", &["channel", "maxWidth"], json!({ "channel": string, "maxWidth": { "type": "string", "description": "Widest pulse counted as a glitch, e.g. '200ns'." } })),
             kind("deltaBound", &["delta", "min", "max"], json!({ "delta": { "type": "string", "description": "e.g. 'CS:fall..CLK:rise'." }, "min": string, "max": string })),
         ]

@@ -93,7 +93,8 @@ pub enum AssertionSpec {
     },
     ChannelActivity {
         channel: String,
-        expected: String,
+        /// `active`, `constantHigh`, `constantLow` or `empty`.
+        expected: ChannelActivity,
     },
     NoGlitches {
         channel: String,
@@ -435,17 +436,11 @@ pub fn evaluate_assertions(
                     .first()
                     .map(|c| c.activity)
                     .unwrap_or(ChannelActivity::Empty);
-                let actual_str = match act {
-                    ChannelActivity::Empty => "empty",
-                    ChannelActivity::ConstantLow => "constantLow",
-                    ChannelActivity::ConstantHigh => "constantHigh",
-                    ChannelActivity::Active => "active",
-                };
                 AssertionOutcome {
                     check: format!("activity({channel})"),
-                    passed: actual_str.eq_ignore_ascii_case(expected),
-                    expected: expected.clone(),
-                    actual: actual_str.into(),
+                    passed: act == *expected,
+                    expected: activity_name(*expected).into(),
+                    actual: activity_name(act).into(),
                     evidence: report
                         .channels
                         .first()
@@ -564,6 +559,16 @@ pub fn evaluate_assertions(
     })
 }
 
+/// The JSON name of `activity`, as `channelActivity.expected` takes it.
+fn activity_name(activity: ChannelActivity) -> &'static str {
+    match activity {
+        ChannelActivity::Empty => "empty",
+        ChannelActivity::ConstantLow => "constantLow",
+        ChannelActivity::ConstantHigh => "constantHigh",
+        ChannelActivity::Active => "active",
+    }
+}
+
 fn stream_event_count(
     decoders: &[crate::commands::decode::DecoderSummaryReport],
     stream: &str,
@@ -678,19 +683,19 @@ fn collect_cli_specs(args: &Args) -> Result<Vec<AssertionSpec>, CliError> {
     for ch in args.values("active") {
         specs.push(AssertionSpec::ChannelActivity {
             channel: ch.to_owned(),
-            expected: "active".into(),
+            expected: ChannelActivity::Active,
         });
     }
     for ch in args.values("constant-high") {
         specs.push(AssertionSpec::ChannelActivity {
             channel: ch.to_owned(),
-            expected: "constantHigh".into(),
+            expected: ChannelActivity::ConstantHigh,
         });
     }
     for ch in args.values("constant-low") {
         specs.push(AssertionSpec::ChannelActivity {
             channel: ch.to_owned(),
-            expected: "constantLow".into(),
+            expected: ChannelActivity::ConstantLow,
         });
     }
     for raw in args.values("no-glitches") {

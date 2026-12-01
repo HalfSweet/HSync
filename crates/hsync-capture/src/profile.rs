@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use hsync_core::{ChannelIndex, SampleIndex};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::capture::LogicCapture;
 use crate::channel::ChannelData;
@@ -19,7 +19,7 @@ pub const DEFAULT_PROFILE_EDGE_LIMIT: usize = 65_536;
 pub const DEFAULT_MAX_BURSTS: usize = 32;
 
 /// High-level state of a logic channel over an inspected range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ChannelActivity {
     /// The inspected range holds no samples.
