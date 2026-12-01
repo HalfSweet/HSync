@@ -6,7 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hsync_core::SampleIndex;
-use hsync_session::{DecodeSet, EventFilter, EventRole, EventRow, LiveStatus, SettledWindow};
+use hsync_session::{
+    DecodeSet, DecodeState, DecoderStatus, EventFilter, EventRole, EventRow, LiveStatus,
+    SettledWindow,
+};
 use hsync_uiharu::Needle;
 use serde::Serialize;
 
@@ -25,7 +28,8 @@ pub struct ProtocolStopSpec {
     /// Stop at a stream's Nth decoded event, or at its Nth event matching `query` and
     /// `where_exprs` when either is given.
     pub after_events: Option<u64>,
-    /// Restrict matching to this exposed stream name.
+    /// Restrict matching to the exposed stream of this name, or to the streams of the decoder
+    /// with this label.
     pub stream: Option<String>,
     /// Keep recording for this duration after the matching event before stopping.
     pub post_trigger: Duration,
@@ -138,19 +142,35 @@ impl ProtocolStopMatcher {
         self.post_trigger
     }
 
+    /// Whether the condition looks at stream `stream` of decoder `dec`.
+    fn watches(&self, dec: &DecoderStatus, stream: &str) -> bool {
+        self.stream.as_deref().is_none_or(|want| {
+            want.eq_ignore_ascii_case(stream) || want.eq_ignore_ascii_case(&dec.label)
+        })
+    }
+
     /// Reads the events that have settled in `decoding` since the last look and returns the
     /// first hit among them, if any. Rows are timed at `samplerate` from `trigger_sample`.
+    ///
+    /// Fails when the condition can never be met: no decoder that could match is running (the
+    /// decoder's own error, such as missing channels), or `--stop-stream` names no stream.
     pub fn check(
         &mut self,
         decoding: &DecodeSet,
         samplerate: u64,
         trigger_sample: Option<SampleIndex>,
-    ) -> Option<ProtocolStopHit> {
-        for dec in decoding.statuses() {
-            for st in dec.streams {
-                if let Some(want) = &self.stream
-                    && !want.eq_ignore_ascii_case(&st.name)
-                {
+    ) -> Result<Option<ProtocolStopHit>, CliError> {
+        let statuses = decoding.statuses();
+        let watched: Vec<&DecoderStatus> = statuses
+            .iter()
+            .filter(|dec| dec.streams.iter().any(|st| self.watches(dec, &st.name)))
+            .collect();
+        if watched.is_empty() {
+            return Err(self.unmatchable(&statuses));
+        }
+        for dec in &watched {
+            for st in &dec.streams {
+                if !self.watches(dec, &st.name) {
                     continue;
                 }
                 let cursor = self.cursors.entry((dec.index, st.index)).or_default();
@@ -201,9 +221,9 @@ impl ProtocolStopMatcher {
                     None
                 };
                 if let Some((reason, event_count, row)) = found {
-                    return Some(ProtocolStopHit {
+                    return Ok(Some(ProtocolStopHit {
                         reason: reason.into(),
-                        stream: st.name,
+                        stream: st.name.clone(),
                         event_count,
                         match_count,
                         matched_event: Some(timed_row(row.clone(), samplerate, trigger_sample)),
@@ -217,11 +237,48 @@ impl ProtocolStopMatcher {
                                 ..row
                             },
                         }),
-                    });
+                    }));
                 }
             }
         }
-        None
+        // What has settled has been read: a decoder that stopped will add nothing more.
+        if let Some(failed) = watched.iter().find_map(|dec| {
+            (dec.state == DecodeState::Failed)
+                .then_some(dec.error.as_ref())
+                .flatten()
+        }) && watched.iter().all(|dec| dec.state == DecodeState::Failed)
+        {
+            return Err(CliError::from_ui_error(failed));
+        }
+        Ok(None)
+    }
+
+    /// Why no stream the condition watches exists: a decoder that could not start, a
+    /// `--stop-stream` naming no stream, or no decoder at all.
+    fn unmatchable(&self, statuses: &[DecoderStatus]) -> CliError {
+        if let Some(error) = statuses.iter().find_map(|dec| dec.error.as_ref()) {
+            return CliError::from_ui_error(error);
+        }
+        let names: Vec<String> = statuses
+            .iter()
+            .flat_map(|dec| dec.streams.iter().map(|st| st.name.clone()))
+            .collect();
+        match &self.stream {
+            Some(want) => CliError::config(
+                "cli.unknownStopStream",
+                format!("no decoded stream or decoder is named '{want}'"),
+                Some(if names.is_empty() {
+                    "Attach a decoder with --decoder or --graph.".into()
+                } else {
+                    format!("Decoded streams: {}.", names.join(", "))
+                }),
+            ),
+            None => CliError::config(
+                "cli.stopRequiresDecoder",
+                "the protocol stop condition has no decoded stream to watch",
+                Some("Attach a decoder with --decoder or --graph.".into()),
+            ),
+        }
     }
 }
 
@@ -256,6 +313,8 @@ pub struct ProtocolWatch {
     samplerate: u64,
     hit: Option<ProtocolStopHit>,
     hit_at: Option<Instant>,
+    /// The condition can never be met (see [`ProtocolStopMatcher::check`]).
+    failure: Option<CliError>,
 }
 
 impl ProtocolWatch {
@@ -267,18 +326,31 @@ impl ProtocolWatch {
             samplerate,
             hit: None,
             hit_at: None,
+            failure: None,
         }
     }
 
-    /// Looks for a hit; true once the post-trigger window after the hit has passed.
+    /// Looks for a hit; true once the post-trigger window after the hit has passed, or at once
+    /// when the condition can never be met.
     pub fn poll(&mut self, status: &LiveStatus) -> bool {
-        if self.hit.is_none()
-            && let Some(hit) =
-                self.matcher
-                    .check(&self.decoding, self.samplerate, status.trigger_sample)
-        {
-            self.hit = Some(hit);
-            self.hit_at = Some(Instant::now());
+        if self.failure.is_some() {
+            return true;
+        }
+        if self.hit.is_none() {
+            match self
+                .matcher
+                .check(&self.decoding, self.samplerate, status.trigger_sample)
+            {
+                Ok(Some(hit)) => {
+                    self.hit = Some(hit);
+                    self.hit_at = Some(Instant::now());
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.failure = Some(error);
+                    return true;
+                }
+            }
         }
         self.hit_at
             .is_some_and(|at| at.elapsed() >= self.matcher.post_trigger())
@@ -287,17 +359,25 @@ impl ProtocolWatch {
     /// After the capture has ended and its decoders have finished: reads the events that
     /// settled last when nothing has matched yet, and returns the hit, if any, placed in the
     /// final capture (at `samplerate`, triggered at `trigger_sample`). A hit whose event a
-    /// looping capture has since dropped stays the hit, marked `evictedFromBuffer`.
+    /// looping capture has since dropped stays the hit, marked `evictedFromBuffer`. Fails when
+    /// the condition could never be met.
     pub fn finish(
         mut self,
         samplerate: u64,
         trigger_sample: Option<SampleIndex>,
-    ) -> Option<ProtocolStopHit> {
+    ) -> Result<Option<ProtocolStopHit>, CliError> {
+        if let Some(error) = self.failure.take() {
+            return Err(error);
+        }
         let mut hit = match self.hit.take() {
             Some(hit) => hit,
-            None => self
+            None => match self
                 .matcher
-                .check(&self.decoding, samplerate, trigger_sample)?,
+                .check(&self.decoding, samplerate, trigger_sample)?
+            {
+                Some(hit) => hit,
+                None => return Ok(None),
+            },
         };
         if let Some(anchor) = &hit.anchor {
             match relocate(&self.decoding, anchor) {
@@ -307,7 +387,7 @@ impl ProtocolWatch {
                 None => hit.evicted_from_buffer = true,
             }
         }
-        Some(hit)
+        Ok(Some(hit))
     }
 }
 

@@ -882,7 +882,7 @@ impl McpSession {
                 .summary()
                 .map(|s| (s.info.samplerate, s.info.trigger_sample))
                 .unwrap_or((samplerate, latest.trigger_sample));
-            protocol_hit = watch.finish(final_rate, final_trig);
+            protocol_hit = watch.finish(final_rate, final_trig)?;
             if protocol_hit.is_none() {
                 let (elapsed_ms, hint) = if total_timed_out {
                     (
