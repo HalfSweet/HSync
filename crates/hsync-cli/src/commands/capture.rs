@@ -1261,15 +1261,7 @@ fn spawn_exec(command: String) -> ExecHandle {
     let kill_flag = Arc::new(AtomicBool::new(false));
     let flag_bg = Arc::clone(&kill_flag);
     let thread = std::thread::spawn(move || {
-        let mut cmd = if cfg!(windows) {
-            let mut c = Command::new("cmd");
-            c.args(["/C", &command]);
-            c
-        } else {
-            let mut c = Command::new("sh");
-            c.args(["-c", &command]);
-            c
-        };
+        let mut cmd = shell_command(&command);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = match cmd.spawn() {
             Ok(child) => child,
@@ -1344,6 +1336,25 @@ fn spawn_exec(command: String) -> ExecHandle {
         }
     });
     ExecHandle { kill_flag, thread }
+}
+
+/// The shell invocation that runs `command`: `cmd /C` on Windows, `sh -c` elsewhere.
+#[cfg(windows)]
+fn shell_command(command: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    // `cmd.exe` parses its command line itself; the MSVC-style escaping `arg` applies would
+    // turn every inner `"` into `\"`, so the command goes through verbatim.
+    let mut c = Command::new("cmd");
+    c.arg("/C").raw_arg(command);
+    c
+}
+
+/// The shell invocation that runs `command`: `cmd /C` on Windows, `sh -c` elsewhere.
+#[cfg(not(windows))]
+fn shell_command(command: &str) -> Command {
+    let mut c = Command::new("sh");
+    c.args(["-c", command]);
+    c
 }
 
 fn truncate_utf8(bytes: &[u8], cap: usize) -> (String, bool) {
