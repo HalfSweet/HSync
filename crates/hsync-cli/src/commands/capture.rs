@@ -323,10 +323,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         )
     });
 
-    let post_trigger = match args.value("post-trigger") {
-        Some(raw) => parse_duration(raw)?,
-        None => Duration::ZERO,
-    };
+    let post_trigger = args.value("post-trigger").map(parse_duration).transpose()?;
     let stop_after_events = match args.value("stop-after-events") {
         Some(raw) => Some(parse_count(raw)?),
         None => None,

@@ -539,10 +539,9 @@ impl McpSession {
             Some(raw) => parse_bytes(raw)?,
             None => DEFAULT_MAX_MEMORY,
         };
-        let post_trigger = match str_arg(args, "postTrigger") {
-            Some(raw) => parse_duration(raw)?,
-            None => Duration::ZERO,
-        };
+        let post_trigger = str_arg(args, "postTrigger")
+            .map(parse_duration)
+            .transpose()?;
         let stop_matcher = ProtocolStopMatcher::compile(ProtocolStopSpec {
             on_error: bool_arg(args, "stopOnError").unwrap_or(false),
             query: str_arg(args, "stopOnEvent").map(str::to_owned),

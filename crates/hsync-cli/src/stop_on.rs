@@ -31,8 +31,9 @@ pub struct ProtocolStopSpec {
     /// Restrict matching to the exposed stream of this name, or to the streams of the decoder
     /// with this label.
     pub stream: Option<String>,
-    /// Keep recording for this duration after the matching event before stopping.
-    pub post_trigger: Duration,
+    /// Keep recording for this duration after the matching event before stopping (none when
+    /// `None`).
+    pub post_trigger: Option<Duration>,
 }
 
 impl ProtocolStopSpec {
@@ -104,8 +105,23 @@ pub struct ProtocolStopMatcher {
 
 impl ProtocolStopMatcher {
     /// Compiles `spec`, validating Needle queries and `--where` field predicates upfront.
+    /// `--stop-stream` and `--post-trigger` only qualify a condition, so either one without a
+    /// condition is a usage error, as is a count of 0.
     pub fn compile(spec: ProtocolStopSpec) -> Result<Option<Self>, CliError> {
+        if spec.after_events == Some(0) {
+            return Err(CliError::usage(
+                "--stop-after-events (stopAfterEvents) must be at least 1",
+            ));
+        }
         if !spec.is_active() {
+            if spec.stream.is_some() || spec.post_trigger.is_some() {
+                return Err(CliError::usage(
+                    "--stop-stream and --post-trigger (stopStream, postTrigger) need a protocol stop condition",
+                )
+                .with_hint(
+                    "Add --stop-on-error, --stop-on-event, --stop-where or --stop-after-events (stopOnError, stopOnEvent, stopWhere, stopAfterEvents).",
+                ));
+            }
             return Ok(None);
         }
         let needle = match spec.query {
@@ -132,7 +148,7 @@ impl ProtocolStopMatcher {
             event_filter,
             after_events: spec.after_events,
             stream: spec.stream,
-            post_trigger: spec.post_trigger,
+            post_trigger: spec.post_trigger.unwrap_or(Duration::ZERO),
             cursors: BTreeMap::new(),
         }))
     }
