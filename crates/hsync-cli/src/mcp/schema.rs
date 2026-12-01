@@ -495,7 +495,7 @@ fn capture_schema(include_one_shot: bool) -> Value {
     );
     props.insert(
         "maxMemory".into(),
-        json!({ "type": "string", "description": "RAM guardrail (default '512M')." }),
+        json!({ "type": "string", "description": "RAM guardrail for the new capture plus every capture held in the session (default '512M'); capture_close frees memory." }),
     );
     if include_one_shot {
         props.insert(

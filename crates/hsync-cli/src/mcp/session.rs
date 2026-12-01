@@ -248,6 +248,21 @@ impl McpSession {
         }
     }
 
+    /// The estimated memory of every capture held in the session.
+    fn held_memory(&self) -> u64 {
+        self.captures
+            .values()
+            .filter_map(|stored| stored.workspace.summary())
+            .map(|summary| {
+                estimate_memory_bytes(
+                    summary.info.sample_count,
+                    summary.channels.len(),
+                    summary.analog.len(),
+                )
+            })
+            .fold(0, u64::saturating_add)
+    }
+
     fn resolve_capture_key(&self, args: &Value) -> Result<String, CliError> {
         if let Some(id) = str_arg(args, "captureId") {
             if self.captures.contains_key(id) {
@@ -442,16 +457,33 @@ impl McpSession {
         let active_analog = state.analog_inputs.iter().filter(|a| a.enabled).count();
         let estimated_memory =
             estimate_memory_bytes(sample_limit, state.enabled_channels.len(), active_analog);
-        if estimated_memory > max_memory {
-            return Err(CliError::config(
-                "cli.memoryLimit",
+        // The guardrail covers the whole session: captures held stay in memory until closed.
+        let held = self.held_memory();
+        if estimated_memory.saturating_add(held) > max_memory {
+            let message = if held == 0 {
                 format!(
                     "estimated capture memory ({}) exceeds maxMemory ({})",
                     format_bytes(estimated_memory),
                     format_bytes(max_memory)
-                ),
-                Some("Lower rate, shorten duration/samples, enable fewer channels, or raise maxMemory.".into()),
-            ));
+                )
+            } else {
+                format!(
+                    "estimated capture memory ({}) plus the {} capture(s) held in this session ({}) exceeds maxMemory ({})",
+                    format_bytes(estimated_memory),
+                    self.captures.len(),
+                    format_bytes(held),
+                    format_bytes(max_memory)
+                )
+            };
+            let hint = if held == 0 {
+                "Lower rate, shorten duration/samples, enable fewer channels, or raise maxMemory."
+            } else {
+                "Call capture_close on captures you no longer need (capture_list shows them), lower rate, shorten duration/samples, enable fewer channels, or raise maxMemory."
+            };
+            return Err(
+                CliError::config("cli.memoryLimit", message, Some(hint.into()))
+                    .with_param("heldBytes", held),
+            );
         }
 
         let triggers = match str_arg(args, "trigger") {
@@ -522,6 +554,7 @@ impl McpSession {
                 "analogChannels": active_analog,
                 "hardwareDepth": state.hardware_depth,
                 "estimatedMemoryBytes": estimated_memory,
+                "heldMemoryBytes": self.held_memory(),
                 "maxMemoryBytes": max_memory,
                 "triggered": has_trigger,
             }));
