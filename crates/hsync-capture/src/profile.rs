@@ -601,43 +601,25 @@ impl LogicCapture {
         Some((rows, false))
     }
 
-    /// Measures delays from each `from_edge` on `from_edge.0` inside `range` to the first
-    /// subsequent `to_edge` on `to_edge.0` (at or after the reference edge, within `range` and
-    /// optional `max_delta`).
-    pub fn measure_edge_deltas(
+    /// Visits, in order, the delay from each `from_edge` on `from_edge.0` inside `range` to the
+    /// first subsequent `to_edge` on `to_edge.0` (at or after the reference edge, within `range`
+    /// and optional `max_delta`), until `visit` returns `false`. Every pair is visited, however
+    /// many there are; `None` when either channel is missing.
+    pub fn for_each_edge_delta(
         &self,
         from_edge: (ChannelIndex, EdgeKind),
         to_edge: (ChannelIndex, EdgeKind),
         range: Range<SampleIndex>,
         max_delta: Option<SampleIndex>,
-        limit: usize,
-    ) -> Option<EdgeDeltaSummary> {
+        mut visit: impl FnMut(EdgeDeltaHit) -> bool,
+    ) -> Option<()> {
         let (ch_a, edge_a) = from_edge;
         let (ch_b, edge_b) = to_edge;
         let data_a = self.channel(ch_a)?;
         let data_b = self.channel(ch_b)?;
         let to = range.end.min(self.len());
         let from = range.start.min(to);
-        if from >= to {
-            return Some(EdgeDeltaSummary {
-                count: 0,
-                min: None,
-                p5: None,
-                median: None,
-                p95: None,
-                max: None,
-                mean: None,
-                hits: Vec::new(),
-                truncated: false,
-            });
-        }
-
-        let mut deltas = Vec::new();
-        let mut hits = Vec::new();
-        let mut truncated = false;
         let mut cursor = from;
-        let cap = DEFAULT_PROFILE_EDGE_LIMIT;
-
         while let Some(sample_a) = next_matching_edge(data_a, cursor, to, edge_a) {
             cursor = sample_a;
             let search_end = max_delta
@@ -654,24 +636,48 @@ impl LogicCapture {
             } else {
                 next_matching_edge(data_b, sample_a, search_end, edge_b)
             };
-            if let Some(sample_b) = target {
-                let delta = sample_b - sample_a;
-                if deltas.len() >= cap {
-                    truncated = true;
-                    break;
-                }
-                deltas.push(delta);
-                if hits.len() < limit {
-                    hits.push(EdgeDeltaHit {
-                        from_sample: sample_a,
-                        to_sample: sample_b,
-                        delta,
-                    });
-                } else {
-                    truncated = true;
-                }
+            if let Some(sample_b) = target
+                && !visit(EdgeDeltaHit {
+                    from_sample: sample_a,
+                    to_sample: sample_b,
+                    delta: sample_b - sample_a,
+                })
+            {
+                break;
             }
         }
+        Some(())
+    }
+
+    /// Measures delays from each `from_edge` on `from_edge.0` inside `range` to the first
+    /// subsequent `to_edge` on `to_edge.0` (at or after the reference edge, within `range` and
+    /// optional `max_delta`). At most [`DEFAULT_PROFILE_EDGE_LIMIT`] pairs are measured; use
+    /// [`Self::for_each_edge_delta`] to look at every one.
+    pub fn measure_edge_deltas(
+        &self,
+        from_edge: (ChannelIndex, EdgeKind),
+        to_edge: (ChannelIndex, EdgeKind),
+        range: Range<SampleIndex>,
+        max_delta: Option<SampleIndex>,
+        limit: usize,
+    ) -> Option<EdgeDeltaSummary> {
+        let mut deltas = Vec::new();
+        let mut hits = Vec::new();
+        let mut truncated = false;
+        let cap = DEFAULT_PROFILE_EDGE_LIMIT;
+        self.for_each_edge_delta(from_edge, to_edge, range, max_delta, |hit| {
+            if deltas.len() >= cap {
+                truncated = true;
+                return false;
+            }
+            deltas.push(hit.delta);
+            if hits.len() < limit {
+                hits.push(hit);
+            } else {
+                truncated = true;
+            }
+            true
+        })?;
 
         let dist = summarize_distribution(deltas, truncated);
         Some(EdgeDeltaSummary {
