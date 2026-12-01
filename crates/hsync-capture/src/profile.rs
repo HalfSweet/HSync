@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use hsync_core::{ChannelIndex, SampleIndex};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::capture::LogicCapture;
 use crate::channel::ChannelData;
@@ -19,7 +19,7 @@ pub const DEFAULT_PROFILE_EDGE_LIMIT: usize = 65_536;
 pub const DEFAULT_MAX_BURSTS: usize = 32;
 
 /// High-level state of a logic channel over an inspected range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ChannelActivity {
     /// The inspected range holds no samples.
@@ -601,43 +601,25 @@ impl LogicCapture {
         Some((rows, false))
     }
 
-    /// Measures delays from each `from_edge` on `from_edge.0` inside `range` to the first
-    /// subsequent `to_edge` on `to_edge.0` (at or after the reference edge, within `range` and
-    /// optional `max_delta`).
-    pub fn measure_edge_deltas(
+    /// Visits, in order, the delay from each `from_edge` on `from_edge.0` inside `range` to the
+    /// first subsequent `to_edge` on `to_edge.0` (at or after the reference edge, within `range`
+    /// and optional `max_delta`), until `visit` returns `false`. Every pair is visited, however
+    /// many there are; `None` when either channel is missing.
+    pub fn for_each_edge_delta(
         &self,
         from_edge: (ChannelIndex, EdgeKind),
         to_edge: (ChannelIndex, EdgeKind),
         range: Range<SampleIndex>,
         max_delta: Option<SampleIndex>,
-        limit: usize,
-    ) -> Option<EdgeDeltaSummary> {
+        mut visit: impl FnMut(EdgeDeltaHit) -> bool,
+    ) -> Option<()> {
         let (ch_a, edge_a) = from_edge;
         let (ch_b, edge_b) = to_edge;
         let data_a = self.channel(ch_a)?;
         let data_b = self.channel(ch_b)?;
         let to = range.end.min(self.len());
         let from = range.start.min(to);
-        if from >= to {
-            return Some(EdgeDeltaSummary {
-                count: 0,
-                min: None,
-                p5: None,
-                median: None,
-                p95: None,
-                max: None,
-                mean: None,
-                hits: Vec::new(),
-                truncated: false,
-            });
-        }
-
-        let mut deltas = Vec::new();
-        let mut hits = Vec::new();
-        let mut truncated = false;
         let mut cursor = from;
-        let cap = DEFAULT_PROFILE_EDGE_LIMIT;
-
         while let Some(sample_a) = next_matching_edge(data_a, cursor, to, edge_a) {
             cursor = sample_a;
             let search_end = max_delta
@@ -654,24 +636,48 @@ impl LogicCapture {
             } else {
                 next_matching_edge(data_b, sample_a, search_end, edge_b)
             };
-            if let Some(sample_b) = target {
-                let delta = sample_b - sample_a;
-                if deltas.len() >= cap {
-                    truncated = true;
-                    break;
-                }
-                deltas.push(delta);
-                if hits.len() < limit {
-                    hits.push(EdgeDeltaHit {
-                        from_sample: sample_a,
-                        to_sample: sample_b,
-                        delta,
-                    });
-                } else {
-                    truncated = true;
-                }
+            if let Some(sample_b) = target
+                && !visit(EdgeDeltaHit {
+                    from_sample: sample_a,
+                    to_sample: sample_b,
+                    delta: sample_b - sample_a,
+                })
+            {
+                break;
             }
         }
+        Some(())
+    }
+
+    /// Measures delays from each `from_edge` on `from_edge.0` inside `range` to the first
+    /// subsequent `to_edge` on `to_edge.0` (at or after the reference edge, within `range` and
+    /// optional `max_delta`). At most [`DEFAULT_PROFILE_EDGE_LIMIT`] pairs are measured; use
+    /// [`Self::for_each_edge_delta`] to look at every one.
+    pub fn measure_edge_deltas(
+        &self,
+        from_edge: (ChannelIndex, EdgeKind),
+        to_edge: (ChannelIndex, EdgeKind),
+        range: Range<SampleIndex>,
+        max_delta: Option<SampleIndex>,
+        limit: usize,
+    ) -> Option<EdgeDeltaSummary> {
+        let mut deltas = Vec::new();
+        let mut hits = Vec::new();
+        let mut truncated = false;
+        let cap = DEFAULT_PROFILE_EDGE_LIMIT;
+        self.for_each_edge_delta(from_edge, to_edge, range, max_delta, |hit| {
+            if deltas.len() >= cap {
+                truncated = true;
+                return false;
+            }
+            deltas.push(hit.delta);
+            if hits.len() < limit {
+                hits.push(hit);
+            } else {
+                truncated = true;
+            }
+            true
+        })?;
 
         let dist = summarize_distribution(deltas, truncated);
         Some(EdgeDeltaSummary {
@@ -838,6 +844,56 @@ mod tests {
                 to_sample: 5,
                 delta: 3
             }]
+        );
+    }
+
+    #[test]
+    fn for_each_edge_delta_visits_every_pair_past_the_profile_cap() {
+        // 2,188 words of one-sample high pulses (bits 1010…, 70,016 pulses), then one
+        // 12-sample pulse.
+        let mut words = vec![0x5555_5555_5555_5555u64; 2_188];
+        words.push(0x0000_0000_0000_FFF0);
+        let mut capture = LogicCapture::new(1_000_000, [0]);
+        capture
+            .channel_mut(0)
+            .expect("channel")
+            .append_words(&words);
+        let len = capture.len();
+        let rise = (0, EdgeKind::Rise);
+        let fall = (0, EdgeKind::Fall);
+
+        let mut count = 0u64;
+        let mut widest = 0u64;
+        capture
+            .for_each_edge_delta(rise, fall, 0..len, None, |hit| {
+                count += 1;
+                widest = widest.max(hit.delta);
+                true
+            })
+            .expect("channel exists");
+        // The first pulse starts at sample 0, which is no edge; the wide one makes up for it.
+        assert_eq!(count, 2_188 * 32);
+        assert_eq!(widest, 12);
+
+        // The capped summary stops short of the wide pulse.
+        let capped = capture
+            .measure_edge_deltas(rise, fall, 0..len, None, 5)
+            .expect("channel exists");
+        assert_eq!(capped.count, DEFAULT_PROFILE_EDGE_LIMIT as u64);
+        assert!(capped.truncated);
+        assert_eq!(capped.max, Some(1));
+
+        // The visitor stops when asked, and a missing channel is `None`.
+        let mut visited = 0;
+        capture.for_each_edge_delta(rise, fall, 0..len, None, |_| {
+            visited += 1;
+            visited < 3
+        });
+        assert_eq!(visited, 3);
+        assert!(
+            capture
+                .for_each_edge_delta((9, EdgeKind::Rise), fall, 0..len, None, |_| true)
+                .is_none()
         );
     }
 }

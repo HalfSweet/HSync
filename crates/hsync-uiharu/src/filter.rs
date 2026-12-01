@@ -265,10 +265,35 @@ impl Store {
         scope: Option<TickRange>,
         filter: &EventFilter,
         skip: usize,
+        visit: impl FnMut(EventRow) -> bool,
+    ) -> usize {
+        self.visit_matches(self.scope_indices(scope), filter, skip, visit)
+    }
+
+    /// Like [`Self::for_each_match`], over the events whose start lies in `starts` (store
+    /// ticks; see [`Store::starting`]) rather than those overlapping a scope. The filter's range
+    /// is not applied.
+    pub fn for_each_match_starting(
+        &self,
+        starts: Range<u64>,
+        filter: &EventFilter,
+        skip: usize,
+        visit: impl FnMut(EventRow) -> bool,
+    ) -> usize {
+        self.visit_matches(self.starting(starts), filter, skip, visit)
+    }
+
+    /// Visits the events at `indices` matching `filter`, passing over the first `skip`
+    /// matches, until `visit` returns `false`; returns the matches seen.
+    fn visit_matches(
+        &self,
+        indices: impl Iterator<Item = usize>,
+        filter: &EventFilter,
+        skip: usize,
         mut visit: impl FnMut(EventRow) -> bool,
     ) -> usize {
         let mut seen = 0usize;
-        for index in self.scope_indices(scope) {
+        for index in indices {
             let EntryMatch::Yes(row) = self.test_entry(index, filter) else {
                 continue;
             };
@@ -468,5 +493,75 @@ mod tests {
             true
         });
         assert_eq!(scoped, (10..20).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn for_each_match_starting_reads_each_event_once_across_windows() {
+        let events = vec![
+            EventKind {
+                kind: "data".into(),
+                role: Role::Data,
+                fields: vec!["byte".into()],
+                error_when: vec![],
+            },
+            EventKind {
+                kind: "frame".into(),
+                role: Role::Data,
+                fields: vec![],
+                error_when: vec![],
+            },
+        ];
+        let mut store = Store::for_stream(SchemaId::new("uart.events", 1), events);
+        for i in 0..20u64 {
+            store.push_event(
+                range(i * 10, i * 10 + 10),
+                &json!({ "kind": "data", "byte": i }),
+            );
+        }
+        // A long event overlapping many later ones belongs to the window holding its start.
+        store.push_event(range(55, 150), &json!({ "kind": "frame" }));
+        let all = EventFilter::default();
+
+        // Consecutive windows by start visit every event exactly once, in store order.
+        let mut starts = Vec::new();
+        for window in [0..60, 60..100, 100..u64::MAX] {
+            store.for_each_match_starting(window, &all, 0, |row| {
+                starts.push(row.start);
+                true
+            });
+        }
+        let mut expected: Vec<u64> = (0..20).map(|i| i * 10).collect();
+        expected.insert(6, 55);
+        assert_eq!(starts, expected);
+        assert_eq!(store.starting(0..60).len(), 7);
+        assert_eq!(store.starting(60..60).len(), 0);
+        assert_eq!(store.starting(300..400), 21..21);
+
+        // Skip and filter apply within the window; the count covers the matches seen.
+        let low = EventFilter {
+            fields: vec![FieldFilter {
+                field: "byte".into(),
+                op: FieldOp::Lt,
+                value: json!(8),
+            }],
+            ..EventFilter::default()
+        };
+        let mut third = None;
+        let seen = store.for_each_match_starting(0..u64::MAX, &low, 2, |row| {
+            third = Some(row.payload["byte"].clone());
+            false
+        });
+        assert_eq!((seen, third), (3, Some(json!(2))));
+        let seen = store.for_each_match_starting(0..u64::MAX, &low, 100, |_| panic!("none"));
+        assert_eq!(seen, 8);
+
+        // Pruning the front does not move the windows, which are in store ticks.
+        store.prune_before(Tick(40));
+        let mut later = Vec::new();
+        store.for_each_match_starting(60..100, &all, 0, |row| {
+            later.push(row.start);
+            true
+        });
+        assert_eq!(later, [60, 70, 80, 90]);
     }
 }

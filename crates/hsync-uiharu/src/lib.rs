@@ -20,7 +20,7 @@ mod store;
 
 pub use feed::{FeedError, Feeder};
 pub use filter::{EventFilter, FieldFilter, FieldOp, StreamSummary};
-pub use query::{Hit, StreamProgress};
+pub use query::{Hit, SettledWindow, StreamProgress};
 pub use roles::{EventRole, RolePart};
 pub use run::{DecodeError, Decoder, Position, Stream, Update, channels_read};
 pub use search::Needle;

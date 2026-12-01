@@ -44,6 +44,7 @@ Exit codes:
 | `1`  | Operational, hardware, USB or I/O error                                                        |
 | `2`  | Invalid arguments, unsupported device configuration, memory limit or pipeline validation error |
 | `3`  | Trigger timed out before firing (`cli.triggerTimeout`)                                         |
+| `4`  | One or more declarative assertions failed in `assert` (`cli.assertionFailed`)                  |
 
 Output piped into a reader that stops early (`hsync-cli decode … | head`) ends the command quietly with exit code `0`.
 
@@ -111,6 +112,12 @@ hsync-cli capture --channels 0-3 --name 0=CLK --name 1=CS --name 2=MOSI --name 3
 
 # Trigger timeout with idle-level fallback snapshot
 hsync-cli capture --trigger D0=R --trigger-timeout 3s --fallback-instant --json
+
+# Software protocol-event trigger: keep capturing until an I2C error or specific address appears,
+# then record 5 ms of trailing traffic and stop automatically
+hsync-cli capture --channels 0-1 --rate 4MHz --decoder 'i2c(scl=0,sda=1)' \
+  --stop-on-error --post-trigger 5ms --timeout 30s -o fault.hsync --json
+hsync-cli capture --demo --stop-on-event 'address 0x62' --post-trigger 5ms --timeout 5s --json
 ```
 
 Key behaviors:
@@ -120,6 +127,12 @@ Key behaviors:
 - Distinguishes trigger timeout (exit code `3`) from hardware/runtime errors (exit code `1`). A trigger counts as fired as soon as the hardware reports it, even while a buffer-mode device is still filling its memory.
 - `--timeout` defaults to the requested capture length plus half again, the trigger timeout when a trigger is armed and 10 s, but at least 60 s. A capture that does not end within 10 s of being stopped fails with `cli.captureTimeout`.
 - `--exec` starts once the device is armed. A command still running when the capture ends gets `--exec-grace` (default `10s`) to finish before it is killed; its `exec` result then reports `success: false`.
+- Supports live software protocol-event early stop (`--stop-on-error`, `--stop-on-event <query>`, `--stop-where <expr>`, `--stop-after-events <N>`, `--stop-stream <name>`, `--post-trigger <dur>`) powered by `uiharu`'s streaming decoder (enabling continuous ring-buffer looping on devices that support it):
+  - Each look reads only the events decoded since the previous one, so stopping stays prompt on long hunts, and counts include events the ring has since dropped.
+  - `--stop-after-events <N>` stops at a stream's Nth decoded event; with `--stop-on-event` or `--stop-where` it stops at the Nth matching event instead (the hit reports `matchCount`). `--stop-stream` takes a stream name or a decoder label.
+  - A condition that can never match fails at once rather than at `--timeout`: with the decoder's own error (such as `error.decode.missingChannels`), or `cli.unknownStopStream` for a `--stop-stream` naming nothing. A device that fails or is unplugged reports its own error (exit code `1`), not a trigger timeout. `--stop-after-events 0`, and `--stop-stream` or `--post-trigger` without a stop condition, are usage errors.
+  - `endReason` is `protocolTrigger` only when the match stopped the capture; a match found only after another stop is still reported under `protocolTrigger`. `protocolTrigger.evictedFromBuffer` marks a matched event that the ring dropped before the capture ended.
+  - Explicit `--decoder`s run live and keep the device's own channel names (such as the Demo protocol pattern's), with `--name` applied over them.
 
 ### `inspect` (L0 signal triage)
 
@@ -187,6 +200,57 @@ hsync-cli search capture.hsync --pattern 'D0=R D1=1' --limit 20 --json
 hsync-cli search capture.hsync --query '0x4F 0x32' --decoder 'i2c(scl=0,sda=1)' --json
 ```
 
+### `diff` (before/after regression comparison)
+
+```sh
+hsync-cli diff <before> <after> [--channels <list>] [--decoder <spec>] [--stream <name>] [--context <N>] [--json]
+```
+
+Compares two captures (`.hsync`, `.dsl`, `.vcd`, `.fst`, `.ghw`) at both the physical signal level (per-channel activity, edge counts, duty cycle, frequency delta %) and the decoded protocol level (event counts, error counts, and the exact first transcript divergence with surrounding context lines).
+
+A stream is `identical` when both captures have it with the same event and error counts and its transcripts do not diverge. Streams longer than 100,000 events or 25,000 transcript lines are compared on their first lines only: they can still be identical, and are marked `truncated` (as is the report, and the human output says the comparison was partial).
+
+### `assert` (declarative verification & HIL gates)
+
+```sh
+hsync-cli assert <file> [checks...] [--rules <file.json>] [--decoder <spec>] [--json]
+```
+
+Evaluates declarative assertions and exits `0` when all pass or `4` when any check fails (printing every check's expected vs actual value and structured failure evidence):
+
+```sh
+hsync-cli assert run.hsync \
+  --active CLK --freq CLK=95kHz..105kHz --no-glitches SDA:200ns \
+  --no-errors --expect-event 'i2c:address 0x62' --forbid-event 'i2c:address 0x7F' \
+  --min-events i2c=10 --delta-bound CS:fall..CLK:rise=100ns..50us --json
+```
+
+Assertions can also be passed via `--rules <file.json>` containing a JSON array of objects tagged by `kind`. Field names are camelCase and unknown fields are rejected:
+
+| `kind`            | Fields                                                                   |
+| ----------------- | ------------------------------------------------------------------------ |
+| `noErrors`        | `stream` (optional)                                                      |
+| `minEvents`       | `stream`, `min`                                                          |
+| `maxEvents`       | `stream`, `max`                                                          |
+| `expectEvent`     | `stream` (optional), `query`                                             |
+| `forbidEvent`     | `stream` (optional), `query`                                             |
+| `frequencyRange`  | `channel`, `minHz`, `maxHz`                                              |
+| `channelActivity` | `channel`, `expected` (`active`, `constantHigh`, `constantLow`, `empty`) |
+| `noGlitches`      | `channel`, `maxWidth` (e.g. `"200ns"`)                                   |
+| `deltaBound`      | `delta` (e.g. `"CS:fall..CLK:rise"`), `min`, `max`                       |
+
+```json
+[
+  { "kind": "frequencyRange", "channel": "CLK", "minHz": 95000, "maxHz": 105000 },
+  { "kind": "noGlitches", "channel": "SDA", "maxWidth": "200ns" },
+  { "kind": "maxEvents", "stream": "i2c", "max": 500 }
+]
+```
+
+- `stream` names a decoded stream or a decoder label (which selects all of its streams); `minEvents` and `maxEvents` add up the streams selected.
+- `deltaBound` checks every edge pair in the capture and reports the first one outside the bounds.
+- A decoder that failed decoded only part of the capture: upper bounds (`maxEvents`, `forbidEvent`) fail on it, and a lower bound that is not met (`minEvents`, `expectEvent`) names the failure.
+
 ### `export`
 
 ```sh
@@ -205,7 +269,7 @@ Starts a stateful Model Context Protocol (MCP) server over stdio JSON-RPC 2.0 (s
 
 - Keeps the opened USB logic analyzer open across captures so DSLogic/PXLogic firmware and FPGA bitstreams stay loaded without re-enumerating.
 - Holds opened or captured waveforms in memory under handles (`cap-1`, `cap-2`, ...) so repeated L0/L1/L2/L3 queries avoid reloading large `.hsync` files from disk.
-- Exposes two-phase Arm-then-Act tools (`capture_arm` → stimulate DUT externally → `capture_collect` / `capture_stop`) alongside one-shot `capture`, `module_load` (hot-loading custom `uiharu` DSL IR JSON modules) and MCP resources (`hsync://skill/hsync-cli`, `hsync://docs/cli`).
+- Exposes two-phase Arm-then-Act tools (`capture_arm` → stimulate DUT externally → `capture_collect` / `capture_stop`), one-shot `capture` (including software protocol-event early stop via `stopOnError`, `stopOnEvent`, `stopWhere`, `stopAfterEvents`, `stopStream` and `postTrigger`), closed-loop verification tools (`capture_diff`, `capture_assert`), `module_load` (hot-loading custom `uiharu` DSL IR JSON modules) and MCP resources (`hsync://skill/hsync-cli`, `hsync://docs/cli`).
 
 How the tools behave:
 

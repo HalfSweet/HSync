@@ -299,6 +299,12 @@ impl Instrument {
             .is_some_and(|running| !running.ended.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    /// The channel names and decoders the open device suggests for a capture (see
+    /// [`CaptureRequest::preset`]), such as those of the Demo device's protocol pattern.
+    pub fn device_preset(&self) -> Option<CapturePreset> {
+        self.open.as_ref()?.device.preset()
+    }
+
     /// The open device as the UI shows it.
     pub fn state(&self) -> Option<DeviceState> {
         let open = self.open.as_ref()?;

@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use hsync_capture::ProfileOptions;
-use hsync_core::{ANALOG_BASE, ChannelIndex};
-use hsync_driver::{AdvancedTrigger, OptionKey, OptionKind, OptionValue};
+use hsync_core::{ANALOG_BASE, ChannelIndex, UiError};
+use hsync_driver::{AdvancedTrigger, CapturePreset, OptionKey, OptionKind, OptionValue};
 use hsync_session::{
     CaptureRequest, DeviceState, EndKind, EventSink, ExportKind, ExportRequest, Instrument,
     LivePhase, LiveStatus, SessionEvent, Workspace,
@@ -30,6 +30,7 @@ use crate::commands::inspect::{self, InspectReport};
 use crate::error::CliError;
 use crate::pipeline::{load_graph_file, parse_decoder_spec};
 use crate::resources::Resources;
+use crate::stop_on::{ProtocolStopHit, ProtocolStopMatcher, ProtocolStopSpec, ProtocolWatch};
 use crate::units::{
     Timestamp, format_bytes, format_freq_hz, format_samples_time, parse_bytes, parse_channel_list,
     parse_count, parse_duration, parse_duration_ns, parse_frequency_hz, parse_trigger_spec,
@@ -58,6 +59,7 @@ pub const FLAGS: &[&str] = &[
     "inspect",
     "fallback-instant",
     "every-sample",
+    "stop-on-error",
 ];
 
 pub const USAGE: &str = "\
@@ -92,6 +94,14 @@ hsync-cli capture [options]
                                 (its stdin is empty)
       --exec-grace <time>       How long --exec may keep running after the capture ends before
                                 it is killed (default 10s)
+      --stop-on-error           Software protocol trigger: stop once live decoding sees an error
+      --stop-on-event <query>   Software protocol trigger: stop once a decoded event matches <query>
+      --stop-where <expr>       Software protocol trigger field filter (repeatable, e.g. address=0x62)
+      --stop-after-events <N>   Stop at a stream's Nth decoded event, or at its Nth event matching
+                                --stop-on-event/--stop-where when either is given
+      --stop-stream <name>      Restrict software protocol trigger to this exposed stream (or the
+                                streams of the decoder with this label)
+      --post-trigger <time>     Trailing capture duration after protocol trigger hits (default 0s)
 
   Guardrails & outputs:
       --max-memory <size>       Refuse captures estimated above this RAM limit (default 512M)
@@ -169,6 +179,8 @@ struct CaptureReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     exec: Option<ExecResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    protocol_trigger: Option<ProtocolStopHit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     inspect: Option<InspectReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     decoders: Vec<DecoderSummaryReport>,
@@ -198,6 +210,12 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         "fallback-instant",
         "exec",
         "exec-grace",
+        "stop-on-error",
+        "stop-on-event",
+        "stop-where",
+        "stop-after-events",
+        "stop-stream",
+        "post-trigger",
         "max-memory",
         "dry-run",
         "out",
@@ -306,6 +324,24 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         )
     });
 
+    let post_trigger = args.value("post-trigger").map(parse_duration).transpose()?;
+    let stop_after_events = match args.value("stop-after-events") {
+        Some(raw) => Some(parse_count(raw)?),
+        None => None,
+    };
+    let stop_matcher = ProtocolStopMatcher::compile(ProtocolStopSpec {
+        on_error: args.flag("stop-on-error"),
+        query: args.value("stop-on-event").map(str::to_owned),
+        where_exprs: args
+            .values("stop-where")
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        after_events: stop_after_events,
+        stream: args.value("stop-stream").map(str::to_owned),
+        post_trigger,
+    })?;
+
     // Validate custom IR & decoders BEFORE starting hardware capture so bad syntax fails fast.
     let mut workspace = Workspace::new();
     for ir_path in args.values("ir") {
@@ -318,6 +354,15 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     }
     for graph_path in args.values("graph") {
         decoder_entries.push(load_graph_file(Path::new(graph_path))?);
+    }
+    let demo_has_preset_decoders = state.info.driver == hsync_demo::DRIVER_NAME
+        && current_choice_option(&state, OptionKey::Pattern).as_deref() == Some("protocol");
+    if stop_matcher.is_some() && decoder_entries.is_empty() && !demo_has_preset_decoders {
+        return Err(CliError::config(
+            "cli.stopRequiresDecoder",
+            "protocol stop conditions (--stop-on-error / --stop-on-event / --stop-after-events) require at least one --decoder or --graph",
+            Some("Pass --decoder 'i2c(scl=0,sda=1)' alongside --stop-on-event.".into()),
+        ));
     }
 
     if args.flag("dry-run") {
@@ -377,15 +422,30 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         check_output_path(Path::new(out_path))?;
     }
 
+    let live_decoders = if !decoder_entries.is_empty() {
+        let values: Vec<serde_json::Value> = decoder_entries
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
+        Some(serde_json::Value::Array(values))
+    } else {
+        None
+    };
+    // Only attach a CapturePreset when explicit live decoders are supplied; leaving `preset` as
+    // `None` otherwise preserves `DemoDevice::preset()` (and `rename_channel` applies `--name`
+    // overrides right after acquisition).
+    let preset = live_decoders.map(|decoders| live_preset(&instrument, &channel_names, decoders));
+    let looping = stop_matcher.is_some() && state.can_loop;
     let request = CaptureRequest {
         triggers,
         trigger_position: trigger_pos.min(state.trigger.max_position),
         instant,
         advanced,
-        looping: false,
+        looping,
         hold: false,
         keep_stopped: false,
-        preset: None,
+        preset,
     };
 
     let (tx, rx) = crossbeam_channel::unbounded::<LiveStatus>();
@@ -394,10 +454,14 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
             let _ = tx.send(status);
         }
     });
-
     let started = Instant::now();
     let summary = instrument.start(&mut workspace, request, sink)?;
     let capture_id = summary.id;
+    let live_decoding = workspace.decoding(capture_id)?;
+    let mut watch = stop_matcher
+        .map(|matcher| ProtocolWatch::new(matcher, Arc::clone(&live_decoding), samplerate));
+    let watching = watch.is_some();
+    let mut poll_watch = |status: &LiveStatus| watch.as_mut().is_some_and(|w| w.poll(status));
 
     let initial = LiveStatus {
         capture_id,
@@ -420,6 +484,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         latest,
         trigger_timed_out,
         total_timed_out,
+        watch_stopped,
         exec: exec_result,
         ..
     } = drive_capture(
@@ -433,8 +498,15 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
             exec: args.value("exec").map(str::to_owned),
             exec_grace,
             cancelled: &|| false,
+            watch: if watching {
+                Some(&mut poll_watch)
+            } else {
+                None
+            },
         },
     )?;
+
+    live_decoding.wait();
 
     if trigger_timed_out {
         let timeout_ms = trigger_timeout.as_millis() as u64;
@@ -461,6 +533,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
                 analog: Vec::new(),
                 output_file: args.value("out").map(str::to_owned),
                 exec: exec_result,
+                protocol_trigger: None,
                 inspect: None,
                 decoders: Vec::new(),
                 fallback_snapshot: Some(fallback),
@@ -500,9 +573,33 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         ));
     }
 
+    // A device failure is the error to report, before any protocol stop it kept from
+    // matching.
     if let Some(ui_err) = &latest.error {
         return Err(CliError::from_ui_error(ui_err));
     }
+    let mut protocol_hit: Option<ProtocolStopHit> = None;
+    if let Some(watch) = watch {
+        let (final_rate, final_trig) = workspace
+            .summary()
+            .map(|s| (s.info.samplerate, s.info.trigger_sample))
+            .unwrap_or((samplerate, latest.trigger_sample));
+        protocol_hit = Some(watch.judge(&latest, final_rate, final_trig, || {
+            let (elapsed_ms, hint) = if total_timed_out {
+                (
+                    total_timeout.as_millis() as u64,
+                    "No decoded event matched the protocol stop condition before --timeout; check channel mapping, decoder config, or raise --timeout.",
+                )
+            } else {
+                (
+                    started.elapsed().as_millis() as u64,
+                    "Finite capture ended before any decoded event matched the protocol stop condition; switch to --mode stream, widen --duration/--samples, or check decoder config.",
+                )
+            };
+            CliError::trigger_timeout(elapsed_ms, Some(hint.into()))
+        })?);
+    }
+
     if total_timed_out && latest.samples == 0 {
         return Err(CliError::runtime(
             "cli.captureTimeout",
@@ -520,15 +617,9 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         let _ = workspace.rename_channel(capture_id, ch, name);
     }
 
-    // Attach requested decoders and wait for completion.
+    // Collect live decoder summaries (decoders already ran during capture when attached via preset).
     let mut decoder_reports = Vec::new();
-    if !decoder_entries.is_empty() {
-        let values: Vec<serde_json::Value> = decoder_entries
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
-        workspace.set_decoders(capture_id, serde_json::Value::Array(values))?;
+    if !decoder_entries.is_empty() || protocol_hit.is_some() {
         let decoding = workspace.decoding(capture_id)?;
         decoding.wait();
         let cap_summary = workspace.summary().ok_or_else(|| {
@@ -566,7 +657,9 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let end_reason = match latest.end {
         Some(EndKind::Completed) => "completed",
         Some(EndKind::Stopped) => {
-            if total_timed_out {
+            if watch_stopped && protocol_hit.is_some() {
+                "protocolTrigger"
+            } else if total_timed_out {
                 "timeout"
             } else {
                 "stopped"
@@ -581,7 +674,8 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         device: state.info.id.clone(),
         driver: state.info.driver.clone(),
         model: state.info.model.clone(),
-        triggered: !has_trigger || latest.trigger_sample.is_some(),
+        triggered: (!has_trigger || latest.trigger_sample.is_some())
+            && (!watching || protocol_hit.is_some()),
         end_reason: end_reason.into(),
         overflow: latest.overflow,
         samplerate: final_summary.info.samplerate,
@@ -600,6 +694,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         analog: final_summary.analog.clone(),
         output_file,
         exec: exec_result,
+        protocol_trigger: protocol_hit,
         inspect: inspect_report,
         decoders: decoder_reports,
         fallback_snapshot: None,
@@ -1159,6 +1254,25 @@ pub fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channel
     raw.saturating_add(raw / 10)
 }
 
+/// The preset of a capture whose `decoders` run live: the open device's own channel names
+/// (such as the Demo protocol pattern's SCL and SDA) with `names` over them, and `decoders` in
+/// place of the device's.
+pub fn live_preset(
+    instrument: &Instrument,
+    names: &BTreeMap<ChannelIndex, String>,
+    decoders: serde_json::Value,
+) -> CapturePreset {
+    let mut channel_names = instrument
+        .device_preset()
+        .map(|preset| preset.channel_names)
+        .unwrap_or_default();
+    channel_names.extend(names.iter().map(|(&ch, name)| (ch, name.clone())));
+    CapturePreset {
+        channel_names,
+        decoders: Some(decoders),
+    }
+}
+
 /// The `--timeout` used when none is given: the requested capture length plus half again, the
 /// trigger timeout when a trigger is armed and a fixed margin, but never less than 60 s, so a
 /// long `--duration` is not cut off by the default.
@@ -1267,6 +1381,9 @@ pub struct CaptureLoop<'a> {
     pub exec_grace: Duration,
     /// Polled while the capture runs; once it returns true the capture is stopped.
     pub cancelled: &'a dyn Fn() -> bool,
+    /// Looked at with the latest status after every batch of statuses and every poll until the
+    /// capture has been stopped; once it returns true the capture is stopped (a protocol stop).
+    pub watch: Option<&'a mut dyn FnMut(&LiveStatus) -> bool>,
 }
 
 /// How [`drive_capture`] left a capture.
@@ -1279,15 +1396,19 @@ pub struct CaptureRun {
     pub total_timed_out: bool,
     /// [`CaptureLoop::cancelled`] asked for the capture to stop.
     pub cancelled: bool,
+    /// [`CaptureLoop::watch`] asked for the capture to stop.
+    pub watch_stopped: bool,
     /// What the `--exec` stimulus did, if one ran.
     pub exec: Option<ExecResult>,
 }
 
 /// Follows a started capture through `rx` until it ends, applying the trigger timeout (only
-/// until the trigger has fired, see [`trigger_fired`]), the total timeout and cancellation.
-/// Statuses queued while nobody was reading (as after `capture_arm`) are read before any
-/// timeout is checked. Once stopped, the capture gets [`STOP_GRACE`] to end before this gives
-/// up with `cli.captureTimeout`.
+/// until the trigger has fired, see [`trigger_fired`]), the total timeout, cancellation and the
+/// [`CaptureLoop::watch`] hook. Statuses queued while nobody was reading (as after
+/// `capture_arm`) are read before any timeout is checked. Once stopped, the capture gets
+/// [`STOP_GRACE`] to end before this gives up with `cli.captureTimeout`. When the status
+/// channel closes without the capture ending, it is reported as failed with
+/// `error.device.lost`; callers must therefore not keep a sender of `rx` themselves.
 pub fn drive_capture(
     instrument: &Instrument,
     rx: &crossbeam_channel::Receiver<LiveStatus>,
@@ -1300,10 +1421,12 @@ pub fn drive_capture(
         stop_grace: STOP_GRACE,
     };
     let mut exec_cmd = opts.exec;
+    let mut watch = opts.watch;
     let mut exec_handle: Option<ExecHandle> = None;
     let mut trigger_timed_out = false;
     let mut total_timed_out = false;
     let mut cancelled = false;
+    let mut watch_stopped = false;
     let mut stopped_at: Option<Duration> = None;
 
     'capture: while latest.phase != LivePhase::Ended {
@@ -1328,11 +1451,28 @@ pub fn drive_capture(
                 }
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                // The capture thread went away without saying the capture ended (it panicked,
+                // say): nothing more will come, so the capture is lost.
+                latest.phase = LivePhase::Ended;
+                latest.end = Some(EndKind::Failed);
+                latest
+                    .error
+                    .get_or_insert_with(|| UiError::new("error.device.lost"));
+                break;
+            }
         }
         let elapsed = opts.started.elapsed();
         if stopped_at.is_none() && (opts.cancelled)() {
             cancelled = true;
+            stopped_at = Some(elapsed);
+            instrument.stop();
+        }
+        if stopped_at.is_none()
+            && let Some(watch) = watch.as_mut()
+            && watch(&latest)
+        {
+            watch_stopped = true;
             stopped_at = Some(elapsed);
             instrument.stop();
         }
@@ -1368,6 +1508,7 @@ pub fn drive_capture(
         trigger_timed_out,
         total_timed_out,
         cancelled,
+        watch_stopped,
         exec,
     })
 }
@@ -1828,6 +1969,7 @@ mod tests {
                 exec: None,
                 exec_grace: Duration::ZERO,
                 cancelled: &|| false,
+                watch: None,
             },
         )
         .expect("the capture ends");
@@ -1859,6 +2001,7 @@ mod tests {
                 exec: None,
                 exec_grace: Duration::ZERO,
                 cancelled: &|| true,
+                watch: None,
             },
         )
         .expect("the stopped capture ends");
@@ -1866,6 +2009,73 @@ mod tests {
         assert!(run.cancelled);
         assert!(!run.trigger_timed_out);
         assert_eq!(run.latest.end, Some(EndKind::Stopped));
+    }
+
+    #[test]
+    fn the_watch_hook_stops_the_capture_and_says_so() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let ender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = tx.send(LiveStatus {
+                phase: LivePhase::Ended,
+                end: Some(EndKind::Stopped),
+                ..waiting()
+            });
+        });
+        let mut looks = 0;
+        let mut watch = |_: &LiveStatus| {
+            looks += 1;
+            looks == 2
+        };
+        let run = drive_capture(
+            &idle_instrument(),
+            &rx,
+            waiting(),
+            CaptureLoop {
+                started: Instant::now(),
+                trigger_timeout: Some(Duration::from_secs(10)),
+                total_timeout: Duration::from_secs(60),
+                exec: None,
+                exec_grace: Duration::ZERO,
+                cancelled: &|| false,
+                watch: Some(&mut watch),
+            },
+        )
+        .expect("the stopped capture ends");
+        ender.join().expect("sender thread");
+        assert!(run.watch_stopped);
+        assert!(!run.cancelled && !run.total_timed_out && !run.trigger_timed_out);
+        // Once the capture has been stopped the hook is not asked again.
+        assert_eq!(looks, 2);
+    }
+
+    #[test]
+    fn a_status_channel_closed_before_the_end_reports_a_lost_device() {
+        let (tx, rx) = crossbeam_channel::unbounded::<LiveStatus>();
+        drop(tx);
+        let started = Instant::now();
+        let run = drive_capture(
+            &idle_instrument(),
+            &rx,
+            waiting(),
+            CaptureLoop {
+                started,
+                trigger_timeout: Some(Duration::from_secs(10)),
+                total_timeout: Duration::from_secs(60),
+                exec: None,
+                exec_grace: Duration::ZERO,
+                cancelled: &|| false,
+                watch: None,
+            },
+        )
+        .expect("returns at once");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(run.latest.phase, LivePhase::Ended);
+        assert_eq!(run.latest.end, Some(EndKind::Failed));
+        assert_eq!(
+            run.latest.error.as_ref().map(|e| e.code.as_str()),
+            Some("error.device.lost")
+        );
     }
 
     #[test]

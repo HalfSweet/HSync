@@ -725,3 +725,240 @@ fn mcp_exec_gets_an_empty_stdin_and_its_grace() {
     assert_eq!(exec["stdout"].as_str().expect("stdout").trim(), "done");
     assert!(client.request("ping", json!({}))["result"].is_object());
 }
+
+#[test]
+fn mcp_diff_assert_and_live_protocol_stop() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    let tools_resp = client.request("tools/list", json!({}));
+    let tools = tools_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    assert!(tools.iter().any(|t| t["name"] == "capture_diff"));
+    assert!(tools.iter().any(|t| t["name"] == "capture_assert"));
+
+    let dsl = demo_protocol_dsl();
+    let dsl_str = dsl.to_str().expect("utf8");
+
+    let open_a = client.call_tool("capture_open", json!({ "path": dsl_str }));
+    assert_eq!(open_a["isError"], false);
+    let cap_a = open_a["structuredContent"]["captureId"]
+        .as_str()
+        .expect("cap_a")
+        .to_owned();
+
+    let open_b = client.call_tool("capture_open", json!({ "path": dsl_str }));
+    assert_eq!(open_b["isError"], false);
+    let cap_b = open_b["structuredContent"]["captureId"]
+        .as_str()
+        .expect("cap_b")
+        .to_owned();
+
+    // Identical diff
+    let diff_same = client.call_tool(
+        "capture_diff",
+        json!({
+            "beforeCaptureId": cap_a,
+            "afterCaptureId": cap_b,
+        }),
+    );
+    assert_eq!(diff_same["isError"], false);
+    assert_eq!(diff_same["structuredContent"]["identical"], true);
+    assert_eq!(diff_same["structuredContent"]["streamsDiverged"], 0);
+
+    // Shorter capture via virtual-demo -> diverged diff
+    let short_cap = client.call_tool(
+        "capture",
+        json!({
+            "demo": true,
+            "samples": "32768",
+        }),
+    );
+    assert_eq!(short_cap["isError"], false);
+    let cap_short = short_cap["structuredContent"]["captureId"]
+        .as_str()
+        .expect("cap_short")
+        .to_owned();
+
+    let diff_short = client.call_tool(
+        "capture_diff",
+        json!({
+            "beforeCaptureId": cap_a,
+            "afterCaptureId": cap_short,
+            "streams": ["i2c"],
+        }),
+    );
+    assert_eq!(diff_short["isError"], false);
+    assert_eq!(diff_short["structuredContent"]["identical"], false);
+    assert!(
+        diff_short["structuredContent"]["streamsDiverged"]
+            .as_u64()
+            .expect("streamsDiverged")
+            >= 1
+    );
+    assert!(diff_short["structuredContent"]["streams"][0]["firstDivergence"].is_object());
+
+    // Assertions: passing + failing
+    let pass_assert = client.call_tool(
+        "capture_assert",
+        json!({
+            "captureId": cap_a,
+            "assertions": [
+                { "kind": "expectEvent", "stream": "i2c", "query": "address 0x62" },
+                { "kind": "forbidEvent", "stream": "i2c", "query": "address 0x7F" },
+                { "kind": "minEvents", "stream": "i2c", "min": 5 }
+            ]
+        }),
+    );
+    assert_eq!(pass_assert["isError"], false);
+    assert_eq!(pass_assert["structuredContent"]["passed"], true);
+    assert_eq!(pass_assert["structuredContent"]["failedCount"], 0);
+
+    let fail_assert = client.call_tool(
+        "capture_assert",
+        json!({
+            "captureId": cap_a,
+            "assertions": [
+                { "kind": "forbidEvent", "stream": "i2c", "query": "address 0x62" }
+            ]
+        }),
+    );
+    assert_eq!(fail_assert["isError"], false);
+    assert_eq!(fail_assert["structuredContent"]["passed"], false);
+    assert_eq!(fail_assert["structuredContent"]["failedCount"], 1);
+
+    // Live software protocol-event early stop
+    let proto_cap = client.call_tool(
+        "capture",
+        json!({
+            "demo": true,
+            "stopOnEvent": "address 0x62",
+            "postTrigger": "5ms",
+            "timeout": "5s",
+        }),
+    );
+    assert_eq!(proto_cap["isError"], false);
+    assert_eq!(proto_cap["structuredContent"]["triggered"], true);
+    assert_eq!(
+        proto_cap["structuredContent"]["endReason"],
+        "protocolTrigger"
+    );
+    assert_eq!(
+        proto_cap["structuredContent"]["protocolTrigger"]["reason"],
+        "event"
+    );
+    assert_eq!(
+        proto_cap["structuredContent"]["protocolTrigger"]["stream"],
+        "i2c"
+    );
+    assert!(proto_cap["structuredContent"]["protocolTrigger"]["matchedEvent"].is_object());
+
+    // Demo counter pattern without explicit decoders must reject protocol stop fast
+    let bad_stop = client.call_tool(
+        "capture",
+        json!({
+            "demo": true,
+            "options": { "pattern": "counter" },
+            "stopOnError": true,
+        }),
+    );
+    assert_eq!(bad_stop["isError"], true);
+    assert_eq!(
+        bad_stop["structuredContent"]["error"]["code"],
+        "cli.stopRequiresDecoder"
+    );
+}
+
+#[test]
+fn mcp_cancels_a_running_protocol_stop_capture() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+    // A looping capture whose stop condition never matches runs until its timeout.
+    let capture_id = client.send_request(
+        "tools/call",
+        json!({
+            "name": "capture",
+            "arguments": {
+                "demo": true,
+                "samples": "32768",
+                "decoders": ["i2c(scl=1,sda=0)"],
+                "stopOnEvent": "zz never zz",
+                "timeout": "60s",
+            },
+        }),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    client.send_notification(
+        "notifications/cancelled",
+        json!({ "requestId": capture_id, "reason": "test" }),
+    );
+    let started = Instant::now();
+    let ping_id = client.send_request("ping", json!({}));
+    let next = client.read_message();
+    assert_eq!(
+        next["id"], ping_id,
+        "the cancelled capture sends no response"
+    );
+    assert!(started.elapsed() < Duration::from_secs(20));
+    let list = client.call_tool("capture_list", json!({}));
+    assert_eq!(list["structuredContent"]["captures"], json!([]));
+}
+
+#[test]
+fn mcp_protocol_stop_and_assertions_check_their_arguments() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    let zero = client.call_tool(
+        "capture",
+        json!({ "demo": true, "decoders": ["i2c(scl=1,sda=0)"], "stopAfterEvents": 0 }),
+    );
+    assert_eq!(error_of(&zero)["code"], "cli.usage");
+    let stray = client.call_tool(
+        "capture",
+        json!({ "demo": true, "decoders": ["i2c(scl=1,sda=0)"], "stopStream": "i2c" }),
+    );
+    assert_eq!(error_of(&stray)["code"], "cli.usage");
+    let unknown = client.call_tool(
+        "capture",
+        json!({
+            "demo": true,
+            "decoders": ["i2c(scl=1,sda=0)"],
+            "stopOnError": true,
+            "stopStream": "nosuch",
+        }),
+    );
+    assert_eq!(error_of(&unknown)["code"], "cli.unknownStopStream");
+
+    let dsl = demo_protocol_dsl();
+    let opened = client.call_tool(
+        "capture_open",
+        json!({ "path": dsl.to_str().expect("utf8") }),
+    );
+    let cap = opened["structuredContent"]["captureId"]
+        .as_str()
+        .expect("captureId")
+        .to_owned();
+    let camel = client.call_tool(
+        "capture_assert",
+        json!({
+            "captureId": cap,
+            "assertions": [
+                { "kind": "noGlitches", "channel": "D0", "maxWidth": "10ns" },
+                { "kind": "channelActivity", "channel": "D0", "expected": "active" },
+                { "kind": "noErrors", "stream": "I²C" }
+            ]
+        }),
+    );
+    assert_eq!(camel["isError"], false, "{camel}");
+    assert_eq!(camel["structuredContent"]["passed"], true, "{camel}");
+    let snake = client.call_tool(
+        "capture_assert",
+        json!({
+            "captureId": cap,
+            "assertions": [{ "kind": "noGlitches", "channel": "D0", "max_width": "10ns" }]
+        }),
+    );
+    assert_eq!(error_of(&snake)["code"], "cli.usage");
+}

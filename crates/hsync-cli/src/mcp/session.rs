@@ -17,17 +17,19 @@ use hsync_session::{
 use hsync_uiharu::Needle;
 use serde_json::{Value, json};
 
+use crate::commands::assert::{AssertionSpec, evaluate_assertions};
 use crate::commands::capture::{
     CaptureLoop, CaptureRun, DEFAULT_EXEC_GRACE, DEFAULT_MAX_MEMORY, DEFAULT_TRIGGER_TIMEOUT,
     DeviceConfigInput, check_output_path, configure_device, current_choice_option,
     current_integer_option, default_total_timeout, drive_capture, estimate_memory_bytes,
-    save_or_export_capture, take_fallback_snapshot,
+    live_preset, save_or_export_capture, take_fallback_snapshot,
 };
 use crate::commands::catalog::{filter_catalog, inspect_protocol};
 use crate::commands::decode::{
     check_decoder_errors, collect_summaries, parse_role, parse_where_expr, timed_row,
 };
 use crate::commands::devices::resolve_device_id;
+use crate::commands::diff::compute_diff;
 use crate::commands::doctor;
 use crate::commands::inspect;
 use crate::commands::measure::parse_delta_spec;
@@ -38,6 +40,7 @@ use crate::mcp::CancelledRequests;
 use crate::open::{channel_name_map, open_capture_file};
 use crate::pipeline::parse_decoder_spec;
 use crate::resources::Resources;
+use crate::stop_on::{ProtocolStopHit, ProtocolStopMatcher, ProtocolStopSpec, ProtocolWatch};
 use crate::transcript::build_transcript;
 use crate::units::{
     Timestamp, format_bytes, parse_bytes, parse_channel_list, parse_duration, parse_position,
@@ -84,6 +87,10 @@ struct CollectPlan<'a> {
     fallback_instant: bool,
     out_path: Option<&'a str>,
     decoders: Vec<hsync_session::DecoderEntry>,
+    /// The decoders were attached when the capture started and ran live.
+    live_decoders: bool,
+    /// Stop the capture once its live decoders see this (a protocol stop).
+    stop: Option<ProtocolStopMatcher>,
     inspect: bool,
 }
 
@@ -194,6 +201,8 @@ impl McpSession {
             "capture_wave" => self.tool_capture_wave(args),
             "capture_measure" => self.tool_capture_measure(args),
             "capture_search" => self.tool_capture_search(args),
+            "capture_diff" => self.tool_capture_diff(args),
+            "capture_assert" => self.tool_capture_assert(args),
             other => Err(CliError::usage(format!("unknown MCP tool '{other}'"))),
         }
     }
@@ -520,7 +529,7 @@ impl McpSession {
         let PreparedCapture {
             state,
             channel_names,
-            request,
+            mut request,
             has_trigger,
             samplerate,
             sample_limit,
@@ -530,9 +539,29 @@ impl McpSession {
             Some(raw) => parse_bytes(raw)?,
             None => DEFAULT_MAX_MEMORY,
         };
+        let post_trigger = str_arg(args, "postTrigger")
+            .map(parse_duration)
+            .transpose()?;
+        let stop_matcher = ProtocolStopMatcher::compile(ProtocolStopSpec {
+            on_error: bool_arg(args, "stopOnError").unwrap_or(false),
+            query: str_arg(args, "stopOnEvent").map(str::to_owned),
+            where_exprs: opt_str_array(args, "stopWhere")?,
+            after_events: u64_arg(args, "stopAfterEvents"),
+            stream: str_arg(args, "stopStream").map(str::to_owned),
+            post_trigger,
+        })?;
         let decoder_specs = opt_str_array(args, "decoders")?;
         let mut ws = self.new_workspace()?;
         let decoder_entries = parse_decoder_list(&ws, &decoder_specs, &channel_names)?;
+        let demo_has_preset_decoders = state.info.driver == hsync_demo::DRIVER_NAME
+            && current_choice_option(&state, OptionKey::Pattern).as_deref() == Some("protocol");
+        if stop_matcher.is_some() && decoder_entries.is_empty() && !demo_has_preset_decoders {
+            return Err(CliError::config(
+                "cli.stopRequiresDecoder",
+                "protocol stop conditions (stopOnError / stopOnEvent / stopAfterEvents) require at least one decoder in 'decoders'",
+                Some("Pass decoders: [\"i2c(scl=0,sda=1)\"] alongside stopOnEvent.".into()),
+            ));
+        }
 
         if bool_arg(args, "dryRun").unwrap_or(false) {
             let active_analog: Vec<ChannelIndex> = state
@@ -581,6 +610,22 @@ impl McpSession {
         let out_path = str_arg(args, "outPath");
         let do_inspect = bool_arg(args, "inspect").unwrap_or(false);
 
+        // Decoders attached when the capture starts run live, so a protocol stop can see them.
+        let live_decoders = !decoder_entries.is_empty();
+        if live_decoders {
+            let values: Vec<Value> = decoder_entries
+                .iter()
+                .map(serde_json::to_value)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
+            request.preset = Some(live_preset(
+                &self.instrument,
+                &channel_names,
+                Value::Array(values),
+            ));
+        }
+        request.looping = stop_matcher.is_some() && state.can_loop;
+
         let (tx, rx) = crossbeam_channel::unbounded::<LiveStatus>();
         let sink: EventSink = Arc::new(move |event| {
             if let SessionEvent::Live(status) = event {
@@ -611,6 +656,8 @@ impl McpSession {
                 fallback_instant,
                 out_path,
                 decoders: decoder_entries,
+                live_decoders,
+                stop: stop_matcher,
                 inspect: do_inspect,
             },
         )
@@ -732,6 +779,8 @@ impl McpSession {
                 fallback_instant,
                 out_path,
                 decoders: decoder_entries,
+                live_decoders: false,
+                stop: None,
                 inspect: do_inspect,
             },
         )?;
@@ -787,11 +836,19 @@ impl McpSession {
             latest,
         } = running;
         let cancelled = self.cancel_check();
+        let live_decoding = ws.decoding(cap_id)?;
+        let samplerate = current_integer_option(&state, OptionKey::Samplerate).unwrap_or(0);
+        let mut watch = plan
+            .stop
+            .map(|matcher| ProtocolWatch::new(matcher, Arc::clone(&live_decoding), samplerate));
+        let watching = watch.is_some();
+        let mut poll_watch = |status: &LiveStatus| watch.as_mut().is_some_and(|w| w.poll(status));
         let CaptureRun {
             latest,
             trigger_timed_out,
             total_timed_out,
             cancelled: was_cancelled,
+            watch_stopped,
             exec: exec_result,
         } = drive_capture(
             &self.instrument,
@@ -804,9 +861,17 @@ impl McpSession {
                 exec: plan.exec,
                 exec_grace: plan.exec_grace,
                 cancelled: &cancelled,
+                watch: if watching {
+                    Some(&mut poll_watch)
+                } else {
+                    None
+                },
             },
         )?;
         if was_cancelled {
+            return Err(cancelled_error());
+        }
+        if !live_decoding.wait_unless(&cancelled) {
             return Err(cancelled_error());
         }
         let out_path = plan.out_path;
@@ -842,8 +907,31 @@ impl McpSession {
             ));
         }
 
+        // A device failure is the error to report, before any protocol stop it kept from
+        // matching.
         if let Some(ui_err) = &latest.error {
             return Err(CliError::from_ui_error(ui_err));
+        }
+        let mut protocol_hit: Option<ProtocolStopHit> = None;
+        if let Some(watch) = watch {
+            let (final_rate, final_trig) = ws
+                .summary()
+                .map(|s| (s.info.samplerate, s.info.trigger_sample))
+                .unwrap_or((samplerate, latest.trigger_sample));
+            protocol_hit = Some(watch.judge(&latest, final_rate, final_trig, || {
+                let (elapsed_ms, hint) = if total_timed_out {
+                    (
+                        plan.total_timeout.as_millis() as u64,
+                        "No decoded event matched the protocol stop condition before timeout; check channel mapping, decoder config, or raise timeout.",
+                    )
+                } else {
+                    (
+                        plan.started.elapsed().as_millis() as u64,
+                        "Finite capture ended before any decoded event matched the protocol stop condition; switch to mode='stream', widen duration/samples, or check decoder config.",
+                    )
+                };
+                CliError::trigger_timeout(elapsed_ms, Some(hint.into()))
+            })?);
         }
         if total_timed_out && latest.samples == 0 {
             return Err(CliError::runtime(
@@ -862,7 +950,12 @@ impl McpSession {
         }
 
         let mut decoder_reports = Vec::new();
-        if !plan.decoders.is_empty() {
+        if plan.live_decoders || protocol_hit.is_some() {
+            let cap_summary = ws.summary().ok_or_else(|| {
+                CliError::runtime("error.session.noCapture", "capture missing", false, None)
+            })?;
+            decoder_reports = collect_summaries(&live_decoding, &cap_summary, 10);
+        } else if !plan.decoders.is_empty() {
             let values: Vec<Value> = plan
                 .decoders
                 .iter()
@@ -900,7 +993,9 @@ impl McpSession {
         let end_reason = match latest.end {
             Some(EndKind::Completed) => "completed",
             Some(EndKind::Stopped) => {
-                if total_timed_out {
+                if watch_stopped && protocol_hit.is_some() {
+                    "protocolTrigger"
+                } else if total_timed_out {
                     "timeout"
                 } else {
                     "stopped"
@@ -923,7 +1018,8 @@ impl McpSession {
             "device": state.info.id,
             "driver": state.info.driver,
             "model": state.info.model,
-            "triggered": !has_trigger || latest.trigger_sample.is_some(),
+            "triggered": (!has_trigger || latest.trigger_sample.is_some())
+                && (!watching || protocol_hit.is_some()),
             "endReason": end_reason,
             "overflow": latest.overflow,
             "samplerate": rate,
@@ -934,6 +1030,7 @@ impl McpSession {
             "analog": final_summary.analog,
             "outputFile": output_file,
             "exec": exec_result,
+            "protocolTrigger": protocol_hit,
             "inspect": inspect_report,
             "decoders": decoder_reports,
         }))
@@ -1845,6 +1942,81 @@ impl McpSession {
                 "capture_search requires exactly one of 'pattern' or 'query'",
             )),
         }
+    }
+
+    fn tool_capture_diff(&self, args: &Value) -> Result<Value, CliError> {
+        let before_id = require_str(args, "beforeCaptureId")?;
+        let after_id = require_str(args, "afterCaptureId")?;
+        let before = self.captures.get(before_id).ok_or_else(|| {
+            CliError::config(
+                "cli.unknownCapture",
+                format!("no in-memory capture with beforeCaptureId '{before_id}'"),
+                Some("Call capture_list to inspect open captures.".into()),
+            )
+        })?;
+        let after = self.captures.get(after_id).ok_or_else(|| {
+            CliError::config(
+                "cli.unknownCapture",
+                format!("no in-memory capture with afterCaptureId '{after_id}'"),
+                Some("Call capture_list to inspect open captures.".into()),
+            )
+        })?;
+        let before_summary = before.workspace.summary().ok_or_else(|| {
+            CliError::runtime(
+                "error.session.noCapture",
+                "before capture missing",
+                false,
+                None,
+            )
+        })?;
+        let mut names = channel_name_map(&before_summary);
+        if let Some(after_summary) = after.workspace.summary() {
+            for (ch, name) in channel_name_map(&after_summary) {
+                names.entry(ch).or_insert(name);
+            }
+        }
+        let selected = match str_arg(args, "channels") {
+            Some(raw) => Some(parse_channel_list(raw, &names)?),
+            None => None,
+        };
+        let streams = opt_str_array(args, "streams")?;
+        let context = u64_arg(args, "context").unwrap_or(2) as usize;
+
+        let report = compute_diff(
+            &before.workspace,
+            before.capture_id,
+            &after.workspace,
+            after.capture_id,
+            selected.as_deref(),
+            &streams,
+            context,
+        )?;
+        let mut value = serde_json::to_value(&report)
+            .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("beforeCaptureId".into(), json!(before_id));
+            obj.insert("afterCaptureId".into(), json!(after_id));
+        }
+        Ok(value)
+    }
+
+    fn tool_capture_assert(&self, args: &Value) -> Result<Value, CliError> {
+        let (handle, stored) = self.get_capture(args)?;
+        let raw_assertions = args
+            .get("assertions")
+            .ok_or_else(|| CliError::usage("capture_assert requires an 'assertions' array"))?;
+        let specs: Vec<AssertionSpec> = serde_json::from_value(raw_assertions.clone())
+            .map_err(|e| CliError::usage(format!("invalid 'assertions' specification: {e}")))?;
+        if specs.is_empty() {
+            return Err(CliError::usage("'assertions' array must not be empty"));
+        }
+        let report = evaluate_assertions(&stored.workspace, stored.capture_id, &specs)?;
+        let mut value = serde_json::to_value(&report)
+            .map_err(|e| CliError::runtime("cli.json", e.to_string(), false, None))?;
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("captureId".into(), json!(handle));
+        }
+        Ok(value)
     }
 }
 

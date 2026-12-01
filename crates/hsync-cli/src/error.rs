@@ -23,6 +23,8 @@ pub enum ErrorKind {
     Runtime,
     /// Capture armed but trigger never fired within the timeout (exit code 3).
     TriggerTimeout,
+    /// One or more declarative assertions failed (exit code 4).
+    AssertionFailed,
 }
 
 impl ErrorKind {
@@ -32,6 +34,7 @@ impl ErrorKind {
             Self::Runtime => ExitCode::from(1),
             Self::Usage => ExitCode::from(2),
             Self::TriggerTimeout => ExitCode::from(3),
+            Self::AssertionFailed => ExitCode::from(4),
         }
     }
 }
@@ -82,6 +85,9 @@ pub enum CliError {
     /// A capture was armed but its trigger never fired within the timeout (exit code 3).
     #[error(transparent)]
     TriggerTimeout(Box<ErrorDetails>),
+    /// One or more declarative assertions failed (exit code 4).
+    #[error(transparent)]
+    AssertionFailed(Box<ErrorDetails>),
 }
 
 impl CliError {
@@ -91,6 +97,7 @@ impl CliError {
             ErrorKind::Usage => Self::Usage(details),
             ErrorKind::Runtime => Self::Runtime(details),
             ErrorKind::TriggerTimeout => Self::TriggerTimeout(details),
+            ErrorKind::AssertionFailed => Self::AssertionFailed(details),
         }
     }
 
@@ -137,6 +144,16 @@ impl CliError {
         .with_param("timeoutMs", timeout_ms)
     }
 
+    /// Assertion failure (exit code 4).
+    pub fn assertion_failed(failed_count: usize) -> Self {
+        Self::AssertionFailed(Box::new(ErrorDetails::new(
+            "cli.assertionFailed",
+            format!("{failed_count} assertion(s) failed"),
+            false,
+        )))
+        .with_param("failedCount", failed_count)
+    }
+
     /// Translates a [`UiError`] into a [`CliError`] with English text and recovery guidance.
     pub fn from_ui_error(error: &UiError) -> Self {
         let (kind, template, retryable, hint) = describe_ui_code(&error.code);
@@ -154,17 +171,19 @@ impl CliError {
 
     fn details(&self) -> &ErrorDetails {
         match self {
-            Self::Usage(details) | Self::Runtime(details) | Self::TriggerTimeout(details) => {
-                details
-            }
+            Self::Usage(details)
+            | Self::Runtime(details)
+            | Self::TriggerTimeout(details)
+            | Self::AssertionFailed(details) => details,
         }
     }
 
     fn details_mut(&mut self) -> &mut ErrorDetails {
         match self {
-            Self::Usage(details) | Self::Runtime(details) | Self::TriggerTimeout(details) => {
-                details
-            }
+            Self::Usage(details)
+            | Self::Runtime(details)
+            | Self::TriggerTimeout(details)
+            | Self::AssertionFailed(details) => details,
         }
     }
 
@@ -174,6 +193,7 @@ impl CliError {
             Self::Usage(_) => ErrorKind::Usage,
             Self::Runtime(_) => ErrorKind::Runtime,
             Self::TriggerTimeout(_) => ErrorKind::TriggerTimeout,
+            Self::AssertionFailed(_) => ErrorKind::AssertionFailed,
         }
     }
 

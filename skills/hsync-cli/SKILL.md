@@ -73,16 +73,38 @@ When decoding shows framing errors, NACKs, wrong CPOL/CPHA, or glitches, inspect
 - Pulse width and period: `hsync-cli measure /tmp/cap.hsync --pulse CLK@t+10us --json`; when the result says `truncated`, the capture cut the pulse off, so do not read its width (or a missing period) as the signal's.
 - Setup/hold or latency: `hsync-cli measure /tmp/cap.hsync --delta CS:fall..CLK:rise --json`
 
-## 4. Custom Protocols (`--ir`)
+## 4. Closed-Loop Verification (`diff`, `assert` & Live Protocol Stop)
 
-If the DUT uses a proprietary protocol, compile a `uiharu` TypeScript DSL decoder to IR JSON and pass `--ir <module.json>` to `catalog`, `capture`, or `decode` (and `--save` to embed the custom module inside the `.hsync` file).
+When iterating on firmware fixes or running hardware-in-the-loop regression checks:
 
-## 5. Stateful MCP Mode (`hsync-cli mcp`)
+- **Live protocol-event early stop**: when hunting intermittent bus faults (e.g. a sporadic I2C NACK, UART framing error, or specific command frame), stream continuously and stop automatically right after the event occurs:
+  ```sh
+  hsync-cli capture --channels 0-1 --rate 4MHz --decoder 'i2c(scl=0,sda=1)' \
+    --stop-on-error --post-trigger 5ms --timeout 30s -o /tmp/fault.hsync --json
+  ```
+  `--stop-after-events N` with `--stop-on-event`/`--stop-where` stops at the Nth match (e.g. the third NACK). A decoder that cannot run, or a `--stop-stream` naming nothing, fails at once with its own error instead of a trigger timeout; check `endReason` (`protocolTrigger` only when the match stopped the capture) and `protocolTrigger.evictedFromBuffer`.
+- **Before/after diff**: compare a baseline capture against a post-fix capture across signal metrics and decoded transcripts to pinpoint the exact first divergence:
+  ```sh
+  hsync-cli diff /tmp/before.hsync /tmp/after.hsync --json
+  ```
+- **Declarative pass/fail assertions**: encode expected signal frequencies, glitch bounds, timing deltas, and protocol invariants (exits `0` on pass, `4` on assertion failure with structured evidence):
+  ```sh
+  hsync-cli assert /tmp/after.hsync \
+    --active SCL --freq SCL=95kHz..105kHz --no-errors \
+    --expect-event 'i2c:address 0x62' --json
+  ```
+  In `--rules` files and MCP `capture_assert`, every field is camelCase (`minHz`, `maxHz`, `maxWidth`) and `channelActivity.expected` is one of `active`, `constantHigh`, `constantLow`, `empty`. A `diff` stream can be `identical` and `truncated` at once: long streams are compared on their first transcript lines.
+
+## 5. Custom Protocols (`--ir`)
+
+If the DUT uses a proprietary protocol, compile a `uiharu` TypeScript DSL decoder to IR JSON and pass `--ir <module.json>` to `catalog`, `capture`, `decode`, `diff`, or `assert` (and `--save` in `decode` to embed the custom module inside the `.hsync` file).
+
+## 6. Stateful MCP Mode (`hsync-cli mcp`)
 
 When connected via MCP (`hsync-cli mcp`), prefer the stateful workflow:
 
 - Call `device_open` once at the start of debugging so firmware/bitstreams stay resident across captures, and `device_close` when finished to release the USB interface.
 - For complex DUT stimulation (flashing firmware, resetting via OpenOCD, sending serial commands), use two-phase `capture_arm` → stimulate DUT → `capture_collect` instead of stuffing everything into a shell command.
-- Keep captures in memory (`captureId`) while running `capture_inspect`, `decode_set`, `decode_summary`, `decode_query`, `capture_wave`, and `capture_measure`; call `capture_save` to persist `.hsync` artifacts for human review and `capture_close` to free RAM when done. `maxMemory` counts every capture the session holds, so close the ones you no longer need.
+- Keep captures in memory (`captureId`) while running `capture_inspect`, `decode_set`, `decode_summary`, `decode_query`, `capture_wave`, `capture_measure`, `capture_diff`, and `capture_assert`; call `capture_save` to persist `.hsync` artifacts for human review and `capture_close` to free RAM when done. `maxMemory` counts every capture the session holds, so close the ones you no longer need.
 - Pass arguments with the types the tool schema declares (sizes, rates and durations are strings such as `"4096"`, `"1MHz"`, `"10ms"`); unknown or mistyped parameters are rejected.
 - `capture_collect` counts `triggerTimeout` and `timeout` from the collect call, so stimulate the DUT for as long as needed after `capture_arm`. If saving to `outPath` fails, the capture stays in memory under the `captureId` the error names.

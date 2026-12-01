@@ -679,3 +679,59 @@ fn a_decode_wait_gives_up_when_cancelled() {
     assert!(started.elapsed() < Duration::from_secs(5));
     instrument.stop();
 }
+
+#[test]
+fn settled_windows_read_every_event_of_a_stream_once() {
+    let (mut workspace, events) = workspace();
+    let summary = workspace.open_demo(&demo_path()).expect("demo");
+    decoded(&events, summary.id, 4);
+    let decoding = workspace.decoding(summary.id).expect("decoders");
+    let all = hsync_session::EventFilter::default();
+
+    // The UART stream has ended: one window from 0 holds all 47 events.
+    let window = decoding.settled_since(1, 0, 0).expect("stream");
+    assert_eq!((window.starts.start, window.events), (0, 47));
+    assert_eq!(window.dropped, 0);
+    let mut rows = Vec::new();
+    let seen = decoding
+        .for_each_match_starting(1, 0, window.starts.clone(), &all, 0, |row| {
+            rows.push(row);
+            true
+        })
+        .expect("stream");
+    assert_eq!(seen, 47);
+    let page = decoding.stream(1, 0, None, false, 0, 100).expect("page");
+    assert_eq!(rows, page.rows);
+
+    // Read on from the window's end, nothing is left; split anywhere, nothing repeats.
+    let rest = decoding
+        .settled_since(1, 0, window.starts.end)
+        .expect("stream");
+    assert_eq!(rest.events, 0);
+    let split = page.rows[20].start;
+    let mut halves = Vec::new();
+    for starts in [0..split, split..u64::MAX] {
+        decoding.for_each_match_starting(1, 0, starts, &all, 0, |row| {
+            halves.push(row.index);
+            true
+        });
+    }
+    assert_eq!(halves, (0..47).collect::<Vec<u32>>());
+    assert_eq!(decoding.settled_since(1, 9, 0), None);
+    assert_eq!(decoding.settled_since(9, 0, 0), None);
+}
+
+#[test]
+fn the_demo_device_offers_its_protocol_preset() {
+    let instrument = demo_instrument();
+    let preset = instrument.device_preset().expect("protocol pattern preset");
+    assert_eq!(
+        preset.channel_names.get(&0).map(String::as_str),
+        Some("SDA")
+    );
+    assert_eq!(
+        preset.channel_names.get(&1).map(String::as_str),
+        Some("SCL")
+    );
+    assert!(preset.decoders.is_some());
+}

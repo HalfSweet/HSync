@@ -28,6 +28,20 @@ pub struct StreamProgress {
     pub ended: bool,
 }
 
+/// A stretch of a stream's events that have settled since an earlier one (see
+/// [`Decoder::settled_since`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledWindow {
+    /// The events whose start lies here are final, in the stores' ticks: counted from the first
+    /// sample the capture ever held. Pass its end as `from` to read on from it.
+    pub starts: Range<u64>,
+    /// Events starting in the window.
+    pub events: usize,
+    /// Samples the capture had dropped from its front: a store tick less this is the capture's
+    /// sample position.
+    pub dropped: SampleIndex,
+}
+
 /// An event a search found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -217,6 +231,48 @@ impl Decoder {
                 shift_row(row, dropped);
             }
             page
+        })
+    }
+
+    /// The events of stream `stream` that have settled since store tick `from`: those starting
+    /// at or after `from` and before the stream's settled tick, or every one from `from` on once
+    /// the stream has ended. Nothing more can start before the settled tick (see
+    /// `uiharu/docs/design.md`), so passing each window's end as the next `from` reads every
+    /// event once, as it settles, however the store is pruned meanwhile.
+    pub fn settled_since(&self, stream: usize, from: u64) -> Option<SettledWindow> {
+        self.with_store(stream, |store, dropped| {
+            let end = if store.ended().is_some() {
+                u64::MAX
+            } else {
+                store.settled().0
+            }
+            .max(from);
+            SettledWindow {
+                events: store.starting(from..end).len(),
+                starts: from..end,
+                dropped,
+            }
+        })
+    }
+
+    /// Visits the events of stream `stream` starting inside `starts` (store ticks, as a
+    /// [`SettledWindow`] gives them) that match `filter` (its range is not applied), shifted to
+    /// the capture's sample positions, passing over the first `skip` matches, until `visit`
+    /// returns `false`. The stream stays locked while `visit` runs. Returns the number of matches
+    /// seen, the skipped ones included.
+    pub fn for_each_match_starting(
+        &self,
+        stream: usize,
+        starts: Range<u64>,
+        filter: &EventFilter,
+        skip: usize,
+        mut visit: impl FnMut(EventRow) -> bool,
+    ) -> Option<usize> {
+        self.with_store(stream, |store, dropped| {
+            store.for_each_match_starting(starts, filter, skip, |mut row| {
+                shift_row(&mut row, dropped);
+                visit(row)
+            })
         })
     }
 

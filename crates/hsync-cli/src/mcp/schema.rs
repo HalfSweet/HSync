@@ -418,7 +418,72 @@ fn build_tools() -> Vec<Value> {
                 }
             }),
         ),
+        tool(
+            "capture_diff",
+            "Compare two in-memory captures (beforeCaptureId vs afterCaptureId) across signal metrics (activity, edges, frequency) and decoded transcripts (first divergence).",
+            json!({
+                "type": "object",
+                "required": ["beforeCaptureId", "afterCaptureId"],
+                "properties": {
+                    "beforeCaptureId": { "type": "string", "description": "Baseline captureId." },
+                    "afterCaptureId": { "type": "string", "description": "Comparison captureId." },
+                    "channels": { "type": "string", "description": "Optional channel subset." },
+                    "streams": { "type": "array", "items": { "type": "string" }, "description": "Optional exposed stream filter." },
+                    "context": { "type": "integer", "minimum": 0, "description": "Context transcript lines before first divergence (default 2)." }
+                }
+            }),
+        ),
+        tool(
+            "capture_assert",
+            "Evaluate declarative assertions (noErrors, minEvents, maxEvents, expectEvent, forbidEvent, frequencyRange, channelActivity, noGlitches, deltaBound) against an in-memory capture.",
+            json!({
+                "type": "object",
+                "required": ["assertions"],
+                "properties": {
+                    "captureId": { "type": "string", "description": "Capture handle (defaults to active capture)." },
+                    "assertions": {
+                        "type": "array",
+                        "description": "Array of assertion objects tagged by 'kind'; field names are camelCase and unknown fields are rejected.",
+                        "items": assertion_schema()
+                    }
+                }
+            }),
+        ),
     ]
+}
+
+/// One assertion of `capture_assert`: an object per `kind` with its own fields, as
+/// `AssertionSpec` reads them.
+fn assertion_schema() -> Value {
+    let string = json!({ "type": "string" });
+    let kind = |name: &str, required: &[&str], props: Value| {
+        let mut properties = json!({ "kind": { "const": name } });
+        if let (Some(all), Some(extra)) = (properties.as_object_mut(), props.as_object()) {
+            all.extend(extra.clone());
+        }
+        let mut required: Vec<&str> = required.to_vec();
+        required.insert(0, "kind");
+        json!({
+            "type": "object",
+            "required": required,
+            "properties": properties,
+            "additionalProperties": false,
+        })
+    };
+    json!({
+        "type": "object",
+        "oneOf": [
+            kind("noErrors", &[], json!({ "stream": string })),
+            kind("minEvents", &["stream", "min"], json!({ "stream": string, "min": { "type": "integer", "minimum": 0 } })),
+            kind("maxEvents", &["stream", "max"], json!({ "stream": string, "max": { "type": "integer", "minimum": 0 } })),
+            kind("expectEvent", &["query"], json!({ "stream": string, "query": string })),
+            kind("forbidEvent", &["query"], json!({ "stream": string, "query": string })),
+            kind("frequencyRange", &["channel", "minHz", "maxHz"], json!({ "channel": string, "minHz": { "type": "number" }, "maxHz": { "type": "number" } })),
+            kind("channelActivity", &["channel", "expected"], json!({ "channel": string, "expected": { "enum": ["active", "constantHigh", "constantLow", "empty"] } })),
+            kind("noGlitches", &["channel", "maxWidth"], json!({ "channel": string, "maxWidth": { "type": "string", "description": "Widest pulse counted as a glitch, e.g. '200ns'." } })),
+            kind("deltaBound", &["delta", "min", "max"], json!({ "delta": { "type": "string", "description": "e.g. 'CS:fall..CLK:rise'." }, "min": string, "max": string })),
+        ]
+    })
 }
 
 fn tool(name: &str, description: &str, mut input_schema: Value) -> Value {
@@ -533,6 +598,30 @@ fn capture_schema(include_one_shot: bool) -> Value {
         props.insert(
             "inspect".into(),
             json!({ "type": "boolean", "description": "Include L0 inspect profile in response." }),
+        );
+        props.insert(
+            "stopOnError".into(),
+            json!({ "type": "boolean", "description": "Software protocol trigger: stop live capture once any decoder reports an error." }),
+        );
+        props.insert(
+            "stopOnEvent".into(),
+            json!({ "type": "string", "description": "Software protocol trigger: stop live capture once a decoded event matches this query." }),
+        );
+        props.insert(
+            "stopWhere".into(),
+            json!({ "type": "array", "items": { "type": "string" }, "description": "Structured field filters for software protocol trigger (e.g. 'address=0x62')." }),
+        );
+        props.insert(
+            "stopAfterEvents".into(),
+            json!({ "type": "integer", "minimum": 1, "description": "Stop live capture at a stream's Nth decoded event, or at its Nth event matching stopOnEvent/stopWhere when either is given." }),
+        );
+        props.insert(
+            "stopStream".into(),
+            json!({ "type": "string", "description": "Restrict software protocol trigger to this exposed stream, or to the streams of the decoder with this label." }),
+        );
+        props.insert(
+            "postTrigger".into(),
+            json!({ "type": "string", "description": "Trailing capture duration after protocol trigger hits (e.g. '5ms')." }),
         );
     }
     json!({
