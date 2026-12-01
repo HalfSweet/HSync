@@ -1680,6 +1680,14 @@ impl McpSession {
                     return Err(CliError::usage("'from' must not exceed 'to'"));
                 }
                 let conditions = parse_pattern(raw_pattern, &names)?;
+                // `find_pattern` finds nothing on a missing channel; report the typo instead
+                // of 0 hits.
+                if let Some(missing) = conditions
+                    .iter()
+                    .find(|c| capture.channel(c.channel).is_none())
+                {
+                    return Err(SessionError::UnknownChannel(missing.channel).into());
+                }
                 let reverse = bool_arg(args, "reverse").unwrap_or(false);
                 let mut hits = Vec::new();
                 let mut truncated = false;
