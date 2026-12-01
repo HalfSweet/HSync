@@ -219,6 +219,29 @@ impl Decoder {
             page
         })
     }
+
+    /// Visits the events of stream `stream` matching `filter`, shifted to the capture's sample
+    /// positions, passing over the first `skip` matches, until `visit` returns `false` (see
+    /// [`Store::for_each_match`]). The stream stays locked while `visit` runs. Returns the
+    /// number of matches seen, the skipped ones included.
+    pub fn for_each_match(
+        &self,
+        stream: usize,
+        filter: &EventFilter,
+        skip: usize,
+        mut visit: impl FnMut(EventRow) -> bool,
+    ) -> Option<usize> {
+        self.with_store(stream, |store, dropped| {
+            let scope = filter
+                .range
+                .clone()
+                .map(|range| Self::absolute(range, dropped));
+            store.for_each_match(scope, filter, skip, |mut row| {
+                shift_row(&mut row, dropped);
+                visit(row)
+            })
+        })
+    }
 }
 
 #[cfg(test)]

@@ -187,6 +187,43 @@ impl Store {
         }
     }
 
+    /// Indices of the events over `scope` (in store ticks), in store order.
+    fn scope_indices(&self, scope: Option<TickRange>) -> Box<dyn Iterator<Item = usize> + '_> {
+        match scope {
+            Some(range) if range.start >= range.end => Box::new(std::iter::empty()),
+            Some(range) => Box::new(self.overlapping(range)),
+            None => Box::new(0..self.len()),
+        }
+    }
+
+    /// Tests event `index` against `filter`'s kind, role, needle and field criteria (its range
+    /// is applied through the scope).
+    fn test_entry(&self, index: usize, filter: &EventFilter) -> EntryMatch {
+        let Some((_, _, kind, role)) = self.entry_meta(index) else {
+            return EntryMatch::No;
+        };
+        if !filter.roles.is_empty() && !filter.roles.contains(&role) {
+            return EntryMatch::No;
+        }
+        if !filter.kinds.is_empty() && !filter.kinds.iter().any(|k| k.eq_ignore_ascii_case(kind)) {
+            return EntryMatch::No;
+        }
+        if let Some(needle) = &filter.needle
+            && !self.entry_matches_needle(index, needle)
+        {
+            return EntryMatch::No;
+        }
+        if filter.fields.is_empty() {
+            return EntryMatch::Yes(None);
+        }
+        match self.row(index) {
+            Some(row) if filter.fields.iter().all(|f| f.matches(&row.payload)) => {
+                EntryMatch::Yes(Some(row))
+            }
+            _ => EntryMatch::No,
+        }
+    }
+
     /// Returns a page of events matching `filter` over `scope` (already shifted into store ticks).
     pub fn filter(
         &self,
@@ -197,55 +234,17 @@ impl Store {
     ) -> EventPage {
         let mut total = 0usize;
         let mut rows = Vec::with_capacity(limit.min(256));
-        let check_index = |index: usize, total: &mut usize, rows: &mut Vec<EventRow>| {
-            let Some((_, _, kind, role)) = self.entry_meta(index) else {
-                return;
+        for index in self.scope_indices(scope) {
+            let EntryMatch::Yes(row) = self.test_entry(index, filter) else {
+                continue;
             };
-            if !filter.roles.is_empty() && !filter.roles.contains(&role) {
-                return;
-            }
-            if !filter.kinds.is_empty()
-                && !filter.kinds.iter().any(|k| k.eq_ignore_ascii_case(kind))
-            {
-                return;
-            }
-            if let Some(needle) = &filter.needle
-                && !self.entry_matches_needle(index, needle)
-            {
-                return;
-            }
-            let row_opt = if !filter.fields.is_empty() {
-                let Some(row) = self.row(index) else {
-                    return;
-                };
-                if !filter.fields.iter().all(|f| f.matches(&row.payload)) {
-                    return;
-                }
-                Some(row)
-            } else {
-                None
-            };
-            let matched = *total;
-            *total += 1;
+            let matched = total;
+            total += 1;
             if matched >= offset
                 && rows.len() < limit
-                && let Some(row) = row_opt.or_else(|| self.row(index))
+                && let Some(row) = row.or_else(|| self.row(index))
             {
                 rows.push(row);
-            }
-        };
-
-        match scope {
-            Some(range) if range.start >= range.end => {}
-            Some(range) => {
-                for index in self.overlapping(range) {
-                    check_index(index, &mut total, &mut rows);
-                }
-            }
-            None => {
-                for index in 0..self.len() {
-                    check_index(index, &mut total, &mut rows);
-                }
             }
         }
 
@@ -255,6 +254,43 @@ impl Store {
             rows,
         }
     }
+
+    /// Visits, in store order, the events matching `filter` over `scope` (already shifted into
+    /// store ticks), passing over the first `skip` matches, until `visit` returns `false`.
+    /// Unlike [`Self::filter`] it neither counts the matches after the last one visited nor
+    /// rescans the stream for each page, so reading every match costs one pass. Returns the
+    /// number of matches seen, the skipped ones included.
+    pub fn for_each_match(
+        &self,
+        scope: Option<TickRange>,
+        filter: &EventFilter,
+        skip: usize,
+        mut visit: impl FnMut(EventRow) -> bool,
+    ) -> usize {
+        let mut seen = 0usize;
+        for index in self.scope_indices(scope) {
+            let EntryMatch::Yes(row) = self.test_entry(index, filter) else {
+                continue;
+            };
+            seen += 1;
+            if seen <= skip {
+                continue;
+            }
+            if let Some(row) = row.or_else(|| self.row(index))
+                && !visit(row)
+            {
+                break;
+            }
+        }
+        seen
+    }
+}
+
+/// Outcome of testing one event against an [`EventFilter`].
+enum EntryMatch {
+    No,
+    /// It matches; the row is included when testing it had to build it.
+    Yes(Option<EventRow>),
 }
 
 #[cfg(test)]
