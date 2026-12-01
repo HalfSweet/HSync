@@ -869,3 +869,96 @@ fn mcp_diff_assert_and_live_protocol_stop() {
         "cli.stopRequiresDecoder"
     );
 }
+
+#[test]
+fn mcp_cancels_a_running_protocol_stop_capture() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+    // A looping capture whose stop condition never matches runs until its timeout.
+    let capture_id = client.send_request(
+        "tools/call",
+        json!({
+            "name": "capture",
+            "arguments": {
+                "demo": true,
+                "samples": "32768",
+                "decoders": ["i2c(scl=1,sda=0)"],
+                "stopOnEvent": "zz never zz",
+                "timeout": "60s",
+            },
+        }),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    client.send_notification(
+        "notifications/cancelled",
+        json!({ "requestId": capture_id, "reason": "test" }),
+    );
+    let started = Instant::now();
+    let ping_id = client.send_request("ping", json!({}));
+    let next = client.read_message();
+    assert_eq!(
+        next["id"], ping_id,
+        "the cancelled capture sends no response"
+    );
+    assert!(started.elapsed() < Duration::from_secs(20));
+    let list = client.call_tool("capture_list", json!({}));
+    assert_eq!(list["structuredContent"]["captures"], json!([]));
+}
+
+#[test]
+fn mcp_protocol_stop_and_assertions_check_their_arguments() {
+    let mut client = McpClient::spawn();
+    let _ = client.request("initialize", json!({ "protocolVersion": "2025-03-26" }));
+
+    let zero = client.call_tool(
+        "capture",
+        json!({ "demo": true, "decoders": ["i2c(scl=1,sda=0)"], "stopAfterEvents": 0 }),
+    );
+    assert_eq!(error_of(&zero)["code"], "cli.usage");
+    let stray = client.call_tool(
+        "capture",
+        json!({ "demo": true, "decoders": ["i2c(scl=1,sda=0)"], "stopStream": "i2c" }),
+    );
+    assert_eq!(error_of(&stray)["code"], "cli.usage");
+    let unknown = client.call_tool(
+        "capture",
+        json!({
+            "demo": true,
+            "decoders": ["i2c(scl=1,sda=0)"],
+            "stopOnError": true,
+            "stopStream": "nosuch",
+        }),
+    );
+    assert_eq!(error_of(&unknown)["code"], "cli.unknownStopStream");
+
+    let dsl = demo_protocol_dsl();
+    let opened = client.call_tool(
+        "capture_open",
+        json!({ "path": dsl.to_str().expect("utf8") }),
+    );
+    let cap = opened["structuredContent"]["captureId"]
+        .as_str()
+        .expect("captureId")
+        .to_owned();
+    let camel = client.call_tool(
+        "capture_assert",
+        json!({
+            "captureId": cap,
+            "assertions": [
+                { "kind": "noGlitches", "channel": "D0", "maxWidth": "10ns" },
+                { "kind": "channelActivity", "channel": "D0", "expected": "active" },
+                { "kind": "noErrors", "stream": "I²C" }
+            ]
+        }),
+    );
+    assert_eq!(camel["isError"], false, "{camel}");
+    assert_eq!(camel["structuredContent"]["passed"], true, "{camel}");
+    let snake = client.call_tool(
+        "capture_assert",
+        json!({
+            "captureId": cap,
+            "assertions": [{ "kind": "noGlitches", "channel": "D0", "max_width": "10ns" }]
+        }),
+    );
+    assert_eq!(error_of(&snake)["code"], "cli.usage");
+}

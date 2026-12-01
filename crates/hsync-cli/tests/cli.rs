@@ -1073,3 +1073,179 @@ fn assert_edge_cases_reject_missing_streams_channels_and_decoder_errors() {
     let err_json: Value = serde_json::from_slice(&out.stderr).expect("json error");
     assert_eq!(err_json["error"]["code"], "error.session.unknownChannel");
 }
+
+fn error_code(output: &Output) -> String {
+    let err: Value = serde_json::from_slice(&output.stderr).expect("JSON error on stderr");
+    err["error"]["code"]
+        .as_str()
+        .expect("error code")
+        .to_owned()
+}
+
+#[test]
+fn protocol_stop_counts_decoded_events_across_a_looping_ring() {
+    // A 32 Ki-sample ring holds far fewer than 300 I²C events: the count must survive the
+    // ring dropping its oldest ones.
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--samples",
+        "32768",
+        "--stop-after-events",
+        "300",
+        "--stop-stream",
+        "i2c",
+        "--timeout",
+        "30s",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report = parse_json(&out);
+    assert_eq!(report["endReason"], "protocolTrigger");
+    assert_eq!(report["sampleCount"], 32768);
+    assert_eq!(report["protocolTrigger"]["reason"], "eventCount");
+    assert_eq!(report["protocolTrigger"]["eventCount"], 300);
+}
+
+#[test]
+fn protocol_stop_after_events_with_a_filter_stops_at_the_nth_match() {
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--samples",
+        "1M",
+        "--stop-where",
+        "address=0x62",
+        "--stop-after-events",
+        "3",
+        "--stop-stream",
+        "i2c",
+        "--timeout",
+        "30s",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let hit = &parse_json(&out)["protocolTrigger"];
+    assert_eq!(hit["reason"], "eventCount");
+    assert_eq!(hit["matchCount"], 3);
+    assert_eq!(hit["matchedEvent"]["payload"]["address"], 0x62);
+}
+
+#[test]
+fn protocol_stop_fails_fast_when_it_cannot_match_and_rejects_stray_options() {
+    // The decoder reads channels that are not enabled: fail with its error, not a timeout.
+    let started = std::time::Instant::now();
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--channels",
+        "0-1",
+        "--decoder",
+        "i2c(scl=2,sda=3)",
+        "--stop-on-error",
+        "--timeout",
+        "30s",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(error_code(&out), "error.decode.missingChannels");
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--decoder",
+        "i2c(scl=1,sda=0)",
+        "--stop-on-error",
+        "--stop-stream",
+        "nosuch",
+        "--timeout",
+        "30s",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(error_code(&out), "cli.unknownStopStream");
+
+    for stray in [
+        &["--stop-after-events", "0"][..],
+        &["--stop-stream", "i2c"][..],
+        &["--post-trigger", "5ms"][..],
+    ] {
+        let mut args = vec![
+            "capture",
+            "--demo",
+            "--decoder",
+            "i2c(scl=1,sda=0)",
+            "--json",
+        ];
+        args.extend(stray);
+        let out = run_cli(&args);
+        assert_eq!(out.status.code(), Some(2), "{stray:?}");
+        assert_eq!(error_code(&out), "cli.usage", "{stray:?}");
+    }
+}
+
+#[test]
+fn explicit_decoders_keep_the_demo_patterns_channel_names() {
+    let out = run_cli(&[
+        "capture",
+        "--demo",
+        "--samples",
+        "32768",
+        "--decoder",
+        "i2c(scl=1,sda=0)",
+        "--json",
+    ]);
+    assert!(out.status.success());
+    let channels = &parse_json(&out)["channels"];
+    assert_eq!(channels[0]["name"], "SDA");
+    assert_eq!(channels[1]["name"], "SCL");
+}
+
+#[test]
+fn assert_rules_take_camel_case_fields_and_reject_others() {
+    let dsl = demo_protocol_dsl();
+    let dsl_str = dsl.to_str().expect("utf-8 path");
+    let rules = temp_path("camel-rules.json");
+    std::fs::write(
+        &rules,
+        r#"[{ "kind": "noGlitches", "channel": "D0", "maxWidth": "10ns" },
+            { "kind": "channelActivity", "channel": "D0", "expected": "active" }]"#,
+    )
+    .expect("write rules");
+    let out = run_cli(&[
+        "assert",
+        dsl_str,
+        "--rules",
+        rules.to_str().expect("utf8"),
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    std::fs::write(
+        &rules,
+        r#"[{ "kind": "noGlitches", "channel": "D0", "max_width": "10ns" }]"#,
+    )
+    .expect("write rules");
+    let out = run_cli(&[
+        "assert",
+        dsl_str,
+        "--rules",
+        rules.to_str().expect("utf8"),
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let _ = std::fs::remove_file(rules);
+}
