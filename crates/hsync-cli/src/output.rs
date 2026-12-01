@@ -1,6 +1,6 @@
 //! Standard output that tolerates a reader closing the pipe early.
 //!
-//! Rust ignores `SIGPIPE`, so `outln!` panics when the reader of `hsync-cli … | head` closes
+//! Rust ignores `SIGPIPE`, so `println!` panics when the reader of `hsync-cli … | head` closes
 //! the pipe. The commands write through [`out!`] and [`outln!`] instead: a closed pipe ends the
 //! process quietly with exit code 0, as a shell pipeline expects.
 
@@ -20,14 +20,14 @@ pub fn write_stdout(args: fmt::Arguments<'_>) {
     }
 }
 
-/// `out!` that ends the process quietly once stdout is closed (see [`write_stdout`]).
+/// `print!` that ends the process quietly once stdout is closed (see [`write_stdout`]).
 macro_rules! out {
     ($($arg:tt)*) => {
         $crate::output::write_stdout(format_args!($($arg)*))
     };
 }
 
-/// `outln!` that ends the process quietly once stdout is closed (see [`write_stdout`]).
+/// `println!` that ends the process quietly once stdout is closed (see [`write_stdout`]).
 macro_rules! outln {
     () => {
         $crate::output::write_stdout(format_args!("\n"))
