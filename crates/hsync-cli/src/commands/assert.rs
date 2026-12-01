@@ -313,28 +313,42 @@ pub fn evaluate_assertions(
                     }
                 }
             }
+            // A decoder that failed decoded only part of the capture: a lower bound it met
+            // still holds, but an upper bound (maxEvents, forbidEvent) cannot pass on it, and a
+            // check that fails names the failure.
             AssertionSpec::MinEvents { stream, min } => {
                 let actual = stream_event_count(&decoder_summaries, stream);
-                AssertionOutcome {
-                    check: format!("minEvents({stream})"),
-                    passed: actual.is_some_and(|n| n >= *min),
-                    expected: format!(">= {min} events"),
-                    actual: actual
-                        .map(|n| format!("{n} events"))
-                        .unwrap_or_else(|| "stream not found".into()),
-                    evidence: None,
+                let check = format!("minEvents({stream})");
+                let expected = format!(">= {min} events");
+                let passed = actual.is_some_and(|n| n >= *min);
+                match failed_decoder(&decoder_summaries, Some(stream)) {
+                    Some(failed) if !passed => failed.outcome(check, expected, actual),
+                    _ => AssertionOutcome {
+                        check,
+                        passed,
+                        expected,
+                        actual: actual
+                            .map(|n| format!("{n} events"))
+                            .unwrap_or_else(|| "stream not found".into()),
+                        evidence: None,
+                    },
                 }
             }
             AssertionSpec::MaxEvents { stream, max } => {
                 let actual = stream_event_count(&decoder_summaries, stream);
-                AssertionOutcome {
-                    check: format!("maxEvents({stream})"),
-                    passed: actual.is_some_and(|n| n <= *max),
-                    expected: format!("<= {max} events"),
-                    actual: actual
-                        .map(|n| format!("{n} events"))
-                        .unwrap_or_else(|| "stream not found".into()),
-                    evidence: None,
+                let check = format!("maxEvents({stream})");
+                let expected = format!("<= {max} events");
+                match failed_decoder(&decoder_summaries, Some(stream)) {
+                    Some(failed) => failed.outcome(check, expected, actual),
+                    None => AssertionOutcome {
+                        check,
+                        passed: actual.is_some_and(|n| n <= *max),
+                        expected,
+                        actual: actual
+                            .map(|n| format!("{n} events"))
+                            .unwrap_or_else(|| "stream not found".into()),
+                        evidence: None,
+                    },
                 }
             }
             AssertionSpec::ExpectEvent { stream, query } => {
@@ -346,19 +360,26 @@ pub fn evaluate_assertions(
                     rate,
                     trig,
                 )?;
-                let actual = if !matched_streams {
-                    "no matching decoded stream found".into()
-                } else if hit.is_some() {
-                    "matched".into()
-                } else {
-                    "0 matches".into()
-                };
-                AssertionOutcome {
-                    check: format!("expectEvent({query})"),
-                    passed: matched_streams && hit.is_some(),
-                    expected: format!("at least 1 event matching '{query}'"),
-                    actual,
-                    evidence: hit,
+                let check = format!("expectEvent({query})");
+                let expected = format!("at least 1 event matching '{query}'");
+                match failed_decoder(&decoder_summaries, stream.as_deref()) {
+                    Some(failed) if hit.is_none() => failed.outcome(check, expected, None),
+                    _ => {
+                        let actual = if !matched_streams {
+                            "no matching decoded stream found".into()
+                        } else if hit.is_some() {
+                            "matched".into()
+                        } else {
+                            "0 matches".into()
+                        };
+                        AssertionOutcome {
+                            check,
+                            passed: matched_streams && hit.is_some(),
+                            expected,
+                            actual,
+                            evidence: hit,
+                        }
+                    }
                 }
             }
             AssertionSpec::ForbidEvent { stream, query } => {
@@ -370,19 +391,26 @@ pub fn evaluate_assertions(
                     rate,
                     trig,
                 )?;
-                let (passed, actual) = if !matched_streams {
-                    (false, "no matching decoded stream found".into())
-                } else if hit.is_some() {
-                    (false, "found forbidden event".into())
-                } else {
-                    (true, "0 matches".into())
-                };
-                AssertionOutcome {
-                    check: format!("forbidEvent({query})"),
-                    passed,
-                    expected: format!("0 events matching '{query}'"),
-                    actual,
-                    evidence: hit,
+                let check = format!("forbidEvent({query})");
+                let expected = format!("0 events matching '{query}'");
+                match failed_decoder(&decoder_summaries, stream.as_deref()) {
+                    Some(failed) if hit.is_none() => failed.outcome(check, expected, None),
+                    _ => {
+                        let (passed, actual) = if !matched_streams {
+                            (false, "no matching decoded stream found".into())
+                        } else if hit.is_some() {
+                            (false, "found forbidden event".into())
+                        } else {
+                            (true, "0 matches".into())
+                        };
+                        AssertionOutcome {
+                            check,
+                            passed,
+                            expected,
+                            actual,
+                            evidence: hit,
+                        }
+                    }
                 }
             }
             AssertionSpec::FrequencyRange {
@@ -571,6 +599,50 @@ fn activity_name(activity: ChannelActivity) -> &'static str {
 /// a stream selects (and counts) streams by this one rule.
 fn selects(want: Option<&str>, dec: &DecoderSummaryReport, stream: &StreamSummaryReport) -> bool {
     want.is_none_or(|w| w.eq_ignore_ascii_case(&stream.name) || w.eq_ignore_ascii_case(&dec.label))
+}
+
+/// A decoder that failed, selected by a check (see [`failed_decoder`]).
+struct FailedDecoder<'a> {
+    label: &'a str,
+    error: &'a CliError,
+}
+
+impl FailedDecoder<'_> {
+    /// The failed outcome of `check`, naming the failure and the events counted before it.
+    fn outcome(&self, check: String, expected: String, events: Option<u64>) -> AssertionOutcome {
+        let counted = events.map_or_else(String::new, |n| format!(" after {n} events"));
+        AssertionOutcome {
+            check,
+            passed: false,
+            expected,
+            actual: format!(
+                "decoder '{}' failed{counted}: {}",
+                self.label,
+                self.error.message()
+            ),
+            evidence: Some(serde_json::json!({
+                "decoder": self.label,
+                "error": self.error,
+            })),
+        }
+    }
+}
+
+/// The first decoder `want` selects (by its label or one of its streams; every decoder with
+/// no `want`) that failed to start or stopped part-way.
+fn failed_decoder<'a>(
+    decoders: &'a [DecoderSummaryReport],
+    want: Option<&str>,
+) -> Option<FailedDecoder<'a>> {
+    decoders.iter().find_map(|dec| {
+        let error = dec.error.as_ref()?;
+        let selected = want.is_none_or(|w| w.eq_ignore_ascii_case(&dec.label))
+            || dec.streams.iter().any(|st| selects(want, dec, st));
+        selected.then_some(FailedDecoder {
+            label: &dec.label,
+            error,
+        })
+    })
 }
 
 /// The events of the streams `stream` selects (see [`selects`]); `None` when it selects none.
