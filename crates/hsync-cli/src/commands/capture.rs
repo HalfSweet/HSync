@@ -232,8 +232,9 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     // 2. Analog inputs
     // 3. Channels + rate tier selection
     // 4. Sample rate
-    // 5. Sample limit (from --samples or --duration)
-    // 6. Threshold voltage & remaining options
+    // 5. Remaining raw options
+    // 6. Sample limit (from --samples or --duration)
+    // 7. Threshold voltage
     state = apply_declarative_config(&mut instrument, state, args, &channel_names)?;
 
     let samplerate = current_integer_option(&state, OptionKey::Samplerate).unwrap_or(0);
@@ -679,6 +680,19 @@ fn apply_declarative_config(
     names: &BTreeMap<ChannelIndex, String>,
 ) -> Result<DeviceState, CliError> {
     let raw_options = parse_raw_options(&args.values("option"))?;
+    let raw_sets = |key: OptionKey| raw_options.iter().any(|(k, _)| *k == key);
+    if raw_sets(OptionKey::Samplerate) && args.value("rate").is_some() {
+        return Err(CliError::usage(
+            "specify the sample rate once: either --rate or --option samplerate",
+        ));
+    }
+    if raw_sets(OptionKey::SampleLimit)
+        && (args.value("samples").is_some() || args.value("duration").is_some())
+    {
+        return Err(CliError::usage(
+            "specify the sample count once: either --samples/--duration or --option samples",
+        ));
+    }
 
     // 1. Operation mode first (changes available rate tiers, depth, and triggers).
     if let Some(mode) = args.value("mode") {
@@ -800,7 +814,19 @@ fn apply_declarative_config(
         state = instrument.set_option(OptionKey::Samplerate, &OptionValue::Integer(rate))?;
     }
 
-    // 6. Sample limit from --samples or --duration.
+    // 6. Remaining raw --option key=value overrides, before the sample limit: a raw sample
+    //    rate changes how many samples --duration means, and options such as RLE change the
+    //    allowed range of the limit.
+    for &(key, ref raw_val) in &raw_options {
+        if !matches!(
+            key,
+            OptionKey::OperationMode | OptionKey::Pattern | OptionKey::ChannelMode
+        ) {
+            state = set_parsed_option(instrument, &state, key, raw_val)?;
+        }
+    }
+
+    // 7. Sample limit from --samples or --duration.
     let effective_rate = current_integer_option(&state, OptionKey::Samplerate).unwrap_or(0);
     let requested_samples = if let Some(raw) = args.value("samples") {
         Some(parse_count(raw)?)
@@ -825,7 +851,7 @@ fn apply_declarative_config(
         state = set_sample_limit(instrument, &state, limit)?;
     }
 
-    // 7. Threshold voltage.
+    // 8. Threshold voltage.
     if let Some(raw) = args.value("threshold") {
         let volts: f64 = raw
             .trim()
@@ -874,16 +900,6 @@ fn apply_declarative_config(
                 ),
                 None,
             ));
-        }
-    }
-
-    // 8. Remaining raw --option key=value overrides.
-    for &(key, ref raw_val) in &raw_options {
-        if !matches!(
-            key,
-            OptionKey::OperationMode | OptionKey::Pattern | OptionKey::ChannelMode
-        ) {
-            state = set_parsed_option(instrument, &state, key, raw_val)?;
         }
     }
 
