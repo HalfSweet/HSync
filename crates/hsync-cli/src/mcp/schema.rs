@@ -443,13 +443,47 @@ fn build_tools() -> Vec<Value> {
                     "captureId": { "type": "string", "description": "Capture handle (defaults to active capture)." },
                     "assertions": {
                         "type": "array",
-                        "description": "Array of AssertionSpec objects (tagged by 'kind').",
-                        "items": { "type": "object" }
+                        "description": "Array of assertion objects tagged by 'kind'; field names are camelCase and unknown fields are rejected.",
+                        "items": assertion_schema()
                     }
                 }
             }),
         ),
     ]
+}
+
+/// One assertion of `capture_assert`: an object per `kind` with its own fields, as
+/// `AssertionSpec` reads them.
+fn assertion_schema() -> Value {
+    let string = json!({ "type": "string" });
+    let kind = |name: &str, required: &[&str], props: Value| {
+        let mut properties = json!({ "kind": { "const": name } });
+        if let (Some(all), Some(extra)) = (properties.as_object_mut(), props.as_object()) {
+            all.extend(extra.clone());
+        }
+        let mut required: Vec<&str> = required.to_vec();
+        required.insert(0, "kind");
+        json!({
+            "type": "object",
+            "required": required,
+            "properties": properties,
+            "additionalProperties": false,
+        })
+    };
+    json!({
+        "type": "object",
+        "oneOf": [
+            kind("noErrors", &[], json!({ "stream": string })),
+            kind("minEvents", &["stream", "min"], json!({ "stream": string, "min": { "type": "integer", "minimum": 0 } })),
+            kind("maxEvents", &["stream", "max"], json!({ "stream": string, "max": { "type": "integer", "minimum": 0 } })),
+            kind("expectEvent", &["query"], json!({ "stream": string, "query": string })),
+            kind("forbidEvent", &["query"], json!({ "stream": string, "query": string })),
+            kind("frequencyRange", &["channel", "minHz", "maxHz"], json!({ "channel": string, "minHz": { "type": "number" }, "maxHz": { "type": "number" } })),
+            kind("channelActivity", &["channel", "expected"], json!({ "channel": string, "expected": string })),
+            kind("noGlitches", &["channel", "maxWidth"], json!({ "channel": string, "maxWidth": { "type": "string", "description": "Widest pulse counted as a glitch, e.g. '200ns'." } })),
+            kind("deltaBound", &["delta", "min", "max"], json!({ "delta": { "type": "string", "description": "e.g. 'CS:fall..CLK:rise'." }, "min": string, "max": string })),
+        ]
+    })
 }
 
 fn tool(name: &str, description: &str, mut input_schema: Value) -> Value {

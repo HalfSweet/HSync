@@ -53,9 +53,16 @@ hsync-cli assert <file> [checks...] [options]
       --json                      Emit structured JSON report
 ";
 
-/// One declarative assertion check (usable via CLI flags, `--rules` JSON or MCP).
+/// One declarative assertion check (usable via CLI flags, `--rules` JSON or MCP). In JSON the
+/// `kind` tag and every field are camelCase (`{"kind": "frequencyRange", "minHz": …}`), like
+/// the rest of the CLI's JSON; unknown fields are rejected.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum AssertionSpec {
     NoErrors {
         #[serde(default)]
