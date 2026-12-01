@@ -216,7 +216,12 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
     }
 
     if let Some(save_path) = args.value("save") {
-        workspace.save(summary.id, Path::new(save_path), serde_json::json!({}))?;
+        // Keep the interface's view session (cursors, groups, layout) of an opened `.hsync`.
+        let session = summary
+            .session
+            .clone()
+            .unwrap_or_else(|| serde_json::json!({}));
+        workspace.save(summary.id, Path::new(save_path), session)?;
     }
 
     let decoder_reports = collect_summaries(&decoding, &summary, DEFAULT_ERROR_SAMPLES);
