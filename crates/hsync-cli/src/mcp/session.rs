@@ -18,9 +18,10 @@ use hsync_uiharu::Needle;
 use serde_json::{Value, json};
 
 use crate::commands::capture::{
-    DEFAULT_MAX_MEMORY, DEFAULT_TOTAL_TIMEOUT, DEFAULT_TRIGGER_TIMEOUT, DeviceConfigInput,
-    ExecHandle, ExecResult, configure_device, current_choice_option, current_integer_option,
-    estimate_memory_bytes, save_or_export_capture, spawn_exec, take_fallback_snapshot,
+    CaptureLoop, CaptureRun, DEFAULT_EXEC_GRACE, DEFAULT_MAX_MEMORY, DEFAULT_TRIGGER_TIMEOUT,
+    DeviceConfigInput, configure_device, current_choice_option, current_integer_option,
+    default_total_timeout, drive_capture, estimate_memory_bytes, save_or_export_capture,
+    take_fallback_snapshot,
 };
 use crate::commands::catalog::{filter_catalog, inspect_protocol};
 use crate::commands::decode::{
@@ -61,9 +62,8 @@ struct PreparedCapture {
     estimated_memory: u64,
 }
 
-struct ArmedJob {
-    job_id: String,
-    request_id: Option<Value>,
+/// A capture that has been started on the instrument and not yet collected.
+struct RunningCapture {
     workspace: Workspace,
     capture_id: u64,
     device_state: DeviceState,
@@ -71,6 +71,27 @@ struct ArmedJob {
     has_trigger: bool,
     rx: Receiver<LiveStatus>,
     latest: LiveStatus,
+}
+
+/// How `capture` and `capture_collect` wait for a [`RunningCapture`] and what they do with it.
+struct CollectPlan<'a> {
+    started: Instant,
+    trigger_timeout: Duration,
+    total_timeout: Duration,
+    exec: Option<String>,
+    exec_grace: Duration,
+    fallback_instant: bool,
+    out_path: Option<&'a str>,
+    decoders: Vec<hsync_session::DecoderEntry>,
+    inspect: bool,
+}
+
+struct ArmedJob {
+    job_id: String,
+    request_id: Option<Value>,
+    running: RunningCapture,
+    samplerate: u64,
+    sample_limit: u64,
     started: Instant,
 }
 
@@ -429,7 +450,15 @@ impl McpSession {
         };
         let total_timeout = match str_arg(args, "timeout") {
             Some(raw) => parse_duration(raw)?,
-            None => DEFAULT_TOTAL_TIMEOUT,
+            None => default_total_timeout(
+                sample_limit,
+                samplerate,
+                has_trigger.then_some(trigger_timeout),
+            ),
+        };
+        let exec_grace = match str_arg(args, "execGrace") {
+            Some(raw) => parse_duration(raw)?,
+            None => DEFAULT_EXEC_GRACE,
         };
         let exec_cmd = str_arg(args, "exec").map(str::to_owned);
         let fallback_instant = bool_arg(args, "fallbackInstant").unwrap_or(false);
@@ -446,40 +475,28 @@ impl McpSession {
         let summary = self.instrument.start(&mut ws, request, sink)?;
         let cap_id = summary.id;
 
-        let initial_status = LiveStatus {
-            capture_id: cap_id,
-            phase: if has_trigger {
-                LivePhase::Waiting
-            } else {
-                LivePhase::Capturing
-            },
-            samples: 0,
-            limit: sample_limit,
-            trigger_sample: None,
-            hardware_triggered: false,
-            hardware_samples: None,
-            overflow: false,
-            dropped: 0,
-            end: None,
-            error: None,
-        };
-
+        let latest = initial_status(cap_id, has_trigger, sample_limit);
         self.finish_capture_loop(
-            ws,
-            cap_id,
-            state,
-            channel_names,
-            has_trigger,
-            rx,
-            initial_status,
-            started,
-            trigger_timeout,
-            total_timeout,
-            exec_cmd,
-            fallback_instant,
-            out_path,
-            decoder_entries,
-            do_inspect,
+            RunningCapture {
+                workspace: ws,
+                capture_id: cap_id,
+                device_state: state,
+                channel_names,
+                has_trigger,
+                rx,
+                latest,
+            },
+            CollectPlan {
+                started,
+                trigger_timeout,
+                total_timeout,
+                exec: exec_cmd,
+                exec_grace,
+                fallback_instant,
+                out_path,
+                decoders: decoder_entries,
+                inspect: do_inspect,
+            },
         )
     }
 
@@ -512,23 +529,7 @@ impl McpSession {
         let cap_id = summary.id;
 
         // Wait briefly until hardware confirms Waiting/Capturing/Ended status.
-        let mut latest = LiveStatus {
-            capture_id: cap_id,
-            phase: if has_trigger {
-                LivePhase::Waiting
-            } else {
-                LivePhase::Capturing
-            },
-            samples: 0,
-            limit: sample_limit,
-            trigger_sample: None,
-            hardware_triggered: false,
-            hardware_samples: None,
-            overflow: false,
-            dropped: 0,
-            end: None,
-            error: None,
-        };
+        let mut latest = initial_status(cap_id, has_trigger, sample_limit);
         if let Ok(status) = rx.recv_timeout(Duration::from_millis(200)) {
             latest = status;
         }
@@ -540,13 +541,17 @@ impl McpSession {
         self.armed = Some(ArmedJob {
             job_id: job_id.clone(),
             request_id: self.current_request_id.clone(),
-            workspace: ws,
-            capture_id: cap_id,
-            device_state: state,
-            channel_names,
-            has_trigger,
-            rx,
-            latest,
+            running: RunningCapture {
+                workspace: ws,
+                capture_id: cap_id,
+                device_state: state,
+                channel_names,
+                has_trigger,
+                rx,
+                latest,
+            },
+            samplerate,
+            sample_limit,
             started,
         });
         Ok(json!({
@@ -567,15 +572,12 @@ impl McpSession {
             Some(raw) => parse_duration(raw)?,
             None => DEFAULT_TRIGGER_TIMEOUT,
         };
-        let total_timeout = match str_arg(args, "timeout") {
-            Some(raw) => parse_duration(raw)?,
-            None => DEFAULT_TOTAL_TIMEOUT,
-        };
+        let explicit_total = str_arg(args, "timeout").map(parse_duration).transpose()?;
         let fallback_instant = bool_arg(args, "fallbackInstant").unwrap_or(false);
         let out_path = str_arg(args, "outPath");
         let do_inspect = bool_arg(args, "inspect").unwrap_or(false);
         let decoder_specs = opt_str_array(args, "decoders")?;
-        let decoder_entries = {
+        let (decoder_entries, total_timeout) = {
             let job_ref = self.armed.as_ref().ok_or_else(|| {
                 CliError::config(
                     "cli.noArmedCapture",
@@ -583,26 +585,36 @@ impl McpSession {
                     None,
                 )
             })?;
-            parse_decoder_list(&job_ref.workspace, &decoder_specs, &job_ref.channel_names)?
+            let entries = parse_decoder_list(
+                &job_ref.running.workspace,
+                &decoder_specs,
+                &job_ref.running.channel_names,
+            )?;
+            let total = explicit_total.unwrap_or_else(|| {
+                default_total_timeout(
+                    job_ref.sample_limit,
+                    job_ref.samplerate,
+                    job_ref.running.has_trigger.then_some(trigger_timeout),
+                )
+            });
+            (entries, total)
         };
         let job = self.armed.take().expect("verified armed job");
+        let started = job.started;
 
         let mut response = self.finish_capture_loop(
-            job.workspace,
-            job.capture_id,
-            job.device_state,
-            job.channel_names,
-            job.has_trigger,
-            job.rx,
-            job.latest,
-            job.started,
-            trigger_timeout,
-            total_timeout,
-            None,
-            fallback_instant,
-            out_path,
-            decoder_entries,
-            do_inspect,
+            job.running,
+            CollectPlan {
+                started,
+                trigger_timeout,
+                total_timeout,
+                exec: None,
+                exec_grace: Duration::ZERO,
+                fallback_instant,
+                out_path,
+                decoders: decoder_entries,
+                inspect: do_inspect,
+            },
         )?;
         if let Some(obj) = response.as_object_mut() {
             obj.insert("jobId".into(), json!(job.job_id));
@@ -618,9 +630,9 @@ impl McpSession {
         // Wait briefly for acquisition shutdown so an immediate capture_arm/device_close does not race.
         let deadline = Instant::now() + Duration::from_secs(1);
         if let Some(job) = armed {
-            if job.latest.phase != LivePhase::Ended {
+            if job.running.latest.phase != LivePhase::Ended {
                 while Instant::now() < deadline {
-                    match job.rx.recv_timeout(Duration::from_millis(25)) {
+                    match job.running.rx.recv_timeout(Duration::from_millis(25)) {
                         Ok(status) if status.phase == LivePhase::Ended => break,
                         Ok(_) => {}
                         Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -639,67 +651,46 @@ impl McpSession {
         }))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Waits for `running` to end as `plan` says, then keeps it in memory under a new
+    /// captureId (after decoding, inspecting and saving it as asked).
     fn finish_capture_loop(
         &mut self,
-        mut ws: Workspace,
-        cap_id: u64,
-        state: DeviceState,
-        channel_names: BTreeMap<ChannelIndex, String>,
-        has_trigger: bool,
-        rx: Receiver<LiveStatus>,
-        mut latest: LiveStatus,
-        started: Instant,
-        trigger_timeout: Duration,
-        total_timeout: Duration,
-        exec_cmd: Option<String>,
-        fallback_instant: bool,
-        out_path: Option<&str>,
-        decoder_entries: Vec<hsync_session::DecoderEntry>,
-        do_inspect: bool,
+        running: RunningCapture,
+        plan: CollectPlan<'_>,
     ) -> Result<Value, CliError> {
-        let mut exec_handle: Option<ExecHandle> = None;
-        let mut trigger_timed_out = false;
-        let mut total_timed_out = false;
-        let mut stop_sent = false;
-
-        if latest.phase != LivePhase::Ended {
-            loop {
-                match rx.recv_timeout(Duration::from_millis(25)) {
-                    Ok(status) => {
-                        latest = status;
-                        if exec_handle.is_none()
-                            && let Some(cmd) = exec_cmd.clone()
-                            && matches!(latest.phase, LivePhase::Waiting | LivePhase::Capturing)
-                        {
-                            exec_handle = Some(spawn_exec(cmd));
-                        }
-                        if latest.phase == LivePhase::Ended {
-                            break;
-                        }
-                    }
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
-                }
-                let elapsed = started.elapsed();
-                if !stop_sent && latest.phase == LivePhase::Waiting && elapsed >= trigger_timeout {
-                    trigger_timed_out = true;
-                    stop_sent = true;
-                    self.instrument.stop();
-                } else if !stop_sent && elapsed >= total_timeout {
-                    total_timed_out = true;
-                    stop_sent = true;
-                    self.instrument.stop();
-                }
-            }
-        }
-
-        let exec_result: Option<ExecResult> = exec_handle
-            .and_then(|h| h.finish(trigger_timed_out || total_timed_out, Duration::from_secs(2)));
+        let RunningCapture {
+            workspace: mut ws,
+            capture_id: cap_id,
+            device_state: state,
+            channel_names,
+            has_trigger,
+            rx,
+            latest,
+        } = running;
+        let CaptureRun {
+            latest,
+            trigger_timed_out,
+            total_timed_out,
+            exec: exec_result,
+            ..
+        } = drive_capture(
+            &self.instrument,
+            &rx,
+            latest,
+            CaptureLoop {
+                started: plan.started,
+                trigger_timeout: has_trigger.then_some(plan.trigger_timeout),
+                total_timeout: plan.total_timeout,
+                exec: plan.exec,
+                exec_grace: plan.exec_grace,
+                cancelled: &|| false,
+            },
+        )?;
+        let out_path = plan.out_path;
 
         if trigger_timed_out {
-            let timeout_ms = trigger_timeout.as_millis() as u64;
-            if fallback_instant {
+            let timeout_ms = plan.trigger_timeout.as_millis() as u64;
+            if plan.fallback_instant {
                 let fallback = take_fallback_snapshot(
                     &mut self.instrument,
                     &mut ws,
@@ -735,7 +726,7 @@ impl McpSession {
                 "cli.captureTimeout",
                 format!(
                     "capture exceeded timeout ({} ms) with no samples",
-                    total_timeout.as_millis()
+                    plan.total_timeout.as_millis()
                 ),
                 true,
                 Some("Increase timeout or shorten duration/samples.".into()),
@@ -747,8 +738,9 @@ impl McpSession {
         }
 
         let mut decoder_reports = Vec::new();
-        if !decoder_entries.is_empty() {
-            let values: Vec<Value> = decoder_entries
+        if !plan.decoders.is_empty() {
+            let values: Vec<Value> = plan
+                .decoders
                 .iter()
                 .map(serde_json::to_value)
                 .collect::<Result<Vec<_>, _>>()
@@ -772,7 +764,7 @@ impl McpSession {
         let final_summary = ws.summary().ok_or_else(|| {
             CliError::runtime("error.session.noCapture", "capture missing", false, None)
         })?;
-        let inspect_report = if do_inspect {
+        let inspect_report = if plan.inspect {
             let cap = ws.capture(cap_id)?;
             let guard = cap.read();
             Some(inspect::build_report(
@@ -1702,6 +1694,27 @@ impl McpSession {
                 "capture_search requires exactly one of 'pattern' or 'query'",
             )),
         }
+    }
+}
+
+/// The status of a capture just started, until the instrument reports its own.
+fn initial_status(capture_id: u64, has_trigger: bool, limit: u64) -> LiveStatus {
+    LiveStatus {
+        capture_id,
+        phase: if has_trigger {
+            LivePhase::Waiting
+        } else {
+            LivePhase::Capturing
+        },
+        samples: 0,
+        limit,
+        trigger_sample: None,
+        hardware_triggered: false,
+        hardware_samples: None,
+        overflow: false,
+        dropped: 0,
+        end: None,
+        error: None,
     }
 }
 

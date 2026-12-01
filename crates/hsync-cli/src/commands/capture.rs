@@ -44,7 +44,7 @@ pub const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Fixed allowance of the default `--timeout` for arming, upload and saving.
 const TOTAL_TIMEOUT_MARGIN: Duration = Duration::from_secs(10);
 /// How long a capture may take to end after it was told to stop before the CLI gives up on it.
-pub const STOP_GRACE: Duration = Duration::from_secs(10);
+const STOP_GRACE: Duration = Duration::from_secs(10);
 /// How long `--exec` may keep running after a capture ends before it is killed.
 pub const DEFAULT_EXEC_GRACE: Duration = Duration::from_secs(10);
 const EXEC_OUTPUT_CAP: usize = 4096;
@@ -393,9 +393,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
     let summary = instrument.start(&mut workspace, request, sink)?;
     let capture_id = summary.id;
 
-    let exec_cmd = args.value("exec").map(str::to_owned);
-    let mut exec_handle: Option<ExecHandle> = None;
-    let mut latest = LiveStatus {
+    let initial = LiveStatus {
         capture_id,
         phase: if has_trigger {
             LivePhase::Waiting
@@ -412,57 +410,25 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         end: None,
         error: None,
     };
-    let mut trigger_timed_out = false;
-    let mut total_timed_out = false;
-    let deadlines = CaptureDeadlines {
-        trigger: has_trigger.then_some(trigger_timeout),
-        total: total_timeout,
-        stop_grace: STOP_GRACE,
-    };
-    let mut stopped_at: Option<Duration> = None;
-
-    loop {
-        match rx.recv_timeout(Duration::from_millis(25)) {
-            Ok(status) => {
-                latest = status;
-                // Spawn `--exec` stimulus as soon as hardware is armed (Waiting) or capturing.
-                if exec_handle.is_none()
-                    && let Some(cmd) = exec_cmd.clone()
-                    && matches!(latest.phase, LivePhase::Waiting | LivePhase::Capturing)
-                {
-                    exec_handle = Some(spawn_exec(cmd));
-                }
-                if latest.phase == LivePhase::Ended {
-                    break;
-                }
-            }
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
-        }
-        let elapsed = started.elapsed();
-        match deadlines.check(trigger_fired(&latest), elapsed, stopped_at) {
-            DeadlineAction::Wait => {}
-            DeadlineAction::StopTrigger => {
-                trigger_timed_out = true;
-                stopped_at = Some(elapsed);
-                instrument.stop();
-            }
-            DeadlineAction::StopTotal => {
-                total_timed_out = true;
-                stopped_at = Some(elapsed);
-                instrument.stop();
-            }
-            DeadlineAction::GiveUp => {
-                if let Some(handle) = exec_handle {
-                    let _ = handle.finish(true, Duration::ZERO);
-                }
-                return Err(stop_timeout_error(STOP_GRACE));
-            }
-        }
-    }
-
-    let exec_result =
-        exec_handle.and_then(|h| h.finish(trigger_timed_out || total_timed_out, exec_grace));
+    let CaptureRun {
+        latest,
+        trigger_timed_out,
+        total_timed_out,
+        exec: exec_result,
+        ..
+    } = drive_capture(
+        &instrument,
+        &rx,
+        initial,
+        CaptureLoop {
+            started,
+            trigger_timeout: has_trigger.then_some(trigger_timeout),
+            total_timeout,
+            exec: args.value("exec").map(str::to_owned),
+            exec_grace,
+            cancelled: &|| false,
+        },
+    )?;
 
     if trigger_timed_out {
         let timeout_ms = trigger_timeout.as_millis() as u64;
@@ -1190,7 +1156,7 @@ pub fn estimate_memory_bytes(samples: u64, logic_channels: usize, analog_channel
 /// The `--timeout` used when none is given: the requested capture length plus half again, the
 /// trigger timeout when a trigger is armed and a fixed margin, but never less than 60 s, so a
 /// long `--duration` is not cut off by the default.
-fn default_total_timeout(
+pub fn default_total_timeout(
     sample_limit: u64,
     samplerate: u64,
     trigger_wait: Option<Duration>,
@@ -1279,6 +1245,122 @@ fn stop_timeout_error(grace: Duration) -> CliError {
         true,
         Some("Unplug the logic analyzer, plug it back in, and retry.".into()),
     )
+}
+
+/// What [`drive_capture`] needs besides the instrument and the capture's status channel.
+pub struct CaptureLoop<'a> {
+    /// The instant the trigger and total timeouts are counted from.
+    pub started: Instant,
+    /// How long the trigger may take to fire; `None` for an instant capture.
+    pub trigger_timeout: Option<Duration>,
+    /// How long the whole capture may take before it is stopped.
+    pub total_timeout: Duration,
+    /// `--exec` stimulus started once the hardware is armed or capturing.
+    pub exec: Option<String>,
+    /// How long the stimulus may keep running after the capture ends.
+    pub exec_grace: Duration,
+    /// Polled while the capture runs; once it returns true the capture is stopped.
+    pub cancelled: &'a dyn Fn() -> bool,
+}
+
+/// How [`drive_capture`] left a capture.
+pub struct CaptureRun {
+    /// The last status the capture reported.
+    pub latest: LiveStatus,
+    /// The trigger did not fire in time, so the capture was stopped.
+    pub trigger_timed_out: bool,
+    /// The capture ran past the total timeout, so it was stopped.
+    pub total_timed_out: bool,
+    /// What the `--exec` stimulus did, if one ran.
+    pub exec: Option<ExecResult>,
+}
+
+/// Follows a started capture through `rx` until it ends, applying the trigger timeout (only
+/// until the trigger has fired, see [`trigger_fired`]), the total timeout and cancellation.
+/// Statuses queued while nobody was reading (as after `capture_arm`) are read before any
+/// timeout is checked. Once stopped, the capture gets [`STOP_GRACE`] to end before this gives
+/// up with `cli.captureTimeout`.
+pub fn drive_capture(
+    instrument: &Instrument,
+    rx: &crossbeam_channel::Receiver<LiveStatus>,
+    mut latest: LiveStatus,
+    opts: CaptureLoop<'_>,
+) -> Result<CaptureRun, CliError> {
+    let deadlines = CaptureDeadlines {
+        trigger: opts.trigger_timeout,
+        total: opts.total_timeout,
+        stop_grace: STOP_GRACE,
+    };
+    let mut exec_cmd = opts.exec;
+    let mut exec_handle: Option<ExecHandle> = None;
+    let mut trigger_timed_out = false;
+    let mut total_timed_out = false;
+    let mut cancelled = false;
+    let mut stopped_at: Option<Duration> = None;
+
+    'capture: while latest.phase != LivePhase::Ended {
+        match rx.recv_timeout(Duration::from_millis(25)) {
+            Ok(first) => {
+                // Read everything queued before judging the deadlines: a capture collected late
+                // may have fired its trigger, or ended, long ago.
+                let mut next = Some(first);
+                while let Some(status) = next {
+                    // Start the `--exec` stimulus as soon as the hardware is armed or capturing.
+                    if exec_handle.is_none()
+                        && matches!(status.phase, LivePhase::Waiting | LivePhase::Capturing)
+                        && let Some(cmd) = exec_cmd.take()
+                    {
+                        exec_handle = Some(spawn_exec(cmd));
+                    }
+                    latest = status;
+                    if latest.phase == LivePhase::Ended {
+                        break 'capture;
+                    }
+                    next = rx.try_recv().ok();
+                }
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+        let elapsed = opts.started.elapsed();
+        if stopped_at.is_none() && (opts.cancelled)() {
+            cancelled = true;
+            stopped_at = Some(elapsed);
+            instrument.stop();
+        }
+        match deadlines.check(trigger_fired(&latest), elapsed, stopped_at) {
+            DeadlineAction::Wait => {}
+            DeadlineAction::StopTrigger => {
+                trigger_timed_out = true;
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::StopTotal => {
+                total_timed_out = true;
+                stopped_at = Some(elapsed);
+                instrument.stop();
+            }
+            DeadlineAction::GiveUp => {
+                if let Some(handle) = exec_handle {
+                    let _ = handle.finish(true, Duration::ZERO);
+                }
+                return Err(stop_timeout_error(STOP_GRACE));
+            }
+        }
+    }
+
+    let exec = exec_handle.and_then(|h| {
+        h.finish(
+            trigger_timed_out || total_timed_out || cancelled,
+            opts.exec_grace,
+        )
+    });
+    Ok(CaptureRun {
+        latest,
+        trigger_timed_out,
+        total_timed_out,
+        exec,
+    })
 }
 
 /// Killable background handle for `--exec` DUT stimulus commands so timeouts never hang.

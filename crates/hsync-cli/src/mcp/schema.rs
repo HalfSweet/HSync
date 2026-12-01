@@ -94,7 +94,7 @@ pub fn tools_list() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "triggerTimeout": { "type": "string", "description": "Max time to wait for trigger (e.g. '10s', '500ms'; default '10s')." },
-                    "timeout": { "type": "string", "description": "Max total wall-clock wait time (default '60s')." },
+                    "timeout": { "type": "string", "description": "Max total wall-clock wait time (default: the armed capture's length x1.5, plus triggerTimeout, plus 10s; at least '60s')." },
                     "fallbackInstant": { "type": "boolean", "description": "On trigger timeout, take a brief instant snapshot to inspect idle pin states." },
                     "outPath": { "type": "string", "description": "Optional path to save (.hsync/.dsl/.csv/.vcd/.fst/.sr/.bin)." },
                     "decoders": { "type": "array", "items": { "type": "string" }, "description": "Shorthand decoder chains or JSON specs to attach immediately." },
@@ -363,7 +363,7 @@ fn capture_schema(include_one_shot: bool) -> Value {
         );
         props.insert(
             "timeout".into(),
-            json!({ "type": "string", "description": "Max total wall-clock capture time (default '60s')." }),
+            json!({ "type": "string", "description": "Max total wall-clock capture time (default: the requested length x1.5, plus triggerTimeout when armed, plus 10s; at least '60s')." }),
         );
         props.insert(
             "fallbackInstant".into(),
@@ -372,6 +372,10 @@ fn capture_schema(include_one_shot: bool) -> Value {
         props.insert(
             "exec".into(),
             json!({ "type": "string", "description": "Shell command executed once capture is armed/started." }),
+        );
+        props.insert(
+            "execGrace".into(),
+            json!({ "type": "string", "description": "How long exec may keep running after the capture ends before it is killed (default '10s')." }),
         );
         props.insert(
             "outPath".into(),
