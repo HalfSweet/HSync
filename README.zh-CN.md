@@ -36,13 +36,17 @@ uiharu 也作为独立的 Apache-2.0 Rust 库提供：`cargo add uiharu`。
 
 ## 支持者
 
-SLogic 系列逻辑分析仪的适配得到了矽速科技（Sipeed）的大力支持。
+感谢矽速科技（Sipeed）对 SLogic 系列逻辑分析仪适配工作的大力支持，也感谢 PocketJS 对 HSync 的赞助。
 
 <a href="https://sipeed.com/">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/supporters/sipeed-dark.svg">
-    <img src="assets/supporters/sipeed.svg" height="36" alt="矽速科技 Sipeed">
+    <img src="assets/supporters/sipeed.svg" height="36" align="absmiddle" alt="矽速科技 Sipeed">
   </picture>
+</a>
+&emsp;
+<a href="https://pocketjs.dev/">
+  <img src="assets/supporters/pocketjs.svg" height="36" align="absmiddle" alt="">&nbsp;<strong>PocketJS</strong>
 </a>
 
 ## 功能

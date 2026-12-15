@@ -37,13 +37,17 @@ include the decoder implementations and need no Node/pnpm installation. See the
 
 ## Supporters
 
-Sipeed has given strong support to HSync's work on its SLogic analyzers.
+Thank you to Sipeed for supporting our work on SLogic analyzers and to PocketJS for sponsoring HSync.
 
 <a href="https://sipeed.com/">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/supporters/sipeed-dark.svg">
-    <img src="assets/supporters/sipeed.svg" height="36" alt="Sipeed">
+    <img src="assets/supporters/sipeed.svg" height="36" align="absmiddle" alt="Sipeed">
   </picture>
+</a>
+&emsp;
+<a href="https://pocketjs.dev/">
+  <img src="assets/supporters/pocketjs.svg" height="36" align="absmiddle" alt="">&nbsp;<strong>PocketJS</strong>
 </a>
 
 ## Features
