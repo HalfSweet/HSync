@@ -46,7 +46,7 @@ uiharu 也作为独立的 Apache-2.0 Rust 库提供：`cargo add uiharu`。
 </a>
 &emsp;
 <a href="https://pocketjs.dev/">
-  <img src="assets/supporters/pocketjs.svg" height="36" align="absmiddle" alt="">&nbsp;<strong>PocketJS</strong>
+  <img src="assets/supporters/pocketjs.svg" height="44" align="absmiddle" alt="">&nbsp;<strong>PocketJS</strong>
 </a>
 
 ## 功能
