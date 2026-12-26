@@ -1952,6 +1952,16 @@
       "rleOverrun": "The signals changed too fast to compress, so the capture stopped. Choose a duration that fits the device memory",
       "detached": "The device was disconnected",
       "lost": "The connection to the device was lost",
+      "fx2lafw": {
+        "captureRunning": "A capture is running; stop it before changing settings",
+        "samplerate": "This analyzer does not offer this sample rate",
+        "sampleLimit": "Choose {min} to {max} samples in steps of {step}",
+        "option": "This analyzer does not support this setting",
+        "channel": "This analyzer has no channel {channel}",
+        "noChannels": "Enable at least one channel before capturing",
+        "overflow": "USB did not keep up, so the analyzer stopped sending samples. Lower the sample rate or use a less busy USB port",
+        "captureThread": "Could not start the capture"
+      },
       "slogic": {
         "captureRunning": "An SLogic capture is running; stop it before changing settings",
         "samplerate": "This sample rate is unavailable for the enabled channels and USB link",
