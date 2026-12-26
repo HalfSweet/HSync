@@ -12,16 +12,18 @@ use hsync_driver::usb::NusbTransport;
 use hsync_driver::{Candidate, CandidateStatus, Device, Driver, DriverError, FirmwareDir, ezusb};
 
 use crate::device::Fx2lafwDevice;
+use crate::firmware;
 
 use crate::protocol::{
     FIRMWARE_FILE, FIRMWARE_PRODUCT, Link, PRODUCT_ID, USB_CONFIGURATION, USB_INTERFACE, VENDOR_ID,
     Version,
 };
 
-/// Drives FX2 analyzers running sigrok's fx2lafw firmware, which it reads from `firmware`.
+/// Drives FX2 analyzers running sigrok's fx2lafw firmware, which it reads from the first of
+/// its directories that has it.
 #[derive(Debug, Clone)]
 pub struct Fx2lafwDriver {
-    firmware: FirmwareDir,
+    firmware: Vec<FirmwareDir>,
 }
 
 /// A device running fx2lafw, opened and checked.
@@ -33,8 +35,25 @@ pub struct Opened {
 }
 
 impl Fx2lafwDriver {
+    /// Reads the firmware from `firmware`, else from where sigrok installs it
+    /// ([`firmware::sigrok_dirs`]).
     pub fn new(firmware: FirmwareDir) -> Self {
-        Self { firmware }
+        let mut dirs = vec![firmware];
+        dirs.extend(firmware::sigrok_dirs(|name| std::env::var_os(name)));
+        Self::with_dirs(dirs)
+    }
+
+    /// Reads the firmware from the first of `dirs` that has it.
+    pub fn with_dirs(dirs: Vec<FirmwareDir>) -> Self {
+        Self { firmware: dirs }
+    }
+
+    /// Where the firmware would be read from, if any of the directories has it.
+    pub fn firmware_path(&self) -> Option<std::path::PathBuf> {
+        self.firmware
+            .iter()
+            .map(|dir| dir.0.join(FIRMWARE_FILE))
+            .find(|path| path.is_file())
     }
 
     /// Recognises a USB device of this driver.
@@ -74,7 +93,7 @@ impl Fx2lafwDriver {
                 })
             }
             CandidateStatus::NeedsFirmware => {
-                let image = self.firmware.load(FIRMWARE_FILE)?;
+                let image = firmware::load(&self.firmware)?;
                 let transport =
                     NusbTransport::open_configured(usb, USB_CONFIGURATION, USB_INTERFACE)
                         .map_err(DriverError::opening)?;

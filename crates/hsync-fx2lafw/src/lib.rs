@@ -2,8 +2,9 @@
 //! Saleae Logic clones, through Rust and nusb.
 //!
 //! The protocol is written from the fx2lafw firmware's source (see [`protocol`]); no code of
-//! libsigrok's fx2lafw driver is used. The firmware itself is GPL-2.0-or-later and is loaded
-//! from a [`hsync_driver::FirmwareDir`], not built into this crate.
+//! libsigrok's fx2lafw driver is used. The firmware itself is GPL-2.0-or-later and is read at
+//! run time from HSync's firmware directory or from sigrok's ([`firmware`]), not built into
+//! this crate.
 
 #![forbid(unsafe_code)]
 
@@ -11,6 +12,7 @@ mod acquisition;
 mod convert;
 mod device;
 mod driver;
+pub mod firmware;
 pub mod protocol;
 pub mod rate;
 
