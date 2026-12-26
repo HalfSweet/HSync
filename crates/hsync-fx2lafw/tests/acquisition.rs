@@ -311,3 +311,66 @@ fn refuses_a_capture_without_channels() {
     ));
     assert!(usb.calls().is_empty(), "nothing reached the device");
 }
+
+#[test]
+fn a_trigger_keeps_its_share_of_the_capture_before_it_and_marks_where_it_fell() {
+    use hsync_core::TriggerCondition;
+    // Sample n is n as a byte, so D7 rises at every n = 128 mod 256. With 1024 samples to keep
+    // before it, the trigger arms at sample 1024 and fires at 1152.
+    let (_, mut device) = device(Vec::new());
+    set(&mut device, 1_000_000, 10 * 1024);
+    let plan = CapturePlan {
+        triggers: vec![(7, TriggerCondition::Rise)],
+        trigger_position: 10,
+        ..CapturePlan::default()
+    };
+    let (sink, packets) = crossbeam_channel::unbounded();
+    device.start(plan, sink).expect("start").wait();
+    let packets = collect(&packets);
+    assert_eq!(packets[1], Packet::Trigger { sample: 1024 });
+    assert_eq!(end(&packets), &EndReason::Completed);
+    let expected: Vec<u8> = (128..128 + 10 * 1024).map(|n: usize| n as u8).collect();
+    assert_eq!(samples(&packets, &[0, 1, 2, 3, 4, 5, 6, 7]), expected);
+}
+
+#[test]
+fn an_instant_capture_ignores_the_trigger_and_advanced_triggers_are_refused() {
+    use hsync_core::TriggerCondition;
+    let (_, mut device) = device(Vec::new());
+    set(&mut device, 1_000_000, 1024);
+    let plan = CapturePlan {
+        triggers: vec![(7, TriggerCondition::Rise)],
+        trigger_position: 50,
+        instant: true,
+        ..CapturePlan::default()
+    };
+    let (sink, packets) = crossbeam_channel::unbounded();
+    device.start(plan, sink).expect("start").wait();
+    let packets = collect(&packets);
+    assert!(
+        !packets
+            .iter()
+            .any(|packet| matches!(packet, Packet::Trigger { .. }))
+    );
+    let expected: Vec<u8> = (0..1024).map(|n: usize| n as u8).collect();
+    assert_eq!(samples(&packets, &[0, 1, 2, 3, 4, 5, 6, 7]), expected);
+
+    let (sink, _packets) = crossbeam_channel::unbounded();
+    let advanced = CapturePlan {
+        advanced: Some(hsync_driver::AdvancedTrigger::Stages { stages: Vec::new() }),
+        ..CapturePlan::default()
+    };
+    assert!(matches!(
+        device.start(advanced, sink),
+        Err(DriverError::Localized(error)) if error.code == "error.device.fx2lafw.triggerType"
+    ));
+    let (sink, _packets) = crossbeam_channel::unbounded();
+    let missing = CapturePlan {
+        triggers: vec![(8, TriggerCondition::High)],
+        ..CapturePlan::default()
+    };
+    assert!(matches!(
+        device.start(missing, sink),
+        Err(DriverError::Localized(error)) if error.code == "error.device.fx2lafw.channel"
+    ));
+}

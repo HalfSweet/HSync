@@ -15,6 +15,7 @@ mod driver;
 pub mod firmware;
 pub mod protocol;
 pub mod rate;
+pub mod trigger;
 
 pub use device::{CHANNELS, Fx2lafwDevice, MAX_SAMPLES, MIN_SAMPLES, Settings};
 pub use driver::{Fx2lafwDriver, Opened};

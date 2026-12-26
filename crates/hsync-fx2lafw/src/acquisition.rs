@@ -33,6 +33,7 @@ use hsync_driver::{Acquisition, DriverError, EndReason, Packet};
 use crate::convert::Converter;
 use crate::protocol::{DATA_ENDPOINT, Link};
 use crate::rate;
+use crate::trigger::{Trigger, Waiting};
 
 /// The endpoint's packet size at high speed; transfers are whole packets.
 const PACKET: usize = 512;
@@ -59,6 +60,8 @@ pub(crate) struct Plan {
     pub samples: u64,
     /// The enabled channels, ascending.
     pub channels: Vec<u8>,
+    /// The trigger to wait for, with the samples to keep before it; none to start at once.
+    pub trigger: Option<(Trigger, u64)>,
 }
 
 /// The size of each transfer, about 10 ms of samples, and how many to keep queued.
@@ -156,6 +159,9 @@ pub(crate) fn start(
         stall: stall_timeout(plan.samplerate, size),
         quiet: quiet_time(plan.samplerate),
         remaining: plan.samples,
+        waiting: plan
+            .trigger
+            .map(|(trigger, pre)| Waiting::new(trigger, pre)),
         converter: Converter::new(plan.channels),
         sink,
         stop: stop.clone(),
@@ -202,6 +208,8 @@ struct Worker {
     /// See [`quiet_time`].
     quiet: Duration,
     remaining: u64,
+    /// Until the trigger fires.
+    waiting: Option<Waiting>,
     converter: Converter,
     sink: Sender<Packet>,
     stop: Arc<AtomicBool>,
@@ -246,11 +254,44 @@ impl Worker {
                 Some(Ok(data)) => data,
             };
             last = Instant::now();
-            let take = data
+            let mut samples = &data[..];
+            if let Some(waiting) = &mut self.waiting {
+                let Some((history, at)) = waiting.scan(&data) else {
+                    if data.len() < self.size {
+                        log::warn!(
+                            "short fx2lafw transfer of {} of {} bytes before the trigger",
+                            data.len(),
+                            self.size
+                        );
+                        return overflow();
+                    }
+                    self.bulk.submit(self.size);
+                    continue;
+                };
+                let pre = history.len() as u64;
+                log::debug!("fx2lafw trigger fired with {pre} samples before it");
+                if self.sink.send(Packet::Trigger { sample: pre }).is_err() {
+                    return EndReason::Stopped;
+                }
+                out.clear();
+                self.converter.push(&history, &mut out);
+                if !out.is_empty()
+                    && self
+                        .sink
+                        .send(Packet::Logic(std::mem::take(&mut out)))
+                        .is_err()
+                {
+                    return EndReason::Stopped;
+                }
+                self.remaining -= pre;
+                self.waiting = None;
+                samples = &data[at..];
+            }
+            let take = samples
                 .len()
                 .min(usize::try_from(self.remaining).unwrap_or(usize::MAX));
             out.clear();
-            self.converter.push(&data[..take], &mut out);
+            self.converter.push(&samples[..take], &mut out);
             if !out.is_empty()
                 && self
                     .sink

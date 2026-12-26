@@ -7,13 +7,14 @@ use crossbeam_channel::Sender;
 use hsync_core::{ChannelIndex, UiError};
 use hsync_driver::{
     Acquisition, CapturePlan, Choice, Device, DeviceInfo, DriverError, Label, OptionKey,
-    OptionKind, OptionState, OptionValue, Packet,
+    OptionKind, OptionState, OptionValue, Packet, TriggerCaps,
 };
 
 use crate::acquisition::{self, Plan};
 use crate::convert::GROUP;
 use crate::protocol::{Link, Version};
 use crate::rate::{self, SAMPLERATES};
+use crate::trigger::Trigger;
 
 /// Channels D0–D7. The clones label them 1–8.
 pub const CHANNELS: u16 = 8;
@@ -21,6 +22,8 @@ pub const CHANNELS: u16 = 8;
 pub const MIN_SAMPLES: u64 = 1024;
 /// The largest sample limit: what the host keeps of a capture, as with the SLogic.
 pub const MAX_SAMPLES: u64 = 16 << 30;
+/// The largest share of a capture before its trigger, in percent.
+pub const MAX_TRIGGER_POSITION: u8 = 90;
 const DEFAULT_SAMPLERATE: u64 = 1_000_000;
 const DEFAULT_SAMPLES: u64 = 1 << 20;
 
@@ -84,6 +87,26 @@ impl Fx2lafwDevice {
             )));
         }
         Ok(())
+    }
+
+    /// The trigger of `plan` with the samples to keep before it; none for an instant capture
+    /// or one without conditions.
+    fn trigger(&self, plan: &CapturePlan) -> Result<Option<(Trigger, u64)>, DriverError> {
+        if plan.instant {
+            return Ok(None);
+        }
+        if plan.advanced.is_some() {
+            return Err(DriverError::Localized(UiError::new(
+                "error.device.fx2lafw.triggerType",
+            )));
+        }
+        let trigger = Trigger::new(&plan.triggers).map_err(|channel| {
+            DriverError::Localized(
+                UiError::new("error.device.fx2lafw.channel").with("channel", channel),
+            )
+        })?;
+        let position = u64::from(plan.trigger_position.min(MAX_TRIGGER_POSITION));
+        Ok(trigger.map(|trigger| (trigger, self.settings.samples * position / 100)))
     }
 
     fn channel(channel: ChannelIndex) -> Result<u8, DriverError> {
@@ -178,6 +201,15 @@ impl Device for Fx2lafwDevice {
         CHANNELS
     }
 
+    /// Simple triggers, matched by the host, with up to 90 % of the capture before them.
+    fn trigger_caps(&self) -> TriggerCaps {
+        TriggerCaps {
+            max_position: MAX_TRIGGER_POSITION,
+            advanced: false,
+            advanced_other_mode: false,
+        }
+    }
+
     fn enabled_channels(&self) -> Vec<ChannelIndex> {
         (0..CHANNELS)
             .filter(|&channel| self.settings.enabled >> channel & 1 != 0)
@@ -201,10 +233,11 @@ impl Device for Fx2lafwDevice {
 
     fn start(
         &mut self,
-        _plan: CapturePlan,
+        plan: CapturePlan,
         sink: Sender<Packet>,
     ) -> Result<Box<dyn Acquisition>, DriverError> {
         self.ensure_idle()?;
+        let trigger = self.trigger(&plan)?;
         let channels: Vec<u8> = (0..CHANNELS as u8)
             .filter(|&channel| self.settings.enabled >> channel & 1 != 0)
             .collect();
@@ -221,6 +254,7 @@ impl Device for Fx2lafwDevice {
                 samplerate: self.settings.samplerate,
                 samples: self.settings.samples,
                 channels,
+                trigger,
             },
             sink,
             self.busy.clone(),
