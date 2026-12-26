@@ -5,9 +5,10 @@
 
 mod device;
 mod error;
+pub mod ezusb;
 mod firmware;
 mod manager;
-#[cfg(feature = "mock")]
+#[cfg(any(test, feature = "mock"))]
 pub mod mock;
 mod options;
 mod packet;
