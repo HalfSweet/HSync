@@ -1732,6 +1732,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hsync-fx2lafw"
+version = "0.2.10"
+dependencies = [
+ "hsync-driver",
+ "log",
+ "nusb",
+]
+
+[[package]]
 name = "hsync-pxlogic"
 version = "0.2.10"
 dependencies = [

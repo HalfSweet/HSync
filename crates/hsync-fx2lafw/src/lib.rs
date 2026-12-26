@@ -1,0 +1,20 @@
+//! Cypress FX2 logic analyzers running sigrok's fx2lafw firmware, such as the 8-channel
+//! Saleae Logic clones, through Rust and nusb.
+//!
+//! The protocol is written from the fx2lafw firmware's source (see [`protocol`]); no code of
+//! libsigrok's fx2lafw driver is used. The firmware itself is GPL-2.0-or-later and is loaded
+//! from a [`hsync_driver::FirmwareDir`], not built into this crate.
+
+#![forbid(unsafe_code)]
+
+mod driver;
+pub mod protocol;
+
+pub use driver::{Fx2lafwDriver, Opened};
+
+/// Driver name recorded in capture files.
+pub const DRIVER_NAME: &str = "fx2lafw";
+/// What the device list shows as the maker: the firmware, as the hardware has many makers.
+pub const VENDOR: &str = "fx2lafw";
+/// What the device list shows as the model.
+pub const MODEL: &str = "Saleae Logic compatible";

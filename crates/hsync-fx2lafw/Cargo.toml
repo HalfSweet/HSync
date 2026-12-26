@@ -1,0 +1,21 @@
+[package]
+name = "hsync-fx2lafw"
+description = "Driver for HSync of Cypress FX2 logic analyzers running sigrok's fx2lafw firmware, such as 8-channel Saleae Logic clones"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+hsync-driver.workspace = true
+log.workspace = true
+nusb.workspace = true
+
+[dev-dependencies]
+hsync-driver = { workspace = true, features = ["mock"] }
+log = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true
