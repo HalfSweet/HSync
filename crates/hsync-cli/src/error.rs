@@ -484,6 +484,12 @@ fn describe_ui_code(code: &str) -> (ErrorKind, &'static str, bool, Option<&'stat
             false,
             None,
         ),
+        "error.device.fx2lafw.triggerType" => (
+            ErrorKind::Usage,
+            "The fx2lafw analyzer supports simple edge and level triggers only",
+            false,
+            Some("Use --trigger CH=R|F|C|1|0 instead of --trigger-json."),
+        ),
         "error.device.fx2lafw.captureThread" => (
             ErrorKind::Runtime,
             "Could not start the fx2lafw capture",

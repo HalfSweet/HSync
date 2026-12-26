@@ -1960,7 +1960,8 @@
         "channel": "This analyzer has no channel {channel}",
         "noChannels": "Enable at least one channel before capturing",
         "overflow": "USB did not keep up, so the analyzer stopped sending samples. Lower the sample rate or use a less busy USB port",
-        "captureThread": "Could not start the capture"
+        "captureThread": "Could not start the capture",
+        "triggerType": "This analyzer supports simple edge and level triggers only"
       },
       "slogic": {
         "captureRunning": "An SLogic capture is running; stop it before changing settings",

@@ -1960,7 +1960,8 @@
         "channel": "该分析仪没有通道 {channel}",
         "noChannels": "请至少启用一个通道再采集",
         "overflow": "USB 传输跟不上，分析仪已停止发送采样数据。请降低采样率或换一个较空闲的 USB 端口",
-        "captureThread": "无法启动采集"
+        "captureThread": "无法启动采集",
+        "triggerType": "该分析仪仅支持简单的边沿和电平触发"
       },
       "slogic": {
         "captureRunning": "SLogic 正在采集，请停止后再修改设置",
