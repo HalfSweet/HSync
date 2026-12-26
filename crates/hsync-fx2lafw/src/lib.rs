@@ -7,9 +7,14 @@
 
 #![forbid(unsafe_code)]
 
+mod acquisition;
+mod convert;
+mod device;
 mod driver;
 pub mod protocol;
+pub mod rate;
 
+pub use device::{CHANNELS, Fx2lafwDevice, MAX_SAMPLES, MIN_SAMPLES, Settings};
 pub use driver::{Fx2lafwDriver, Opened};
 
 /// Driver name recorded in capture files.

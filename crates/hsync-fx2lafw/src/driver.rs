@@ -9,7 +9,9 @@
 use std::sync::Arc;
 
 use hsync_driver::usb::NusbTransport;
-use hsync_driver::{Candidate, CandidateStatus, DriverError, FirmwareDir, ezusb};
+use hsync_driver::{Candidate, CandidateStatus, Device, Driver, DriverError, FirmwareDir, ezusb};
+
+use crate::device::Fx2lafwDevice;
 
 use crate::protocol::{
     FIRMWARE_FILE, FIRMWARE_PRODUCT, Link, PRODUCT_ID, USB_CONFIGURATION, USB_INTERFACE, VENDOR_ID,
@@ -88,6 +90,26 @@ impl Fx2lafwDriver {
                 Err(DriverError::Unsupported)
             }
         }
+    }
+}
+
+impl Driver for Fx2lafwDriver {
+    fn name(&self) -> &'static str {
+        crate::DRIVER_NAME
+    }
+
+    fn identify(&self, usb: &nusb::DeviceInfo) -> Option<Candidate> {
+        self.identify_usb(usb)
+    }
+
+    fn open(&self, candidate: &Candidate) -> Result<Box<dyn Device>, DriverError> {
+        let opened = self.open_link(candidate)?;
+        crate::acquisition::settle(&opened.link)?;
+        Ok(Box::new(Fx2lafwDevice::new(
+            opened.link,
+            opened.version,
+            candidate.id.clone(),
+        )))
     }
 }
 

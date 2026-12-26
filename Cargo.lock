@@ -1735,6 +1735,9 @@ dependencies = [
 name = "hsync-fx2lafw"
 version = "0.2.10"
 dependencies = [
+ "crossbeam-channel",
+ "hsync-capture",
+ "hsync-core",
  "hsync-driver",
  "log",
  "nusb",
