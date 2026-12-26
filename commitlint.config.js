@@ -17,6 +17,7 @@ export default {
         'dslogic',
         'atklogic',
         'pxlogic',
+        'fx2lafw',
         'demo',
         'decode',
         'fileio',

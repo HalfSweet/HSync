@@ -141,7 +141,7 @@ Format:
 ```
 
 - **type**: `feat`, `fix`, `perf`, `refactor`, `style`, `test`, `docs`, `build`, `ci`, `chore`, `revert`.
-- **scope** (optional; when given it must be on the allow-list in `commitlint.config.js`): `core`, `capture`, `driver`, `dslogic`, `atklogic`, `pxlogic`, `demo`, `decode`, `fileio`, `session`, `cli`, `app`, `uiharu`, `ui`, `timeline`, `stream`, `trigger`, `render`, `i18n`, `theme`, `ipc`, `store`, `deps`, `tooling`, `repo`.
+- **scope** (optional; when given it must be on the allow-list in `commitlint.config.js`): `core`, `capture`, `driver`, `dslogic`, `atklogic`, `pxlogic`, `fx2lafw`, `demo`, `decode`, `fileio`, `session`, `cli`, `app`, `uiharu`, `ui`, `timeline`, `stream`, `trigger`, `render`, `i18n`, `theme`, `ipc`, `store`, `deps`, `tooling`, `repo`.
 - **subject**: an imperative sentence in English, starting in lower case, without a full stop, at most 72 characters.
 - **Fine-grained**: a commit does one thing that can be reverted and reviewed on its own. Configuration, scaffolding, features, tests and documentation go in separate commits; formatting and logic changes are never mixed; a new dependency may share a commit with the code that uses it.
 - Breaking changes add `!` after the type and a `BREAKING CHANGE:` line in the body.
