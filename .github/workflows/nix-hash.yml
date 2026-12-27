@@ -1,0 +1,60 @@
+# Keeps the hash of the pnpm dependencies in nix/package.nix in step with pnpm-lock.yaml. When what
+# the hash depends on changes on main, it opens a pull request with the new hash, if it differs.
+name: Nix hash
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - flake.lock
+      - nix/package.nix
+      - scripts/nix-hash.mjs
+      - .github/workflows/nix-hash.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nix-hash
+  cancel-in-progress: true
+
+jobs:
+  update:
+    name: Update the pnpm hash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: cachix/install-nix-action@v32
+      - run: node scripts/nix-hash.mjs
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- nix/package.nix; then
+            echo "The hash is up to date."
+            exit 0
+          fi
+          branch=nix/pnpm-hash
+          title="build(deps): update the nix hash of the pnpm dependencies"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch --create "$branch"
+          git add nix/package.nix
+          git commit --message "$title"
+          git push --force origin "$branch"
+          if [ "$(gh pr view "$branch" --json state --jq .state 2>/dev/null)" != OPEN ]; then
+            gh pr create --base main --head "$branch" --title "$title" \
+              --body "The pnpm dependencies changed on main, so \`nix build\` needs their new hash in \`nix/package.nix\`. Written by \`scripts/nix-hash.mjs\`."
+          fi
