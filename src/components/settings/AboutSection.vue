@@ -40,7 +40,7 @@ onMounted(async () => {
         t('about.version', { version })
       }}</span>
     </div>
-    <div class="flex flex-col gap-1">
+    <div v-if="update.enabled" class="flex flex-col gap-1">
       <div v-if="update.available" class="flex min-h-[26px] items-center gap-2">
         <span class="tabular-nums">{{
           t('about.update.available', { version: update.available.version })

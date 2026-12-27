@@ -40,6 +40,17 @@ describe('about section', () => {
     expect(wrapper.find('[role="status"]').text()).toBe('HSync is up to date')
   })
 
+  it('offers no updates in a build without the updater', async () => {
+    vi.stubEnv('VITE_DISABLE_UPDATER', '1')
+    try {
+      const wrapper = await section()
+      expect(wrapper.text()).toContain('Version 0.2.0')
+      expect(wrapper.text()).not.toContain('Check for updates')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('offers the release found and shows the download', async () => {
     backend.updateCheck.mockResolvedValueOnce({ version: '0.3.0' })
     await useUpdateStore().check(true)

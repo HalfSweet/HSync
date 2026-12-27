@@ -67,6 +67,19 @@ describe('settings page', () => {
     wrapper.unmount()
   })
 
+  it('leaves out checking for updates in a build without the updater', async () => {
+    vi.stubEnv('VITE_DISABLE_UPDATER', '1')
+    try {
+      const { wrapper } = await page()
+      await tab(wrapper, 'Behaviour')?.trigger('click')
+      expect(wrapper.findAll('[role="tabpanel"] input[type="checkbox"]')).toHaveLength(6)
+      expect(wrapper.find('[role="tabpanel"]').text()).not.toContain('Check for updates')
+      wrapper.unmount()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('turns on zooming with the wheel alone from Behaviour', async () => {
     localStorage.clear()
     const { wrapper, settings } = await page()

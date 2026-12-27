@@ -35,7 +35,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-w1AYft3YJO+NnbuPznIwjYYqCKsjlwOB5yjLKnT+Lr8=";
   };
 
-  # Updates come from Nix, and the store is read-only: turn off the built-in updater.
+  # Updates come from Nix, and the store is read-only: the frontend offers none, and the updater
+  # has nowhere to look.
+  env.VITE_DISABLE_UPDATER = "1";
+
   postPatch = ''
     jq '.plugins.updater.endpoints = []' src-tauri/tauri.conf.json \
       | sponge src-tauri/tauri.conf.json

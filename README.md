@@ -154,6 +154,22 @@ The firmware and the protocol decoders are included; you don't need any maker's 
 
 HSync looks for a new version each time it starts (turn this off under **Settings → Behaviour**). When one is out, a dot appears on the settings button: open **Settings → About** and click **Download and restart**.
 
+### Nix
+
+On x86_64 Linux with flakes enabled, `nix run github:HalfSweet/HSync` builds and starts HSync. On NixOS, the flake's module installs it together with the udev rules:
+
+```nix
+{
+  inputs.hsync.url = "github:HalfSweet/HSync";
+
+  # In the modules of your nixosSystem:
+  #   hsync.nixosModules.default
+  #   { programs.hsync.enable = true; }
+}
+```
+
+The Nix package doesn't update itself: update the flake input instead. `nix develop` opens a shell with what you need to work on HSync.
+
 ## Getting started
 
 1. **Open a device.** Connect your logic analyzer and choose it from the device menu at the top left. Some devices take a few seconds to open the first time, while HSync loads their firmware. Without hardware, you're on the **Demo device**.

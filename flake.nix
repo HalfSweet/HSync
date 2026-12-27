@@ -22,6 +22,16 @@
           clippy
           rustfmt
         ];
+
+        # Use the shell's pnpm: the version package.json asks for would be downloaded, and that
+        # binary does not start on NixOS.
+        pnpm_config_pm_on_fail = "ignore";
+
+        # GTK's file dialogs abort without their settings schemas; wrapGAppsHook3 only gives them to
+        # the installed app.
+        shellHook = ''
+          export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH:$XDG_DATA_DIRS"
+        '';
       };
 
       # Installs HSync and its udev rules.

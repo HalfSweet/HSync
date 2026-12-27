@@ -16,6 +16,8 @@ export type UpdateState =
 /** Updates of the app itself (DESIGN.md §4, §11), from the GitHub releases. */
 export const useUpdateStore = defineStore('update', () => {
   const preferences = usePreferencesStore()
+  /** Whether this build updates itself; one from a package manager such as Nix does not. */
+  const enabled = import.meta.env.VITE_DISABLE_UPDATER !== '1'
   const state = shallowRef<UpdateState>('idle')
   const available = shallowRef<AvailableUpdate | null>(null)
   const progress = shallowRef<UpdateProgress | null>(null)
@@ -57,10 +59,15 @@ export const useUpdateStore = defineStore('update', () => {
     }
   }
 
-  /** The check at startup, unless the settings turn it off; development builds never check. */
+  /**
+   * The check at startup, unless the settings turn it off; development builds and those without the
+   * updater never check.
+   */
   function init(): Promise<void> {
-    return preferences.checkUpdates && !import.meta.env.DEV ? check(true) : Promise.resolve()
+    return enabled && preferences.checkUpdates && !import.meta.env.DEV
+      ? check(true)
+      : Promise.resolve()
   }
 
-  return { state, available, progress, error, check, install, init }
+  return { enabled, state, available, progress, error, check, install, init }
 })

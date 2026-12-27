@@ -108,4 +108,17 @@ describe('update store', () => {
       vi.unstubAllEnvs()
     }
   })
+
+  it('never checks at startup in a build without the updater', async () => {
+    vi.stubEnv('DEV', false)
+    vi.stubEnv('VITE_DISABLE_UPDATER', '1')
+    try {
+      const update = useUpdateStore()
+      await update.init()
+      expect(update.enabled).toBe(false)
+      expect(backend.updateCheck).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
 })
