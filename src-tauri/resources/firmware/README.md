@@ -38,8 +38,13 @@ License, version 2.1 or later (`fx2lafw-COPYING.LESSER`). Both texts are copied 
 the release. They cover this file alone: it is not covered by HSync's licenses, and HSync only
 sends it to the device and doesn't link with it.
 
-Its complete source is `sigrok-firmware-fx2lafw-0.1.7.tar.gz` (sha256
-`a3f440d6a852a46e2c5d199fc1c8e4dacd006bc04e0d5576298ee55d056ace3b`), published by sigrok at
-<https://sigrok.org/download/source/sigrok-firmware-fx2lafw/> and attached to every HSync
-release that ships this file. The file name is the one `crates/hsync-fx2lafw/src/protocol.rs`
-refers to.
+HSync distributes this file under the GNU General Public License, version 3, as the "or
+later" of its license allows; that version's text is `fx2lafw-COPYING.GPL3`, unchanged from
+<https://www.gnu.org/licenses/gpl-3.0.txt>. As section 6(d) of that version provides, its
+complete corresponding source is offered from sigrok's server:
+`sigrok-firmware-fx2lafw-0.1.7.tar.gz` (sha256
+`a3f440d6a852a46e2c5d199fc1c8e4dacd006bc04e0d5576298ee55d056ace3b`), at
+<https://sigrok.org/download/source/sigrok-firmware-fx2lafw/sigrok-firmware-fx2lafw-0.1.7.tar.gz>.
+It includes fx2lib's source and both license texts.
+
+The file name is the one `crates/hsync-fx2lafw/src/protocol.rs` refers to.

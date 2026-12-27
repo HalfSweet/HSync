@@ -132,19 +132,6 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
           delimiter="notes-$(openssl rand -hex 8)"
           { echo "notes<<$delimiter"; cat "$RUNNER_TEMP/notes.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
-      # The installers bundle fx2lafw-saleae-logic.fw, which is GPL-2.0-or-later, so every
-      # release carries the source it was built from (src-tauri/resources/firmware/README.md).
-      - name: Attach the fx2lafw firmware source
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.tag.outputs.version }}
-          SOURCE: sigrok-firmware-fx2lafw-0.1.7.tar.gz
-          SHA256: a3f440d6a852a46e2c5d199fc1c8e4dacd006bc04e0d5576298ee55d056ace3b
-        run: |
-          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/$SOURCE" \
-            "https://sigrok.org/download/source/sigrok-firmware-fx2lafw/$SOURCE"
-          echo "$SHA256  $RUNNER_TEMP/$SOURCE" | sha256sum --check
-          gh release upload "v$VERSION" "$RUNNER_TEMP/$SOURCE" --repo "$GITHUB_REPOSITORY"
 
   bundle:
     name: Installers

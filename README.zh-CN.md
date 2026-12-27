@@ -53,7 +53,7 @@ uiharu 也作为独立的 Apache-2.0 Rust 库提供：`cargo add uiharu`。
 
 ### 采集
 
-- **支持多家厂商的逻辑分析仪**：全部 DreamSourceLab DSLogic 型号、正点原子 ATK-Logic DL16 与 DL16 Plus、PXLogic 的 PX-Logic 32、16 Pro、16 Plus 与 16 Base，矽速 SLogic Combo 8、SLogic16U3 与 SLogic32U3，以及运行 sigrok fx2lafw 固件的 8 通道 Saleae Logic 克隆版（[完整列表](#支持的设备)）。HSync 按各厂商自家软件的方式驱动设备，所需的固件与 FPGA 位流自动加载。
+- **支持多家厂商的逻辑分析仪**：全部 DreamSourceLab DSLogic 型号、正点原子 ATK-Logic DL16 与 DL16 Plus、PXLogic 的 PX-Logic 32、16 Pro、16 Plus 与 16 Base，矽速 SLogic Combo 8、SLogic16U3 与 SLogic32U3，以及运行 sigrok fx2lafw 固件的 8 通道 Saleae Logic 克隆版（[完整列表](#支持的设备)）。HSync 按各厂商自家软件的方式驱动设备（Saleae Logic 克隆版则按 sigrok fx2lafw 固件定义的方式），所需的固件与 FPGA 位流自动加载。
 - **Buffer 与 Stream 两种模式**：设备支持时，可启用 RLE 压缩让时长超出设备内存；所需内存超过本机一半时会提前提醒。
 - **单次、重复、循环、即时四种采集方式。** 重复采集时，屏幕保留上一次的完整结果，新的一次在后台采集；循环采集持续进行，只保留最新的一段。
 - **设备选项**：阈值电压、毛刺滤波、外部时钟、外部触发输入等，设置会被记住。
@@ -199,7 +199,7 @@ SLogic16U3 与 SLogic32U3 的驱动使用 Rust 与 nusb，参照[矽速官方驱
 
 **SLogic Combo 8** 同样使用设备现有固件，支持 Stream 采集、简单软件触发和循环采集。连接前请切换到逻辑分析仪模式（蓝色指示灯）；支持 `359f:0300` 和较新固件的 `359f:3000` 两种 USB ID。阈值固定，不可调节。官方驱动提供 D0–D1 最高 160 MHz、D0–D3 最高 80 MHz、D0–D7 最高 40 MHz；HSync 沿用该采样率表，包括超出原始 80 MHz 产品规格的 160 MHz 模式。Combo 8 适配已覆盖参考命令记录和模拟采集，仍待实机验证；不支持调试器与串口模式。
 
-**8 通道 Saleae Logic 克隆版**（Cypress FX2，USB ID `0925:3881`）运行 sigrok 的开源固件 [fx2lafw](https://sigrok.org/wiki/Fx2lafw)，每次接入时由 HSync 加载到分析仪的 RAM 中。HSync 从不写入分析仪的 EEPROM，拔下后设备即恢复原状。HSync 原样附带 fx2lafw 0.1.7；该固件采用 GPL-2.0-or-later 许可，每个发布版都附有其源代码（[详情（英文）](src-tauri/resources/firmware/README.md#fx2lafw)）。HSync 以 Stream 模式采集 D0–D7，采样率 20 kHz 至 24 MHz，支持简单软件触发；克隆版把输入标为 1–8，对应 D0–D7。USB 跟不上时，采集会报错停止，不会留下缺口。原版 Saleae Logic 的 USB ID 相同，应可同样使用，但尚未实测，Windows 与 macOS 也未实测；已在 Linux 上用一台克隆版实测。
+**8 通道 Saleae Logic 克隆版**（Cypress FX2，USB ID `0925:3881`）运行 sigrok 的开源固件 [fx2lafw](https://sigrok.org/wiki/Fx2lafw)，每次接入时由 HSync 加载到分析仪的 RAM 中。HSync 从不写入分析仪的 EEPROM，拔下后设备即恢复原状。HSync 原样附带 fx2lafw 0.1.7；该固件采用 GPL-2.0-or-later 许可，HSync 依 GPLv3 分发它，并注明其源代码的获取位置（[详情（英文）](src-tauri/resources/firmware/README.md#fx2lafw)）。HSync 以 Stream 模式采集 D0–D7，采样率 20 kHz 至 24 MHz，支持简单软件触发；克隆版把输入标为 1–8，对应 D0–D7。USB 跟不上时，采集会报错停止，不会留下缺口。原版 Saleae Logic 的 USB ID 相同，应可同样使用，但尚未实测，Windows 与 macOS 也未实测；已在 Linux 上用一台克隆版实测。
 
 ## 常见问题
 

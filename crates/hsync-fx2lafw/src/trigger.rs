@@ -21,20 +21,23 @@ pub struct Trigger {
 }
 
 impl Trigger {
-    /// The trigger of `conditions`, or `Err` with the first channel the device does not have;
-    /// `Ok(None)` when no condition takes part.
+    /// The trigger of `conditions` on the channels set in `enabled`, or `Err` with the first
+    /// channel the device does not have; `Ok(None)` when no condition takes part. Conditions
+    /// on disabled channels are left out, as the other drivers do: they are not captured, so
+    /// the user could not see what the capture waits for.
     pub fn new(
         conditions: &[(ChannelIndex, TriggerCondition)],
+        enabled: u8,
     ) -> Result<Option<Self>, ChannelIndex> {
         let mut trigger = Self::default();
         for &(channel, condition) in conditions {
-            if condition == TriggerCondition::None {
-                continue;
-            }
             let bit = 1u8
                 .checked_shl(u32::from(channel))
                 .filter(|_| channel < 8)
                 .ok_or(channel)?;
+            if condition == TriggerCondition::None || enabled & bit == 0 {
+                continue;
+            }
             match condition {
                 TriggerCondition::High => trigger.high |= bit,
                 TriggerCondition::Low => trigger.low |= bit,
@@ -95,9 +98,10 @@ impl Waiting {
     }
 
     /// Looks for the trigger in the next samples. It is armed once the history is full, so
-    /// that the capture always has `pre` samples before it. On a match, returns the history
-    /// and where in `samples` the trigger fell; otherwise keeps the newest of them.
-    pub fn scan(&mut self, samples: &[u8]) -> Option<(Vec<u8>, usize)> {
+    /// that the capture always has `pre` samples before it. On a match, hands over the history,
+    /// without copying it, and says where in `samples` the trigger fell; otherwise keeps the
+    /// newest of them.
+    pub fn scan(&mut self, samples: &[u8]) -> Option<(VecDeque<u8>, usize)> {
         for (index, &sample) in samples.iter().enumerate() {
             let armed = self.history.len() + index >= self.pre;
             let previous = if index == 0 {
@@ -107,7 +111,7 @@ impl Waiting {
             };
             if armed && self.trigger.fires(previous, sample) {
                 self.keep(&samples[..index]);
-                return Some((self.history.drain(..).collect(), index));
+                return Some((std::mem::take(&mut self.history), index));
             }
         }
         self.keep(samples);
@@ -129,7 +133,7 @@ mod tests {
     use TriggerCondition::{Both, Fall, High, Low, None as Off, Rise};
 
     fn trigger(conditions: &[(ChannelIndex, TriggerCondition)]) -> Trigger {
-        Trigger::new(conditions)
+        Trigger::new(conditions, 0xff)
             .expect("channels")
             .expect("a condition")
     }
@@ -171,9 +175,19 @@ mod tests {
 
     #[test]
     fn has_no_trigger_without_conditions_and_refuses_channels_it_lacks() {
-        assert_eq!(Trigger::new(&[]), Ok(None));
-        assert_eq!(Trigger::new(&[(5, Off)]), Ok(None));
-        assert_eq!(Trigger::new(&[(0, High), (8, Rise)]), Err(8));
+        assert_eq!(Trigger::new(&[], 0xff), Ok(None));
+        assert_eq!(Trigger::new(&[(5, Off)], 0xff), Ok(None));
+        assert_eq!(Trigger::new(&[(0, High), (8, Rise)], 0xff), Err(8));
+        assert_eq!(Trigger::new(&[(8, Off)], 0xff), Err(8));
+    }
+
+    #[test]
+    fn leaves_out_conditions_on_disabled_channels() {
+        let d0_only = Trigger::new(&[(0, Rise), (3, Rise)], 0b0000_0001);
+        assert_eq!(d0_only, Ok(Some(trigger(&[(0, Rise)]))));
+        assert_eq!(Trigger::new(&[(3, Rise)], 0b1111_0111), Ok(None));
+        // A channel the device lacks is refused whether or not anything is enabled.
+        assert_eq!(Trigger::new(&[(9, Rise)], 0), Err(9));
     }
 
     #[test]
@@ -208,7 +222,7 @@ mod tests {
                     for piece in samples.chunks(cut) {
                         if let Some((history, index)) = waiting.scan(piece) {
                             let at = seen + index;
-                            assert_eq!(history, samples[at - pre..at], "history");
+                            assert_eq!(history, &samples[at - pre..at], "history");
                             found = Some(at);
                             break;
                         }

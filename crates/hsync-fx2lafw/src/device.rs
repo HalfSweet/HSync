@@ -90,7 +90,7 @@ impl Fx2lafwDevice {
     }
 
     /// The trigger of `plan` with the samples to keep before it; none for an instant capture
-    /// or one without conditions.
+    /// or one without conditions on an enabled channel.
     fn trigger(&self, plan: &CapturePlan) -> Result<Option<(Trigger, u64)>, DriverError> {
         if plan.instant {
             return Ok(None);
@@ -100,7 +100,7 @@ impl Fx2lafwDevice {
                 "error.device.fx2lafw.triggerType",
             )));
         }
-        let trigger = Trigger::new(&plan.triggers).map_err(|channel| {
+        let trigger = Trigger::new(&plan.triggers, self.settings.enabled).map_err(|channel| {
             DriverError::Localized(
                 UiError::new("error.device.fx2lafw.channel").with("channel", channel),
             )

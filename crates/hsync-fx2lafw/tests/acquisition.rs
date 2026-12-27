@@ -374,3 +374,70 @@ fn an_instant_capture_ignores_the_trigger_and_advanced_triggers_are_refused() {
         Err(DriverError::Localized(error)) if error.code == "error.device.fx2lafw.channel"
     ));
 }
+
+#[test]
+fn conditions_on_disabled_channels_are_left_out_of_the_trigger() {
+    use hsync_core::TriggerCondition;
+    // D0 rises at every odd sample and D3 at every n = 8 mod 16, never at the same one, so a
+    // trigger that still needed the disabled D3 would never fire. With 1024 samples before it,
+    // D0 alone fires at 1025.
+    let (_, mut device) = device(Vec::new());
+    set(&mut device, 1_000_000, 10 * 1024);
+    device.set_enabled_channels(&[0, 1, 2]).expect("channels");
+    let plan = CapturePlan {
+        triggers: vec![(0, TriggerCondition::Rise), (3, TriggerCondition::Rise)],
+        trigger_position: 10,
+        ..CapturePlan::default()
+    };
+    let (sink, packets) = crossbeam_channel::unbounded();
+    device.start(plan, sink).expect("start").wait();
+    let packets = collect(&packets);
+    assert_eq!(packets[1], Packet::Trigger { sample: 1024 });
+    assert_eq!(end(&packets), &EndReason::Completed);
+    let expected: Vec<u8> = (1..1 + 10 * 1024).map(|n: usize| n as u8 & 0b111).collect();
+    assert_eq!(samples(&packets, &[0, 1, 2]), expected);
+
+    // With conditions on disabled channels only, the capture starts at once.
+    let plan = CapturePlan {
+        triggers: vec![(3, TriggerCondition::Rise)],
+        trigger_position: 50,
+        ..CapturePlan::default()
+    };
+    let (sink, packets) = crossbeam_channel::unbounded();
+    device.start(plan, sink).expect("start").wait();
+    let packets = collect(&packets);
+    assert!(
+        !packets
+            .iter()
+            .any(|packet| matches!(packet, Packet::Trigger { .. }))
+    );
+    assert_eq!(end(&packets), &EndReason::Completed);
+}
+
+#[test]
+fn a_long_history_arrives_whole_and_in_pieces() {
+    use hsync_core::TriggerCondition;
+    // 2 Mi samples before the trigger: D7 rises at every n = 128 mod 256, so it fires at
+    // 2 Mi + 128 and the capture starts at 128.
+    const SAMPLES: usize = 4 << 20;
+    let (_, mut device) = device(Vec::new());
+    set(&mut device, 24_000_000, SAMPLES as u64);
+    let plan = CapturePlan {
+        triggers: vec![(7, TriggerCondition::Rise)],
+        trigger_position: 50,
+        ..CapturePlan::default()
+    };
+    let (sink, packets) = crossbeam_channel::unbounded();
+    device.start(plan, sink).expect("start").wait();
+    let packets = collect(&packets);
+    assert_eq!(packets[1], Packet::Trigger { sample: 2 << 20 });
+    assert_eq!(end(&packets), &EndReason::Completed);
+    let expected: Vec<u8> = (128..128 + SAMPLES).map(|n: usize| n as u8).collect();
+    assert_eq!(samples(&packets, &[0, 1, 2, 3, 4, 5, 6, 7]), expected);
+    // No packet holds more than 1 Mi samples of the 8 channels.
+    for packet in &packets {
+        if let Packet::Logic(bytes) = packet {
+            assert!(bytes.len() <= 1 << 20, "a packet of {} bytes", bytes.len());
+        }
+    }
+}

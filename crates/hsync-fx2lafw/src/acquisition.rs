@@ -19,13 +19,18 @@
 //! new capture would get the old waveform's samples and leave its own prepared for the one
 //! after (seen at 50 kHz followed by 20 kHz). A capture therefore ends only once the FIFO has
 //! had time to fill ([`quiet_time`]), and an opened device is first [`settle`]d.
+//!
+//! One thread only keeps the transfers going ([`Reader`]) and hands their bytes to another
+//! ([`Processor`]), which waits for the trigger and converts, as `hsync-slogic` does: when a
+//! trigger fires with up to 64 MiB of history, converting it takes longer than the queued
+//! transfers last at 24 MHz, and would otherwise overflow the firmware's FIFO.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Receiver, RecvTimeoutError, SendTimeoutError, Sender};
 use hsync_core::{ChannelIndex, UiError};
 use hsync_driver::usb::{BulkIn, UsbError, transfers_within};
 use hsync_driver::{Acquisition, DriverError, EndReason, Packet};
@@ -51,6 +56,12 @@ const POLL: Duration = Duration::from_millis(20);
 const FIFO: u64 = 4 * 1024;
 /// How long cancelled transfers get to complete.
 const CANCEL_GRACE: Duration = Duration::from_secs(1);
+/// Transfers' bytes the conversion may fall behind by: 64 MiB, about 2.8 s at 24 MHz.
+const BACKLOG: usize = 64 << 20;
+/// And transfers, so that slow rates' small ones do not make a large queue: 10 s at 1 MHz.
+const BACKLOG_TRANSFERS: usize = 1024;
+/// The most samples of the history kept before a trigger sent in one packet.
+const HISTORY_PIECE: usize = 1 << 20;
 
 /// What one capture samples.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +119,10 @@ fn overflow() -> EndReason {
     EndReason::Failed(UiError::new("error.device.fx2lafw.overflow"))
 }
 
+fn thread_failed() -> EndReason {
+    EndReason::Failed(UiError::new("error.device.fx2lafw.captureThread"))
+}
+
 fn failed(error: UsbError) -> EndReason {
     if error.is_disconnected() {
         EndReason::Detached
@@ -116,8 +131,8 @@ fn failed(error: UsbError) -> EndReason {
     }
 }
 
-/// Queues the transfers, starts the firmware sampling and streams on a thread of its own.
-/// `busy` is set until the capture has ended.
+/// Queues the transfers, starts the firmware sampling and streams on threads of their own.
+/// `busy` is set until the capture has ended, however it ends.
 pub(crate) fn start(
     link: &Link,
     plan: Plan,
@@ -152,25 +167,35 @@ pub(crate) fn start(
         analog: Vec::new(),
     });
     let stop = Arc::new(AtomicBool::new(false));
-    busy.store(true, Ordering::Release);
-    let worker = Worker {
+    let busy = Busy::set(busy);
+    let (raw, backlog) =
+        crossbeam_channel::bounded((BACKLOG / size).clamp(count, BACKLOG_TRANSFERS));
+    let reader = Reader {
         bulk,
         size,
         stall: stall_timeout(plan.samplerate, size),
         quiet: quiet_time(plan.samplerate),
+        raw: Some(raw),
+        stop: stop.clone(),
+    };
+    let processor = Processor {
         remaining: plan.samples,
         waiting: plan
             .trigger
             .map(|(trigger, pre)| Waiting::new(trigger, pre)),
         converter: Converter::new(plan.channels),
-        sink,
+        sink: sink.clone(),
         stop: stop.clone(),
     };
     let thread = std::thread::Builder::new()
         .name("fx2lafw capture".to_owned())
         .spawn(move || {
-            worker.run();
-            busy.store(false, Ordering::Release);
+            // Dropped last, also if a thread panics, so that the device is free once the end
+            // has been sent.
+            let _busy = busy;
+            let reason = reader.run(processor, backlog);
+            log::debug!("fx2lafw capture ended: {reason:?}");
+            let _ = sink.send(Packet::End(reason));
         });
     match thread {
         Ok(thread) => Ok(Box::new(Running {
@@ -183,6 +208,23 @@ pub(crate) fn start(
                 "error.device.fx2lafw.captureThread",
             )))
         }
+    }
+}
+
+/// Marks a device busy for as long as it lives, so that every way a capture ends clears it:
+/// a thread that cannot be started, or one that panics, included.
+struct Busy(Arc<AtomicBool>);
+
+impl Busy {
+    fn set(flag: Arc<AtomicBool>) -> Self {
+        flag.store(true, Ordering::Release);
+        Self(flag)
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -201,23 +243,111 @@ fn cancel(bulk: &mut dyn BulkIn) {
     }
 }
 
-struct Worker {
+/// Why the capture ended, from how each thread ended: complete once the processor has every
+/// sample, whatever the stream did after; otherwise however the stream ended.
+fn outcome(received: EndReason, processed: EndReason) -> EndReason {
+    match processed {
+        EndReason::Completed | EndReason::Failed(_) => processed,
+        _ => received,
+    }
+}
+
+/// Keeps the transfers going and hands their bytes, in order, to the [`Processor`]; does
+/// nothing else, so that no work on the samples holds up the stream.
+struct Reader {
     bulk: Box<dyn BulkIn>,
     size: usize,
     stall: Duration,
     /// See [`quiet_time`].
     quiet: Duration,
-    remaining: u64,
-    /// Until the trigger fires.
-    waiting: Option<Waiting>,
-    converter: Converter,
-    sink: Sender<Packet>,
+    /// To the processor; closed once the stream has ended.
+    raw: Option<Sender<Vec<u8>>>,
     stop: Arc<AtomicBool>,
 }
 
-impl Worker {
-    fn run(mut self) {
-        let reason = self.receive();
+impl Reader {
+    /// Streams until the processor has every sample, the stream ends or the capture is
+    /// stopped, then leaves the firmware idle; returns how the capture ended.
+    fn run(mut self, processor: Processor, backlog: Receiver<Vec<u8>>) -> EndReason {
+        let processing = std::thread::Builder::new()
+            .name("fx2lafw convert".to_owned())
+            .spawn(move || processor.run(&backlog));
+        let received = match &processing {
+            Ok(_) => self.receive(),
+            Err(error) => {
+                log::warn!("starting the fx2lafw conversion thread: {error}");
+                thread_failed()
+            }
+        };
+        // The processor ends once it has taken what came before.
+        self.raw = None;
+        self.finish();
+        let processed = match processing {
+            Ok(thread) => thread.join().unwrap_or_else(|_| thread_failed()),
+            Err(_) => EndReason::Stopped,
+        };
+        let reason = outcome(received, processed);
+        if reason == overflow() {
+            log::warn!("the fx2lafw stream ended before the capture was complete");
+        }
+        reason
+    }
+
+    fn receive(&mut self) -> EndReason {
+        let mut last = Instant::now();
+        loop {
+            if self.stop.load(Ordering::Acquire) {
+                return EndReason::Stopped;
+            }
+            let data = match self.bulk.next(POLL) {
+                None if last.elapsed() > self.stall => {
+                    log::debug!("no fx2lafw transfer completed for {:?}", last.elapsed());
+                    return overflow();
+                }
+                None => continue,
+                Some(Err(error)) => return failed(error),
+                Some(Ok(data)) => data,
+            };
+            // The bytes of a short transfer still count: the processor may need no more.
+            let short = data.len() < self.size;
+            if short {
+                log::debug!(
+                    "short fx2lafw transfer of {} of {} bytes",
+                    data.len(),
+                    self.size
+                );
+            }
+            if !self.forward(data) {
+                return EndReason::Stopped;
+            }
+            if short {
+                return overflow();
+            }
+            self.bulk.submit(self.size);
+            last = Instant::now();
+        }
+    }
+
+    /// Hands `data` to the processor, waiting while it is [`BACKLOG`] or [`BACKLOG_TRANSFERS`] behind; false once it
+    /// has ended or the capture is stopped. While this waits no transfer is queued again, so
+    /// a processor that cannot keep up ends the stream as an overflow.
+    fn forward(&self, mut data: Vec<u8>) -> bool {
+        let Some(raw) = &self.raw else {
+            return false;
+        };
+        loop {
+            match raw.send_timeout(data, POLL) {
+                Ok(()) => return true,
+                Err(SendTimeoutError::Timeout(back)) if !self.stop.load(Ordering::Acquire) => {
+                    data = back;
+                }
+                Err(_) => return false,
+            }
+        }
+    }
+
+    /// Leaves the firmware idle once the stream has ended.
+    fn finish(&mut self) {
         // Let the queued transfers complete rather than cancelling them mid-stream, so that the
         // firmware's FIFO fills, and its FIFO reset runs, while no IN transfer is under way.
         let deadline = Instant::now() + self.stall;
@@ -229,92 +359,84 @@ impl Worker {
         cancel(self.bulk.as_mut());
         // Until the firmware is idle, a new capture must not start (see the module).
         std::thread::sleep(self.quiet);
-        log::debug!("fx2lafw capture ended: {reason:?}");
-        let _ = self.sink.send(Packet::End(reason));
     }
+}
 
-    fn receive(&mut self) -> EndReason {
-        let mut last = Instant::now();
+/// Waits for the trigger and converts the samples, on a thread of its own.
+struct Processor {
+    remaining: u64,
+    /// Until the trigger fires.
+    waiting: Option<Waiting>,
+    converter: Converter,
+    sink: Sender<Packet>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Processor {
+    /// Takes the transfers' bytes until every sample is in, the stream ends or the capture is
+    /// stopped. Ends as [`EndReason::Completed`] only with every sample.
+    fn run(mut self, backlog: &Receiver<Vec<u8>>) -> EndReason {
         let mut out = Vec::new();
         loop {
             if self.stop.load(Ordering::Acquire) {
                 return EndReason::Stopped;
             }
-            let data = match self.bulk.next(POLL) {
-                None if last.elapsed() > self.stall => {
-                    log::warn!(
-                        "no fx2lafw transfer completed for {:?} with {} samples to go",
-                        last.elapsed(),
-                        self.remaining
-                    );
-                    return overflow();
-                }
-                None => continue,
-                Some(Err(error)) => return failed(error),
-                Some(Ok(data)) => data,
+            let data = match backlog.recv_timeout(POLL) {
+                Ok(data) => data,
+                Err(RecvTimeoutError::Timeout) => continue,
+                // The stream ended first; the reader knows why.
+                Err(RecvTimeoutError::Disconnected) => return EndReason::Stopped,
             };
-            last = Instant::now();
-            let mut samples = &data[..];
-            if let Some(waiting) = &mut self.waiting {
-                let Some((history, at)) = waiting.scan(&data) else {
-                    if data.len() < self.size {
-                        log::warn!(
-                            "short fx2lafw transfer of {} of {} bytes before the trigger",
-                            data.len(),
-                            self.size
-                        );
-                        return overflow();
-                    }
-                    self.bulk.submit(self.size);
-                    continue;
-                };
-                let pre = history.len() as u64;
-                log::debug!("fx2lafw trigger fired with {pre} samples before it");
-                if self.sink.send(Packet::Trigger { sample: pre }).is_err() {
-                    return EndReason::Stopped;
-                }
-                out.clear();
-                self.converter.push(&history, &mut out);
-                if !out.is_empty()
-                    && self
-                        .sink
-                        .send(Packet::Logic(std::mem::take(&mut out)))
-                        .is_err()
-                {
-                    return EndReason::Stopped;
-                }
-                self.remaining -= pre;
-                self.waiting = None;
-                samples = &data[at..];
+            if let Err(reason) = self.take(&data, &mut out) {
+                return reason;
             }
-            let take = samples
-                .len()
-                .min(usize::try_from(self.remaining).unwrap_or(usize::MAX));
-            out.clear();
-            self.converter.push(&samples[..take], &mut out);
-            if !out.is_empty()
-                && self
-                    .sink
-                    .send(Packet::Logic(std::mem::take(&mut out)))
-                    .is_err()
-            {
-                return EndReason::Stopped;
-            }
-            self.remaining -= take as u64;
             if self.remaining == 0 {
                 return EndReason::Completed;
             }
-            if data.len() < self.size {
-                log::warn!(
-                    "short fx2lafw transfer of {} of {} bytes with {} samples to go",
-                    data.len(),
-                    self.size,
-                    self.remaining
-                );
-                return overflow();
-            }
-            self.bulk.submit(self.size);
         }
+    }
+
+    fn take(&mut self, data: &[u8], out: &mut Vec<u8>) -> Result<(), EndReason> {
+        let mut samples = data;
+        if let Some(waiting) = &mut self.waiting {
+            let Some((history, at)) = waiting.scan(samples) else {
+                return Ok(());
+            };
+            let pre = history.len() as u64;
+            log::debug!("fx2lafw trigger fired with {pre} samples before it");
+            self.send(Packet::Trigger { sample: pre })?;
+            // Up to 64 MiB: in pieces, so that HSync takes them as they come.
+            let (front, back) = history.as_slices();
+            for piece in front
+                .chunks(HISTORY_PIECE)
+                .chain(back.chunks(HISTORY_PIECE))
+            {
+                self.emit(piece, out)?;
+            }
+            self.remaining -= pre;
+            self.waiting = None;
+            samples = &samples[at..];
+        }
+        let take = samples
+            .len()
+            .min(usize::try_from(self.remaining).unwrap_or(usize::MAX));
+        self.emit(&samples[..take], out)?;
+        self.remaining -= take as u64;
+        Ok(())
+    }
+
+    /// Converts `samples` and sends the groups they complete.
+    fn emit(&mut self, samples: &[u8], out: &mut Vec<u8>) -> Result<(), EndReason> {
+        out.clear();
+        self.converter.push(samples, out);
+        if out.is_empty() {
+            return Ok(());
+        }
+        self.send(Packet::Logic(std::mem::take(out)))
+    }
+
+    fn send(&self, packet: Packet) -> Result<(), EndReason> {
+        self.sink.send(packet).map_err(|_| EndReason::Stopped)
     }
 }
 
@@ -367,6 +489,40 @@ mod tests {
         assert_eq!(
             quiet_time(24_000_000),
             Duration::from_micros(10_341) + Duration::from_nanos(333)
+        );
+    }
+
+    #[test]
+    fn a_capture_thread_that_panics_leaves_the_device_free() {
+        let busy = Arc::new(AtomicBool::new(false));
+        let guard = Busy::set(busy.clone());
+        assert!(busy.load(Ordering::Acquire));
+        let thread = std::thread::spawn(move || {
+            let _busy = guard;
+            panic!("a capture thread fails");
+        });
+        assert!(thread.join().is_err());
+        assert!(!busy.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_complete_capture_stays_complete_however_the_stream_ended_after() {
+        assert_eq!(
+            outcome(overflow(), EndReason::Completed),
+            EndReason::Completed
+        );
+        assert_eq!(
+            outcome(EndReason::Detached, EndReason::Completed),
+            EndReason::Completed
+        );
+        assert_eq!(outcome(overflow(), EndReason::Stopped), overflow());
+        assert_eq!(
+            outcome(EndReason::Detached, EndReason::Stopped),
+            EndReason::Detached
+        );
+        assert_eq!(
+            outcome(EndReason::Stopped, thread_failed()),
+            thread_failed()
         );
     }
 
