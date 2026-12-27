@@ -1,0 +1,50 @@
+# Builds the Nix package when what it is packaged from changes. It compiles everything from scratch,
+# so changes to the source alone, which CI covers, don't start it.
+name: Nix build
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - vite.config.ts
+      - '**/Cargo.toml'
+      - Cargo.lock
+      - .cargo/**
+      - src-tauri/build.rs
+      - src-tauri/tauri*.conf.json
+      - scripts/nix-hash.mjs
+      - .github/workflows/nix-build.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-build-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Nix package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: cachix/install-nix-action@v32
+      # Evaluates the dev shell and the NixOS module as well.
+      - run: nix flake check --no-build
+      # A new lockfile needs a new hash, which the Nix hash workflow commits once it is on main.
+      - run: node scripts/nix-hash.mjs
+      - run: nix build --no-link --print-build-logs
