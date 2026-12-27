@@ -1,6 +1,6 @@
 //! Where the fx2lafw firmware is found: HSync's own firmware directory first, then where
-//! sigrok installs `sigrok-firmware-fx2lafw`, so that a system with sigrok's firmware needs no
-//! copy of it in HSync.
+//! sigrok installs `sigrok-firmware-fx2lafw`, so that `hsync-cli` run without HSync's firmware
+//! directory still finds it on a system with sigrok's firmware.
 
 use std::ffi::OsString;
 use std::path::PathBuf;

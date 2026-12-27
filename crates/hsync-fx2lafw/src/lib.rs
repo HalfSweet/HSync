@@ -2,9 +2,9 @@
 //! Saleae Logic clones, through Rust and nusb.
 //!
 //! The protocol is written from the fx2lafw firmware's source (see [`protocol`]); no code of
-//! libsigrok's fx2lafw driver is used. The firmware itself is GPL-2.0-or-later and is read at
-//! run time from HSync's firmware directory or from sigrok's ([`firmware`]), not built into
-//! this crate.
+//! libsigrok's fx2lafw driver is used. The firmware itself is GPL-2.0-or-later: HSync ships it
+//! in its firmware directory (`src-tauri/resources/firmware`), and it is read from there at run
+//! time, or else from sigrok's ([`firmware`]), never built into this crate.
 
 #![forbid(unsafe_code)]
 
