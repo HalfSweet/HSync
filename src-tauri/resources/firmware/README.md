@@ -1,7 +1,7 @@
 # Device firmware
 
 Firmware images and FPGA bitstreams that HSync loads into the devices it drives, copied
-unchanged from each vendor's own application.
+unchanged from the projects that publish them.
 
 ## DSLogic
 
@@ -22,3 +22,24 @@ for PXLogic logic analyzers, copied from the `PXView/res` directory of PXView 1.
 The file names are the ones `crates/hsync-pxlogic/src/profiles.rs` refers to. Every opening
 loads both bitstreams into the FPGA; a device running another MCU firmware version first has
 `SCI_LOGIC.bin` written into its flash and restarts.
+
+## fx2lafw
+
+`fx2lafw-saleae-logic.fw` is sigrok's open-source [fx2lafw](https://sigrok.org/wiki/Fx2lafw)
+firmware for Cypress FX2 analyzers with the Saleae Logic's USB ID (`0925:3881`), which HSync
+loads into the analyzer's RAM. It is copied unchanged from the fx2lafw 0.1.7 binary release,
+`sigrok-firmware-fx2lafw-bin-0.1.7.tar.gz` (sha256
+`c876fd075549e7783a6d5bfc8d99a695cfc583ddbcea0217d8e3f9351d1723af`), and its own sha256 is
+`dbb9fc37e9cceaa1034f6f68d99d752e0570f449b3a6c1b7dec45df28e614863`.
+
+The firmware is free software, licensed under the GNU General Public License, version 2 or
+later (`fx2lafw-COPYING`), and includes fx2lib, licensed under the GNU Lesser General Public
+License, version 2.1 or later (`fx2lafw-COPYING.LESSER`). Both texts are copied unchanged from
+the release. They cover this file alone: it is not covered by HSync's licenses, and HSync only
+sends it to the device and doesn't link with it.
+
+Its complete source is `sigrok-firmware-fx2lafw-0.1.7.tar.gz` (sha256
+`a3f440d6a852a46e2c5d199fc1c8e4dacd006bc04e0d5576298ee55d056ace3b`), published by sigrok at
+<https://sigrok.org/download/source/sigrok-firmware-fx2lafw/> and attached to every HSync
+release that ships this file. The file name is the one `crates/hsync-fx2lafw/src/protocol.rs`
+refers to.
