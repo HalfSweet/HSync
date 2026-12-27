@@ -199,7 +199,7 @@ SLogic16U3 与 SLogic32U3 的驱动使用 Rust 与 nusb，参照[矽速官方驱
 
 **SLogic Combo 8** 同样使用设备现有固件，支持 Stream 采集、简单软件触发和循环采集。连接前请切换到逻辑分析仪模式（蓝色指示灯）；支持 `359f:0300` 和较新固件的 `359f:3000` 两种 USB ID。阈值固定，不可调节。官方驱动提供 D0–D1 最高 160 MHz、D0–D3 最高 80 MHz、D0–D7 最高 40 MHz；HSync 沿用该采样率表，包括超出原始 80 MHz 产品规格的 160 MHz 模式。Combo 8 适配已覆盖参考命令记录和模拟采集，仍待实机验证；不支持调试器与串口模式。
 
-**8 通道 Saleae Logic 克隆版**（Cypress FX2，USB ID `0925:3881`）运行 sigrok 的开源固件 [fx2lafw](https://sigrok.org/wiki/Fx2lafw)，每次接入时由 HSync 加载到分析仪的 RAM 中。HSync 从不写入分析仪的 EEPROM，拔下后设备即恢复原状。HSync 暂未附带此固件：请安装 sigrok 的 `sigrok-firmware-fx2lafw` 软件包，或从其[二进制发布](https://sigrok.org/download/binary/sigrok-firmware-fx2lafw/)中取出 `fx2lafw-saleae-logic.fw`，放到 `~/.local/share/sigrok-firmware`（Linux、macOS）；Windows 上 HSync 暂时找不到它。HSync 以 Stream 模式采集 D0–D7，采样率 20 kHz 至 24 MHz，支持简单软件触发；克隆版把输入标为 1–8，对应 D0–D7。USB 跟不上时，采集会报错停止，不会留下缺口。原版 Saleae Logic 的 USB ID 相同，应可同样使用，但尚未实测，Windows 与 macOS 也未实测；已在 Linux 上用一台克隆版实测。
+**8 通道 Saleae Logic 克隆版**（Cypress FX2，USB ID `0925:3881`）运行 sigrok 的开源固件 [fx2lafw](https://sigrok.org/wiki/Fx2lafw)，每次接入时由 HSync 加载到分析仪的 RAM 中。HSync 从不写入分析仪的 EEPROM，拔下后设备即恢复原状。HSync 原样附带 fx2lafw 0.1.7；该固件采用 GPL-2.0-or-later 许可，每个发布版都附有其源代码（[详情（英文）](src-tauri/resources/firmware/README.md#fx2lafw)）。HSync 以 Stream 模式采集 D0–D7，采样率 20 kHz 至 24 MHz，支持简单软件触发；克隆版把输入标为 1–8，对应 D0–D7。USB 跟不上时，采集会报错停止，不会留下缺口。原版 Saleae Logic 的 USB ID 相同，应可同样使用，但尚未实测，Windows 与 macOS 也未实测；已在 Linux 上用一台克隆版实测。
 
 ## 常见问题
 
