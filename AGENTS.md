@@ -191,7 +191,7 @@ include generated Rust and require no Node/pnpm. See
 
 ## License
 
-HSync's own code — the hsync crates, the app, the frontend, the scripts and the documentation — is dual-licensed: Apache-2.0 or GPL-3.0-or-later, at the user's option (`LICENSE-APACHE`, `LICENSE-GPL`). Files ported from another project (DSView's libsigrok4DSL and libsigrokdecode, ATK-Logic, PXView) name their source in the file header. The installers carry the same dual license (`src-tauri/tauri.conf.json` says so). The uiharu engine (`uiharu/`) is Apache-2.0 alone (`uiharu/LICENSE`); see hard requirement 10. The DSLogic firmware and FPGA bitstreams are MIT licensed, the PXLogic ones come with PXView, and the fonts are SIL OFL 1.1.
+HSync's own code — the hsync crates, the app, the frontend, the scripts and the documentation — is dual-licensed: Apache-2.0 or GPL-3.0-or-later, at the user's option (`LICENSE-APACHE`, `LICENSE-GPL`). Files ported from another project (DSView's libsigrok4DSL and libsigrokdecode, ATK-Logic, PXView) name their source in the file header. The installers carry the same dual license (`src-tauri/tauri.conf.json` says so). The uiharu engine (`uiharu/`) is Apache-2.0 alone (`uiharu/LICENSE`); see hard requirement 10. The DSLogic firmware and FPGA bitstreams are MIT licensed, the PXLogic ones come with PXView, the fx2lafw firmware is GPL-2.0-or-later with its source attached to every release (`src-tauri/resources/firmware/README.md`), and the fonts are SIL OFL 1.1.
 
 ## Way of working
 

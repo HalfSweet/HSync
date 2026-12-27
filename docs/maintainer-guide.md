@@ -74,7 +74,7 @@ The published release carries:
 | Windows (x64)     | NSIS `-setup.exe`           | the NSIS installer + `.sig` |
 | Linux (x64)       | `.AppImage`, `.deb`, `.rpm` | the AppImage + `.sig`       |
 
-It also carries `latest.json`, which the installed apps read.
+It also carries `latest.json`, which the installed apps read, and `sigrok-firmware-fx2lafw-0.1.7.tar.gz`, the source of the GPL-2.0-or-later fx2lafw firmware the installers bundle. The tag job downloads it from sigrok.org and checks its sha256 before the installers are built; if it can't, the release stops as a draft. When the bundled firmware changes, update the file name and hash in that step of `release.yml` and in `src-tauri/resources/firmware/README.md`.
 
 A version with a pre-release part, such as `0.2.0-beta.1`, is published as a pre-release. In-app updates never offer it.
 
