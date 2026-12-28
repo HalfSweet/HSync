@@ -1568,7 +1568,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hsync"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "hsync-atklogic",
  "hsync-core",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-atklogic"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "hsync-capture",
@@ -1608,7 +1608,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-bench"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "hsync-capture",
  "hsync-core",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-capture"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "hsync-core",
  "proptest",
@@ -1633,7 +1633,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-cli"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "hsync-atklogic",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-core"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "serde",
  "serde_json",
@@ -1668,7 +1668,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-decode"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "hsync-capture",
  "hsync-core",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-demo"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "hsync-capture",
@@ -1692,7 +1692,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-driver"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "futures-lite",
@@ -1707,7 +1707,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-dslogic"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "hsync-capture",
@@ -1719,7 +1719,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-fileio"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "fst-writer",
  "hsync-capture",
@@ -1735,7 +1735,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-fx2lafw"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "hsync-capture",
@@ -1747,7 +1747,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-pxlogic"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "hsync-capture",
@@ -1759,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-session"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "hsync-capture",
@@ -1780,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-slogic"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "hsync-capture",
@@ -1792,7 +1792,7 @@ dependencies = [
 
 [[package]]
 name = "hsync-uiharu"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "hsync-capture",

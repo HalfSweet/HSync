@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.11 (2026-12-28)
+
+### Features
+
+- **fx2lafw:** Support 8-channel Saleae Logic clones (#90) ([1f57e80](https://github.com/HalfSweet/HSync/commit/1f57e804f8754c619808a9a424d9a25db2382e97))
+- **repo:** Add a Nix package, dev shell and NixOS module (#89) ([1987913](https://github.com/HalfSweet/HSync/commit/1987913d7a30c6b31652142b323ff56b654c9a1d))
+
 ## 0.2.10 (2026-12-01)
 
 ### Features
