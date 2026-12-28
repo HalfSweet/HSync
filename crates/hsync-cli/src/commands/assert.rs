@@ -489,7 +489,7 @@ pub fn evaluate_assertions(
                     serde_json::json!({
                         "start": Timestamp::of(g.start, rate, trig),
                         "widthSamples": g.width,
-                        "widthNs": (rate > 0).then(|| g.width as f64 * 1e9 / rate as f64),
+                        "widthNs": (rate > 0).then_some(g.width as f64 * 1e9 / rate as f64),
                         "high": g.high,
                         "more": truncated,
                     })

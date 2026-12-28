@@ -278,7 +278,7 @@ pub fn build_report(
     InspectReport {
         samplerate: rate,
         sample_count: capture.len(),
-        duration_ns: (rate > 0).then(|| capture.len() as f64 * 1e9 / rate as f64),
+        duration_ns: (rate > 0).then_some(capture.len() as f64 * 1e9 / rate as f64),
         trigger: trig.map(|s| Timestamp::of(s, rate, trig)),
         range_start: Timestamp::of(range.start, rate, trig),
         range_end: Timestamp::of(range.end, rate, trig),
