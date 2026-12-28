@@ -1053,7 +1053,7 @@ mod tests {
 
     use std::cell::RefCell;
     use std::future::Future;
-    use std::pin::Pin;
+    use std::pin::{Pin, pin};
     use std::rc::Rc;
     use std::task::{Context, Poll, Waker};
 
@@ -1104,7 +1104,7 @@ mod tests {
         }
         cursor.seek(Tick(100));
         // The edge at exactly the sought tick is found: the level before it is known.
-        let change = poll(Box::pin(cursor.next_change(ChannelMask::one(0))).as_mut());
+        let change = poll(pin!(cursor.next_change(ChannelMask::one(0))));
         assert_eq!(
             change,
             Poll::Ready(Change::At {
@@ -1116,7 +1116,7 @@ mod tests {
         cursor.seek(Tick(50));
         assert_eq!(cursor.position(), Tick(101), "a seek never moves back");
         cursor.seek(Tick(130));
-        let sample = poll(Box::pin(cursor.sample()).as_mut());
+        let sample = poll(pin!(cursor.sample()));
         assert_eq!(
             sample,
             Poll::Ready(Sample::At {
@@ -1135,34 +1135,40 @@ mod tests {
             *sample = 1;
         }
         push(&queue, block(0, &samples, 1));
-        let until =
-            poll(Box::pin(cursor.next_change_before(ChannelMask::one(0), Tick(20))).as_mut());
+        let until = poll(pin!(
+            cursor.next_change_before(ChannelMask::one(0), Tick(20))
+        ));
         assert_eq!(until, Poll::Ready(Change::Quiet(Tick(20))));
         assert_eq!(cursor.position(), Tick(20));
-        let found =
-            poll(Box::pin(cursor.next_change_before(ChannelMask::one(0), Tick(40))).as_mut());
+        let found = poll(pin!(
+            cursor.next_change_before(ChannelMask::one(0), Tick(40))
+        ));
         assert!(matches!(
             found,
             Poll::Ready(Change::At { tick: Tick(30), .. })
         ));
         // A deadline already passed is quiet at once.
-        let past =
-            poll(Box::pin(cursor.next_change_before(ChannelMask::one(0), Tick(10))).as_mut());
+        let past = poll(pin!(
+            cursor.next_change_before(ChannelMask::one(0), Tick(10))
+        ));
         assert_eq!(past, Poll::Ready(Change::Quiet(Tick(31))));
         // A deadline beyond the block waits for the next block.
-        let pending =
-            poll(Box::pin(cursor.next_change_before(ChannelMask::one(0), Tick(80))).as_mut());
+        let pending = poll(pin!(
+            cursor.next_change_before(ChannelMask::one(0), Tick(80))
+        ));
         assert_eq!(
             pending,
             Poll::Ready(Change::Progress(Tick(50))),
             "the used-up block is announced"
         );
-        let pending =
-            poll(Box::pin(cursor.next_change_before(ChannelMask::one(0), Tick(80))).as_mut());
+        let pending = poll(pin!(
+            cursor.next_change_before(ChannelMask::one(0), Tick(80))
+        ));
         assert_eq!(pending, Poll::Pending);
         push(&queue, block(50, &[1u64; 50], 1));
-        let quiet =
-            poll(Box::pin(cursor.next_change_before(ChannelMask::one(0), Tick(80))).as_mut());
+        let quiet = poll(pin!(
+            cursor.next_change_before(ChannelMask::one(0), Tick(80))
+        ));
         assert_eq!(quiet, Poll::Ready(Change::Quiet(Tick(80))));
     }
 
@@ -1170,17 +1176,18 @@ mod tests {
     fn a_deadline_at_the_end_of_a_block_needs_no_next_block() {
         let (mut cursor, queue) = cursor();
         push(&queue, block(0, &[0u64; 50], 1));
-        let quiet =
-            poll(Box::pin(cursor.next_change_before(ChannelMask::one(0), Tick(50))).as_mut());
+        let quiet = poll(pin!(
+            cursor.next_change_before(ChannelMask::one(0), Tick(50))
+        ));
         assert_eq!(quiet, Poll::Ready(Change::Quiet(Tick(50))));
         assert_eq!(cursor.position(), Tick(50));
         // The used-up block is still announced before the cursor waits.
         assert_eq!(
-            poll(Box::pin(cursor.next_change(ChannelMask::one(0))).as_mut()),
+            poll(pin!(cursor.next_change(ChannelMask::one(0)))),
             Poll::Ready(Change::Progress(Tick(50)))
         );
         assert_eq!(
-            poll(Box::pin(cursor.next_change(ChannelMask::one(0))).as_mut()),
+            poll(pin!(cursor.next_change(ChannelMask::one(0)))),
             Poll::Pending
         );
     }
@@ -1190,18 +1197,18 @@ mod tests {
         let (mut cursor, queue) = cursor();
         push(&queue, block(0, &[0u64; 10], 1));
         assert_eq!(
-            poll(Box::pin(cursor.next_change(ChannelMask::one(0))).as_mut()),
+            poll(pin!(cursor.next_change(ChannelMask::one(0)))),
             Poll::Ready(Change::Progress(Tick(10)))
         );
         assert_eq!(
-            poll(Box::pin(cursor.next_change(ChannelMask::one(0))).as_mut()),
+            poll(pin!(cursor.next_change(ChannelMask::one(0)))),
             Poll::Pending
         );
-        assert_eq!(poll(Box::pin(cursor.sample()).as_mut()), Poll::Pending);
+        assert_eq!(poll(pin!(cursor.sample())), Poll::Pending);
         // The edge on the first sample of the next block is still found.
         push(&queue, block(10, &[1u64; 10], 1));
         assert!(matches!(
-            poll(Box::pin(cursor.next_change(ChannelMask::one(0))).as_mut()),
+            poll(pin!(cursor.next_change(ChannelMask::one(0)))),
             Poll::Ready(Change::At { tick: Tick(10), .. })
         ));
     }
@@ -1217,18 +1224,18 @@ mod tests {
             .expect("fits");
         push(&queue, block(20, &[1u64; 10], 1));
         assert_eq!(
-            poll(Box::pin(cursor.next_change(ChannelMask::one(0))).as_mut()),
+            poll(pin!(cursor.next_change(ChannelMask::one(0)))),
             Poll::Ready(Change::Gap(TickRange::new(Tick(10), Tick(20))))
         );
         assert_eq!(
-            poll(Box::pin(cursor.sample()).as_mut()),
+            poll(pin!(cursor.sample())),
             Poll::Ready(Sample::At {
                 tick: Tick(20),
                 levels: Levels(1)
             })
         );
         assert_eq!(
-            poll(Box::pin(cursor.next_change(ChannelMask::one(0))).as_mut()),
+            poll(pin!(cursor.next_change(ChannelMask::one(0)))),
             Poll::Ready(Change::Progress(Tick(30)))
         );
     }

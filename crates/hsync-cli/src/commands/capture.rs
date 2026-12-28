@@ -374,7 +374,7 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
             mode: current_choice_option(&state, OptionKey::OperationMode),
             samplerate,
             sample_limit,
-            duration_ns: (samplerate > 0).then(|| sample_limit as f64 * 1e9 / samplerate as f64),
+            duration_ns: (samplerate > 0).then_some(sample_limit as f64 * 1e9 / samplerate as f64),
             enabled_channels: state.enabled_channels.clone(),
             analog_channels: active_analog,
             hardware_depth: state.hardware_depth,
@@ -680,9 +680,9 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         overflow: latest.overflow,
         samplerate: final_summary.info.samplerate,
         sample_count: final_summary.info.sample_count,
-        duration_ns: (final_summary.info.samplerate > 0).then(|| {
-            final_summary.info.sample_count as f64 * 1e9 / final_summary.info.samplerate as f64
-        }),
+        duration_ns: (final_summary.info.samplerate > 0).then_some(
+            final_summary.info.sample_count as f64 * 1e9 / final_summary.info.samplerate as f64,
+        ),
         trigger: final_summary.info.trigger_sample.map(|s| {
             Timestamp::of(
                 s,

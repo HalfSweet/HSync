@@ -153,7 +153,7 @@ pub fn run_transitions(args: &Args, json: bool) -> Result<(), CliError> {
             delta_samples: row.delta,
             delta_ns: row
                 .delta
-                .and_then(|d| (rate > 0).then(|| d as f64 * 1e9 / rate as f64)),
+                .and_then(|d| (rate > 0).then_some(d as f64 * 1e9 / rate as f64)),
             levels: row.levels.into_iter().map(u8::from).collect(),
             changed: row.changed,
         })

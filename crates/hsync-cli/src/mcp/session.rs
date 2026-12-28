@@ -578,7 +578,7 @@ impl McpSession {
                 "mode": current_choice_option(&state, OptionKey::OperationMode),
                 "samplerate": samplerate,
                 "sampleLimit": sample_limit,
-                "durationNs": (samplerate > 0).then(|| sample_limit as f64 * 1e9 / samplerate as f64),
+                "durationNs": (samplerate > 0).then_some(sample_limit as f64 * 1e9 / samplerate as f64),
                 "enabledChannels": state.enabled_channels,
                 "analogChannels": active_analog,
                 "hardwareDepth": state.hardware_depth,
@@ -1024,7 +1024,7 @@ impl McpSession {
             "overflow": latest.overflow,
             "samplerate": rate,
             "sampleCount": final_summary.info.sample_count,
-            "durationNs": (rate > 0).then(|| final_summary.info.sample_count as f64 * 1e9 / rate as f64),
+            "durationNs": (rate > 0).then_some(final_summary.info.sample_count as f64 * 1e9 / rate as f64),
             "trigger": trig.map(|s| Timestamp::of(s, rate, trig)),
             "channels": final_summary.channels,
             "analog": final_summary.analog,
@@ -1051,7 +1051,7 @@ impl McpSession {
             "path": path_str,
             "samplerate": rate,
             "sampleCount": summary.info.sample_count,
-            "durationNs": (rate > 0).then(|| summary.info.sample_count as f64 * 1e9 / rate as f64),
+            "durationNs": (rate > 0).then_some(summary.info.sample_count as f64 * 1e9 / rate as f64),
             "trigger": trig.map(|s| Timestamp::of(s, rate, trig)),
             "channels": summary.channels,
             "analog": summary.analog,
@@ -1485,7 +1485,7 @@ impl McpSession {
                 json!({
                     "at": Timestamp::of(r.sample, rate, trig),
                     "deltaSamples": r.delta,
-                    "deltaNs": r.delta.and_then(|d| (rate > 0).then(|| d as f64 * 1e9 / rate as f64)),
+                    "deltaNs": r.delta.and_then(|d| (rate > 0).then_some(d as f64 * 1e9 / rate as f64)),
                     "levels": r.levels.into_iter().map(u8::from).collect::<Vec<_>>(),
                     "changed": r.changed,
                 })
@@ -1589,7 +1589,7 @@ impl McpSession {
             return Err(CliError::usage("'from' must not exceed 'to'"));
         }
         let limit = usize_arg(args, "limit", DEFAULT_LIMIT);
-        let to_ns = |s: SampleIndex| (rate > 0).then(|| s as f64 * 1e9 / rate as f64);
+        let to_ns = |s: SampleIndex| (rate > 0).then_some(s as f64 * 1e9 / rate as f64);
 
         match mode {
             "pulse" => {

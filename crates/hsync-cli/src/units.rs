@@ -26,7 +26,7 @@ impl Timestamp {
     /// Builds a timestamp from `sample`, `samplerate` (0 for external clock) and optional
     /// `trigger_sample`.
     pub fn of(sample: SampleIndex, samplerate: u64, trigger_sample: Option<SampleIndex>) -> Self {
-        let time_ns = (samplerate > 0).then(|| sample as f64 * 1e9 / samplerate as f64);
+        let time_ns = (samplerate > 0).then_some(sample as f64 * 1e9 / samplerate as f64);
         let rel_trigger_ns = (samplerate > 0)
             .then_some(trigger_sample)
             .flatten()

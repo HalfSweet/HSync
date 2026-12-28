@@ -580,6 +580,7 @@ impl Io {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
     use std::task::{Context, Waker};
 
     use super::*;
@@ -643,10 +644,7 @@ mod tests {
         let mut read = Box::pin(inbox.recv());
         assert!(matches!(poll(read.as_mut()), Poll::Ready(Item::Event(_))));
         drop(read);
-        assert!(matches!(
-            poll(Box::pin(inbox.recv()).as_mut()),
-            Poll::Pending
-        ));
+        assert!(matches!(poll(pin!(inbox.recv())), Poll::Pending));
         assert_eq!(cx.waiting(), Wait::Budget);
     }
 
@@ -658,43 +656,28 @@ mod tests {
         let mut inbox = Inbox::new(Rc::clone(&queue), Rc::clone(&cx));
         let mut outbox = Outbox::new(Rc::clone(&queue), Rc::clone(&cx));
         let sink = outbox.progress_sink();
-        assert_eq!(
-            poll(Box::pin(sink.progress(Tick(5))).as_mut()),
-            Poll::Ready(())
-        );
+        assert_eq!(poll(pin!(sink.progress(Tick(5)))), Poll::Ready(()));
         assert_eq!(sink.forwarded(), Some(Tick(5)));
         // A tick at or before the one passed on is not sent again; a later one folds into it.
-        assert_eq!(
-            poll(Box::pin(sink.progress(Tick(3))).as_mut()),
-            Poll::Ready(())
-        );
-        assert_eq!(
-            poll(Box::pin(sink.progress(Tick(7))).as_mut()),
-            Poll::Ready(())
-        );
+        assert_eq!(poll(pin!(sink.progress(Tick(3)))), Poll::Ready(()));
+        assert_eq!(poll(pin!(sink.progress(Tick(7)))), Poll::Ready(()));
         assert_eq!(queue.borrow().len(), 1);
         assert!(matches!(
-            poll(Box::pin(inbox.recv()).as_mut()),
+            poll(pin!(inbox.recv())),
             Poll::Ready(Item::Progress(Tick(7)))
         ));
         // Behind an event in a full queue, progress waits for room like any item.
         assert_eq!(
-            poll(Box::pin(outbox.emit(Provenance::at(Tick(8)), 1)).as_mut()),
+            poll(pin!(outbox.emit(Provenance::at(Tick(8)), 1))),
             Poll::Ready(())
         );
-        assert_eq!(
-            poll(Box::pin(sink.progress(Tick(9))).as_mut()),
-            Poll::Pending
-        );
+        assert_eq!(poll(pin!(sink.progress(Tick(9)))), Poll::Pending);
         assert_eq!(cx.waiting(), Wait::Output);
         assert!(matches!(
-            poll(Box::pin(inbox.recv()).as_mut()),
+            poll(pin!(inbox.recv())),
             Poll::Ready(Item::Event(_))
         ));
-        assert_eq!(
-            poll(Box::pin(sink.progress(Tick(9))).as_mut()),
-            Poll::Ready(())
-        );
+        assert_eq!(poll(pin!(sink.progress(Tick(9)))), Poll::Ready(()));
         // Every sink of an output shares what the decoder says it holds.
         let other = outbox.progress_sink();
         other.hold(Some(Tick(4)));
@@ -711,7 +694,7 @@ mod tests {
         let inbox = Inbox::new(Rc::clone(&queue), Rc::clone(&cx));
         let mut outbox = Outbox::new(Rc::clone(&queue), Rc::clone(&cx));
         assert_eq!(
-            poll(Box::pin(outbox.emit(Provenance::at(Tick(0)), 1)).as_mut()),
+            poll(pin!(outbox.emit(Provenance::at(Tick(0)), 1))),
             Poll::Ready(())
         );
         assert!(!outbox.has_room());

@@ -199,7 +199,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             .next_end
             .filter(|_| info.start_is_edge)
             .map(|next| next - info.start);
-        let to_ns = |s: SampleIndex| (rate > 0).then(|| s as f64 * 1e9 / rate as f64);
+        let to_ns = |s: SampleIndex| (rate > 0).then_some(s as f64 * 1e9 / rate as f64);
         let out = PulseOutput {
             channel: ch,
             name: names.get(&ch).cloned().unwrap_or_else(|| ch.to_string()),
@@ -357,7 +357,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                 start: Timestamp::of(h.start, rate, trig),
                 end: Timestamp::of(h.end, rate, trig),
                 width_samples: h.width,
-                width_ns: (rate > 0).then(|| h.width as f64 * 1e9 / rate as f64),
+                width_ns: (rate > 0).then_some(h.width as f64 * 1e9 / rate as f64),
                 high: h.high,
             })
             .collect();
@@ -413,7 +413,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                     None,
                 )
             })?;
-        let to_ns = |s: SampleIndex| (rate > 0).then(|| s as f64 * 1e9 / rate as f64);
+        let to_ns = |s: SampleIndex| (rate > 0).then_some(s as f64 * 1e9 / rate as f64);
         let out = DeltaOutput {
             from_channel: ch_a,
             from_edge: edge_a,
@@ -431,7 +431,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
             max_ns: stats.max.and_then(to_ns),
             mean_ns: stats
                 .mean
-                .and_then(|m| (rate > 0).then(|| m * 1e9 / rate as f64)),
+                .and_then(|m| (rate > 0).then_some(m * 1e9 / rate as f64)),
             truncated: stats.truncated,
             hits: stats
                 .hits
