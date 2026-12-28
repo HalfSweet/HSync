@@ -157,6 +157,22 @@ uiharu 也作为独立的 Apache-2.0 Rust 库提供：`cargo add uiharu`。
 
 HSync 每次启动时检查新版本（可在「设置 → 行为」里关闭）。有新版本时，设置按钮上会出现一个小圆点：打开「设置 → 关于」，点击「下载并重启」。
 
+### Nix
+
+在启用了 flakes 的 x86_64 Linux 上，`nix run github:HalfSweet/HSync` 会构建并启动 HSync。在 NixOS 上，flake 提供的模块会同时安装 HSync 和 udev 规则：
+
+```nix
+{
+  inputs.hsync.url = "github:HalfSweet/HSync";
+
+  # 加入 nixosSystem 的 modules：
+  #   hsync.nixosModules.default
+  #   { programs.hsync.enable = true; }
+}
+```
+
+Nix 软件包不会自行更新，请改为更新 flake 输入。`nix develop` 会打开一个包含 HSync 开发所需工具的 shell。
+
 ## 快速上手
 
 1. **打开设备。** 连接逻辑分析仪，在左上角的设备菜单里选中它。有些设备第一次打开时，HSync 要先加载固件，需要几秒钟。没有硬件时，当前设备就是「演示设备」。

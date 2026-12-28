@@ -1,0 +1,10 @@
+# Access for the user at the seat, without root. Must sort before 73-seat-late.rules.
+# DreamSourceLab DSLogic
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2a0e", TAG+="uaccess"
+# ALIENTEK ATK-Logic
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="ffcc", TAG+="uaccess"
+# PXLogic PX-Logic
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5237", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="16c0", ATTRS{idProduct}=="05dc", ATTRS{manufacturer}=="PX*", TAG+="uaccess"
+# Sipeed SLogic; 30f1 and 30f2 are the U3 models in update (DFU) mode
+SUBSYSTEM=="usb", ATTRS{idVendor}=="359f", ATTRS{idProduct}=="0300|3000|3031|3032|30f1|30f2", TAG+="uaccess"

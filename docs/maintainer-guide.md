@@ -4,12 +4,13 @@ How HSync is checked, released and packaged: continuous integration, the release
 
 ## Where things are
 
-| What                   | Files                                                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Checks on every change | `.github/workflows/ci.yml`                                                                                    |
-| Releases               | `.github/workflows/release.yml`, `scripts/release.mjs`, `scripts/version.mjs`, `cliff.toml`                   |
-| Installers             | `.github/workflows/bundle.yml`, `scripts/bundle.mjs`                                                          |
-| In-app updates         | `plugins.updater` in `src-tauri/tauri.conf.json`, `src-tauri/tauri.updater.conf.json`, `src/stores/update.ts` |
+| What                   | Files                                                                                                            |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Checks on every change | `.github/workflows/ci.yml`                                                                                       |
+| Releases               | `.github/workflows/release.yml`, `scripts/release.mjs`, `scripts/version.mjs`, `cliff.toml`                      |
+| Installers             | `.github/workflows/bundle.yml`, `scripts/bundle.mjs`                                                             |
+| In-app updates         | `plugins.updater` in `src-tauri/tauri.conf.json`, `src-tauri/tauri.updater.conf.json`, `src/stores/update.ts`    |
+| Nix package            | `flake.nix`, `nix/`, `.github/workflows/nix-hash.yml`, `.github/workflows/nix-build.yml`, `scripts/nix-hash.mjs` |
 
 ## Continuous integration
 
@@ -129,6 +130,14 @@ pnpm bundle --bundles app    # arguments go on to `tauri build`
 
 On macOS this is the universal build, which needs both Rust targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
+## Nix package
+
+`nix/package.nix` pins the hash of the pnpm dependencies, so `nix build` fails once `pnpm-lock.yaml` changes without it. The Nix hash workflow (`nix-hash.yml`) runs when the lockfile, or anything else the hash depends on, changes on `main`, and opens the pull request **`build(deps): update the nix hash of the pnpm dependencies`** when the hash differs. Until it is merged, `nix build` of `main` can fail.
+
+To update the hash in the same change as the lockfile, run `pnpm nix:hash`, which needs Nix on x86_64 Linux. The workflow can also be run by hand.
+
+The Nix build workflow (`nix-build.yml`) builds the package on pull requests and pushes to `main` that change what it is packaged from: the Nix files, the manifests and lockfiles, the build scripts or the Tauri configuration. Each run compiles everything from scratch, so other changes don't start it; run it by hand to check one. It refreshes the pnpm hash for itself first, so a new lockfile alone doesn't fail it.
+
 ## In-app updates
 
 - **Where the app looks.** tauri-plugin-updater reads `https://github.com/HalfSweet/HSync/releases/latest/download/latest.json`. tauri-action assembles that file from all three platforms while building a release.
@@ -161,12 +170,12 @@ On macOS this is the universal build, which needs both Rust targets: `rustup tar
 
 ## Repository settings
 
-| Setting                                                                                   | Why                                                 |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Secret `TAURI_SIGNING_PRIVATE_KEY`                                                        | signs updates; releases fail without it             |
-| Secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`                                               | the key's password                                  |
-| Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests" | the Release workflow opens the release pull request |
-| Settings → General → Pull Requests: allow squash and rebase merging only                  | keeps `main` linear                                 |
+| Setting                                                                                   | Why                                                   |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Secret `TAURI_SIGNING_PRIVATE_KEY`                                                        | signs updates; releases fail without it               |
+| Secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`                                               | the key's password                                    |
+| Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests" | the Release and Nix hash workflows open pull requests |
+| Settings → General → Pull Requests: allow squash and rebase merging only                  | keeps `main` linear                                   |
 
 ## Troubleshooting
 

@@ -88,6 +88,9 @@ const BEHAVIOURS = [
   'checkUpdates',
 ] as const
 
+/** Those that apply to this build: one without the updater has no updates to look for. */
+const behaviours = BEHAVIOURS.filter((one) => one !== 'checkUpdates' || update.enabled)
+
 const SECTION_ICONS: Record<SettingsSection, Component> = {
   appearance: Palette,
   behaviour: SlidersHorizontal,
@@ -383,7 +386,7 @@ function removeModule(row: ModuleRow): void {
 
           <div v-else-if="settings.section === 'behaviour'" class="flex flex-col gap-3">
             <label
-              v-for="behaviour in BEHAVIOURS"
+              v-for="behaviour in behaviours"
               :key="behaviour"
               class="flex items-center gap-2.5"
             >
