@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
+use hsync_driver::ezusb;
 use hsync_driver::usb::NusbTransport;
 use hsync_driver::{Candidate, CandidateStatus, Device, Driver, DriverError, FirmwareDir};
 
-use crate::boot;
 use crate::device::DslogicDevice;
 use crate::profiles::{
     DSCOPE_PRODUCT_IDS, PROFILES, PROFILES_PGL12_2, Profile, UsbSpeed, VENDOR_ID, find_profile,
@@ -111,7 +111,7 @@ impl Driver for DslogicDriver {
                 let transport =
                     NusbTransport::open_configured(usb, USB_CONFIGURATION, USB_INTERFACE)
                         .map_err(DriverError::opening)?;
-                boot::upload_firmware(&transport, &image)?;
+                ezusb::upload_firmware(&transport, &image)?;
                 log::info!(
                     "uploaded {} to {}, waiting for it to restart",
                     profile.firmware,

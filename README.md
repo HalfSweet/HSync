@@ -26,7 +26,7 @@ Capture, trigger, decode and measure, with one app for logic analyzers from seve
   <img src="assets/screenshots/en-US/hero-light.webp" alt="HSync showing a capture of I²C, UART, SPI and CAN-FD buses, with decoded transfers above their waveforms and the I²C data stream beside them">
 </picture>
 
-HSync is a desktop app for logic analyzers that isn't tied to any one maker. It drives DreamSourceLab's DSLogic, ALIENTEK's ATK-Logic, PXLogic's PX-Logic and Sipeed's SLogic analyzers ([full list](#supported-devices)), and gives them all the same tools. Plug one in and press **Capture**: decoded I²C, UART, SPI and CAN traffic appears right above the waveforms it came from, while the capture is still running, and dozens of protocol decoders are a search away. HSync saves captures in its own `.hsync` format, opens and exports DSView's `.dsl` files and imports VCD, FST and GHW waveforms, so your captures come along, and everything it needs is in the package: the device firmware and the decoders.
+HSync is a desktop app for logic analyzers that isn't tied to any one maker. It drives DreamSourceLab's DSLogic, ALIENTEK's ATK-Logic, PXLogic's PX-Logic and Sipeed's SLogic analyzers, as well as 8-channel Saleae Logic clones ([full list](#supported-devices)), and gives them all the same tools. Plug one in and press **Capture**: decoded I²C, UART, SPI and CAN traffic appears right above the waveforms it came from, while the capture is still running, and dozens of protocol decoders are a search away. HSync saves captures in its own `.hsync` format, opens and exports DSView's `.dsl` files and imports VCD, FST and GHW waveforms, so your captures come along, and everything it needs is in the package: the device firmware and the decoders.
 
 No hardware at hand? HSync opens its built-in **Demo device**, which plays back a recording of four buses, so you can try everything straight away.
 
@@ -54,7 +54,7 @@ Thank you to Sipeed for supporting our work on SLogic analyzers and to PocketJS 
 
 ### Capture
 
-- **Logic analyzers from several makers**: every DreamSourceLab DSLogic, ALIENTEK's ATK-Logic DL16 and DL16 Plus, PXLogic's PX-Logic 32, 16 Pro, 16 Plus and 16 Base, and Sipeed's SLogic Combo 8, SLogic16U3 and SLogic32U3 ([full list](#supported-devices)). HSync drives each one the way its maker's own app does, and loads the firmware and FPGA bitstreams they need by itself.
+- **Logic analyzers from several makers**: every DreamSourceLab DSLogic, ALIENTEK's ATK-Logic DL16 and DL16 Plus, PXLogic's PX-Logic 32, 16 Pro, 16 Plus and 16 Base, Sipeed's SLogic Combo 8, SLogic16U3 and SLogic32U3, and 8-channel Saleae Logic clones running sigrok's fx2lafw firmware ([full list](#supported-devices)). HSync drives each one the way its maker's own app does, or for the Saleae Logic clones the way sigrok's fx2lafw firmware defines, and loads the firmware and FPGA bitstreams they need by itself.
 - **Buffer and Stream modes**, with RLE compression for captures longer than the device's memory where the device has it, and a warning when a capture would need more than half of your computer's memory.
 - **Single, Repeat, Loop and Instant capture.** Repeat keeps the last complete capture on screen while the next one records in the background; Loop keeps capturing and holds on to the most recent stretch.
 - **Device options** for the threshold voltage, glitch filter, external clock, external trigger input and more, remembered for next time.
@@ -146,6 +146,10 @@ The firmware and the protocol decoders are included; you don't need any maker's 
   sudo tee /etc/udev/rules.d/60-sipeed-slogic.rules > /dev/null <<'EOF'
   SUBSYSTEM=="usb", ATTRS{idVendor}=="359f", ATTRS{idProduct}=="0300|3000|3031|3032", MODE="0666"
   EOF
+  # Saleae Logic clones (fx2lafw)
+  sudo tee /etc/udev/rules.d/60-fx2lafw.rules > /dev/null <<'EOF'
+  SUBSYSTEM=="usb", ATTRS{idVendor}=="0925", ATTRS{idProduct}=="3881", MODE="0666"
+  EOF
   sudo udevadm control --reload-rules
   sudo udevadm trigger
   ```
@@ -187,6 +191,7 @@ The [user guide](docs/user-guide.md) covers every feature and keyboard shortcut.
 | Sipeed         | SLogic Combo 8      | 8        | 2.0       |
 | Sipeed         | SLogic16U3          | 16       | 3.0       |
 | Sipeed         | SLogic32U3          | 32       | 3.2 Gen 2 |
+| Various        | Saleae Logic clone  | 8        | 2.0       |
 | —              | Demo device         | 16       | built in  |
 
 HSync talks to each device the way its maker's app does, byte for byte: to DSLogic devices like DSView, to ATK-Logic devices like ALIENTEK's ATK-Logic app and to PX-Logic devices like PXView. It has been tested on a DSLogic U2Pro16; if you use another model, please [let us know how it went](https://github.com/HalfSweet/HSync/issues/new). DSCope oscilloscopes, DSView's oscilloscope and data acquisition modes, the PWM outputs of ATK-Logic devices, and the trigger and PWM outputs of PX-Logic devices aren't supported yet. To update the firmware of an ATK-Logic device, use ALIENTEK's ATK-Logic app. When HSync opens a PX-Logic device that runs another firmware version, it first writes the firmware of PXView 1.6.5 into the device, as PXView does with its own.
@@ -194,6 +199,8 @@ HSync talks to each device the way its maker's app does, byte for byte: to DSLog
 The SLogic16U3 and SLogic32U3 follow [Sipeed's official driver](https://github.com/sipeed/libsigrok/tree/slogic-dev/src/hardware/sipeed-slogic-analyzer), ported to Rust and nusb. They capture in Stream mode, with simple software triggers, Loop capture and a 0–6 V threshold, and sample faster the fewer high channels are in use. Over USB 3.0 the SLogic16U3 reaches 200 MHz across 16 channels, 400 MHz on D0–D7 and 800 MHz on D0–D3. On a 10 Gbps USB port the SLogic32U3 reaches 200 MHz across 32 channels, 400 MHz on D0–D15, 800 MHz on D0–D7 and 1400 MHz on D0–D3; on a 5 Gbps port, 100, 200, 400 and 800 MHz. HSync uses the firmware installed on the analyzer and doesn't flash it; the SLogic32U3 needs firmware S/N 202610150528 or newer ([how to update it](https://wiki.sipeed.com/hardware/en/logic_analyzer/slogic32u3/Hardware_Specification.html#Firmware-Update)). With the SLogic32U3's optional ADC module, each group of eight inputs (D0–D7 … D24–D31) can be read as an 8-bit analog channel of ±15 V, drawn as a waveform beside the logic channels. Bootloader mode is not supported. See the [connection and capture notes](docs/user-guide.md#sipeed-slogic).
 
 The **SLogic Combo 8** also uses its installed firmware and supports Stream captures, simple software triggers and Loop. Switch it to logic-analyzer mode (blue indicator) before connecting; both `359f:0300` and newer `359f:3000` firmware are recognized. Its threshold is fixed. The official driver offers up to 160 MHz on D0–D1, 80 MHz on D0–D3 and 40 MHz on D0–D7; HSync follows that rate table, including the 160 MHz mode beyond the original 80 MHz product specification. Combo 8 support is covered by reference command traces and simulated captures; real-device validation remains pending. Its debugger and UART modes are not supported.
+
+The **8-channel Saleae Logic clones** (Cypress FX2, USB ID `0925:3881`) run sigrok's open-source [fx2lafw](https://sigrok.org/wiki/Fx2lafw) firmware, which HSync loads into the analyzer's RAM each time it is plugged in. HSync never writes to the analyzer's EEPROM, so unplugging it brings back what it had. HSync ships fx2lafw 0.1.7 unchanged; the firmware is GPL-2.0-or-later, and HSync distributes it under GPLv3, with directions to its source ([details](src-tauri/resources/firmware/README.md#fx2lafw)). HSync captures D0–D7 in Stream mode at 20 kHz to 24 MHz, with simple software triggers; the clones label their inputs 1–8, which are D0–D7. When USB can't keep up, the capture stops with an error rather than leaving a gap. An original Saleae Logic has the same USB ID and should work the same way, but it hasn't been tested, nor have Windows and macOS; a clone has been tested on Linux.
 
 ## Questions
 

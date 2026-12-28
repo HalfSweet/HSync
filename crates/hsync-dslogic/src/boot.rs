@@ -1,30 +1,12 @@
-//! Bringing a DSLogic up: FX2 firmware upload, FPGA configuration, the security handshake and
-//! the clock synthesiser.
+//! Bringing a DSLogic up once its FX2 firmware runs ([`hsync_driver::ezusb`] uploads it): FPGA
+//! configuration, the security handshake and the clock synthesiser.
 
 use std::time::Duration;
 
 use hsync_driver::DriverError;
-use hsync_driver::usb::{UsbError, UsbTransport};
+use hsync_driver::usb::UsbError;
 
 use crate::protocol::{Control, ctr0, dest, reg, status, write};
-
-/// EZ-USB "firmware load" vendor request.
-const EZUSB_FIRMWARE_LOAD: u8 = 0xa0;
-/// The CPUCS register: bit 0 holds the 8051 in reset.
-const EZUSB_CPUCS: u16 = 0xe600;
-const EZUSB_CHUNK: usize = 4096;
-const EZUSB_TIMEOUT: Duration = Duration::from_millis(3000);
-
-/// `ezusb_upload_firmware()`: holds the CPU in reset, writes the image from address 0 and
-/// releases the reset. The device then disconnects and comes back running the firmware.
-pub fn upload_firmware(usb: &dyn UsbTransport, image: &[u8]) -> Result<(), UsbError> {
-    usb.control_out(EZUSB_FIRMWARE_LOAD, EZUSB_CPUCS, 0, &[1], EZUSB_TIMEOUT)?;
-    for (index, chunk) in image.chunks(EZUSB_CHUNK).enumerate() {
-        let address = (index * EZUSB_CHUNK) as u16;
-        usb.control_out(EZUSB_FIRMWARE_LOAD, address, 0, chunk, EZUSB_TIMEOUT)?;
-    }
-    usb.control_out(EZUSB_FIRMWARE_LOAD, EZUSB_CPUCS, 0, &[0], EZUSB_TIMEOUT)
-}
 
 /// Time allowed for the bitstream transfer; DSView allows 1 s.
 const BITSTREAM_TIMEOUT: Duration = Duration::from_secs(5);

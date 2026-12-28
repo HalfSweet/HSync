@@ -76,6 +76,8 @@ The published release carries:
 
 It also carries `latest.json`, which the installed apps read.
 
+The installers bundle the fx2lafw firmware, which is GPL-2.0-or-later. HSync distributes it under GPLv3 and, as its section 6(d) allows, offers the source from sigrok's server instead of with the release: `src-tauri/resources/firmware/README.md`, bundled beside the firmware, links the exact source tarball and gives its sha256. That source must stay available for as long as releases ship the firmware: if sigrok.org stops offering it, attach the tarball to the releases or host it elsewhere, and update the link. When the bundled firmware changes, update that README too.
+
 A version with a pre-release part, such as `0.2.0-beta.1`, is published as a pre-release. In-app updates never offer it.
 
 ### When something fails

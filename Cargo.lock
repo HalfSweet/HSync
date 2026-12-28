@@ -1575,6 +1575,7 @@ dependencies = [
  "hsync-demo",
  "hsync-driver",
  "hsync-dslogic",
+ "hsync-fx2lafw",
  "hsync-pxlogic",
  "hsync-session",
  "hsync-slogic",
@@ -1642,6 +1643,7 @@ dependencies = [
  "hsync-driver",
  "hsync-dslogic",
  "hsync-fileio",
+ "hsync-fx2lafw",
  "hsync-pxlogic",
  "hsync-session",
  "hsync-slogic",
@@ -1729,6 +1731,18 @@ dependencies = [
  "ts-rs",
  "wellen",
  "zip 8.6.0",
+]
+
+[[package]]
+name = "hsync-fx2lafw"
+version = "0.2.10"
+dependencies = [
+ "crossbeam-channel",
+ "hsync-capture",
+ "hsync-core",
+ "hsync-driver",
+ "log",
+ "nusb",
 ]
 
 [[package]]

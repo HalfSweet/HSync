@@ -8,6 +8,7 @@ use hsync_atklogic::AtkLogicDriver;
 use hsync_demo::DemoDriver;
 use hsync_driver::{DeviceManager, FirmwareDir};
 use hsync_dslogic::DslogicDriver;
+use hsync_fx2lafw::Fx2lafwDriver;
 use hsync_pxlogic::PxlogicDriver;
 use hsync_slogic::SlogicDriver;
 use serde::Serialize;
@@ -48,6 +49,8 @@ pub struct FirmwareReadiness {
     pub pxlogic: bool,
     pub atklogic: bool,
     pub slogic: bool,
+    /// Whether `fx2lafw-saleae-logic.fw` is in the firmware directory or where sigrok installs it.
+    pub fx2lafw: bool,
     pub demo: bool,
     pub missing_files: Vec<String>,
 }
@@ -64,7 +67,8 @@ impl Resources {
         }
     }
 
-    /// Builds a [`DeviceManager`] registering Demo, DSLogic, ATK-Logic, PX-Logic and SLogic.
+    /// Builds a [`DeviceManager`] registering Demo, DSLogic, ATK-Logic, PX-Logic, SLogic and
+    /// fx2lafw.
     pub fn device_manager(&self) -> DeviceManager {
         let firmware = self
             .firmware_dir
@@ -74,8 +78,9 @@ impl Resources {
             Arc::new(DemoDriver::new(self.demo_file.clone())),
             Arc::new(DslogicDriver::new(FirmwareDir(firmware.clone()))),
             Arc::new(AtkLogicDriver::new()),
-            Arc::new(PxlogicDriver::new(FirmwareDir(firmware))),
+            Arc::new(PxlogicDriver::new(FirmwareDir(firmware.clone()))),
             Arc::new(SlogicDriver::new()),
+            Arc::new(Fx2lafwDriver::new(FirmwareDir(firmware))),
         ])
     }
 
@@ -111,9 +116,21 @@ impl Resources {
             // ATK-Logic and SLogic run on-device firmware and need no host-side files.
             atklogic: true,
             slogic: true,
+            fx2lafw: self.fx2lafw_firmware().is_some(),
             demo,
             missing_files: missing,
         }
+    }
+}
+
+impl Resources {
+    /// Where the fx2lafw firmware would be read from.
+    pub fn fx2lafw_firmware(&self) -> Option<PathBuf> {
+        let dir = self
+            .firmware_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("firmware"));
+        Fx2lafwDriver::new(FirmwareDir(dir)).firmware_path()
     }
 }
 

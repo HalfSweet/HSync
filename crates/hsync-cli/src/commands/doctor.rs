@@ -42,6 +42,11 @@ pub fn build_report(resources: &Resources) -> DoctorReport {
             "Host-side DSLogic/PXLogic firmware directory was not found or is incomplete; set HSYNC_FIRMWARE_DIR or pass --firmware-dir <dir>.".into(),
         );
     }
+    if !readiness.fx2lafw {
+        notes.push(
+            "fx2lafw-saleae-logic.fw (sigrok-firmware-fx2lafw) was found neither in the firmware directory nor where sigrok installs it; FX2 Saleae Logic clones cannot be opened.".into(),
+        );
+    }
     if !readiness.demo {
         notes.push(
             "Bundled protocol.dsl demo capture was not found; --demo will generate synthetic signals instead.".into(),
@@ -125,11 +130,12 @@ pub fn run(args: &Args, resources: &Resources, json: bool) -> Result<(), CliErro
         report.firmware_dir.as_deref().unwrap_or("(not found)")
     );
     outln!(
-        "  DSLogic: {}  PXLogic: {}  ATK-Logic: {}  SLogic: {}",
+        "  DSLogic: {}  PXLogic: {}  ATK-Logic: {}  SLogic: {}  fx2lafw: {}",
         ok_str(report.firmware.dslogic),
         ok_str(report.firmware.pxlogic),
         ok_str(report.firmware.atklogic),
         ok_str(report.firmware.slogic),
+        ok_str(report.firmware.fx2lafw),
     );
     outln!(
         "Demo capture: {}",

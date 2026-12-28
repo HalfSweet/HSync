@@ -1952,6 +1952,17 @@
       "rleOverrun": "信号变化太快，来不及压缩，采集已中止。请选择不超出设备内存的时长",
       "detached": "设备已断开",
       "lost": "与设备的连接中断",
+      "fx2lafw": {
+        "captureRunning": "正在采集，请停止后再修改设置",
+        "samplerate": "该分析仪不提供此采样率",
+        "sampleLimit": "采样数须在 {min} 至 {max} 之间，步进为 {step}",
+        "option": "该分析仪不支持这项设置",
+        "channel": "该分析仪没有通道 {channel}",
+        "noChannels": "请至少启用一个通道再采集",
+        "overflow": "USB 传输跟不上，分析仪已停止发送采样数据。请降低采样率或换一个较空闲的 USB 端口",
+        "captureThread": "无法启动采集",
+        "triggerType": "该分析仪仅支持简单的边沿和电平触发"
+      },
       "slogic": {
         "captureRunning": "SLogic 正在采集，请停止后再修改设置",
         "samplerate": "当前启用的通道和 USB 连接不支持此采样率",

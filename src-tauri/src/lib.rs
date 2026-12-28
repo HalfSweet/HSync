@@ -11,6 +11,7 @@ use hsync_atklogic::AtkLogicDriver;
 use hsync_demo::DemoDriver;
 use hsync_driver::{DeviceManager, FirmwareDir};
 use hsync_dslogic::DslogicDriver;
+use hsync_fx2lafw::Fx2lafwDriver;
 use hsync_pxlogic::PxlogicDriver;
 use hsync_session::{EventSink, Instrument, SessionEvent, Workspace};
 use hsync_slogic::SlogicDriver;
@@ -21,7 +22,7 @@ use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 use tauri_plugin_window_state::StateFlags;
 
 /// Crates whose messages follow the log level of the settings; others log warnings and up.
-const OWN_LOG_TARGETS: [&str; 9] = [
+const OWN_LOG_TARGETS: [&str; 10] = [
     "hsync_lib",
     "hsync_session",
     "hsync_driver",
@@ -29,6 +30,7 @@ const OWN_LOG_TARGETS: [&str; 9] = [
     "hsync_atklogic",
     "hsync_pxlogic",
     "hsync_slogic",
+    "hsync_fx2lafw",
     "hsync_demo",
     "hsync_uiharu",
 ];
@@ -56,8 +58,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(DemoDriver::new(demo)),
         Arc::new(DslogicDriver::new(FirmwareDir(firmware.clone()))),
         Arc::new(AtkLogicDriver::new()),
-        Arc::new(PxlogicDriver::new(FirmwareDir(firmware))),
+        Arc::new(PxlogicDriver::new(FirmwareDir(firmware.clone()))),
         Arc::new(SlogicDriver::new()),
+        Arc::new(Fx2lafwDriver::new(FirmwareDir(firmware))),
     ]);
     let emitter = app.handle().clone();
     let events: EventSink = Arc::new(move |event| {

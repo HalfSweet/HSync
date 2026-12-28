@@ -25,6 +25,8 @@ DSLogic and PXLogic devices require host-side firmware and FPGA bitstreams (`src
 4. Standard installed desktop locations (`/Applications/HSync.app/Contents/Resources/firmware`, `/usr/lib/HSync/firmware`, `%LOCALAPPDATA%\HSync\firmware`)
 5. The repository's `src-tauri/resources/firmware` in source checkouts
 
+Saleae Logic clones need sigrok's fx2lafw firmware, `fx2lafw-saleae-logic.fw`, which HSync ships in its firmware directory. It is read from the firmware directory above and, failing that, from where sigrok installs it: `sigrok-firmware` under `$XDG_DATA_HOME` (by default `~/.local/share`) and under each directory of `$XDG_DATA_DIRS` (by default `/usr/local/share` and `/usr/share`).
+
 Run `hsync-cli doctor` to verify firmware readiness, USB devices and OS permissions.
 
 ## Global options & exit codes
@@ -71,7 +73,7 @@ All JSON outputs include dual-coordinate timestamps (`{ "sample", "timeNs", "rel
 hsync-cli doctor [--json]
 ```
 
-Checks connected USB devices, per-family firmware readiness (`DSLogic`, `PXLogic`, `ATK-Logic`, `SLogic`, `Demo`), demo file path, built-in decoder count and OS USB permission tips.
+Checks connected USB devices, per-family firmware readiness (`DSLogic`, `PXLogic`, `ATK-Logic`, `SLogic`, `fx2lafw`, `Demo`), demo file path, built-in decoder count and OS USB permission tips.
 
 ### `devices`
 
