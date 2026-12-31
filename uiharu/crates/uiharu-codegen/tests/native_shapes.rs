@@ -124,3 +124,150 @@ fn text_enum_messages_use_the_wire_name_as_the_interpreter_does() {
     let rust = generate_value(value).expect("text enum formatting generates");
     assert!(rust.contains("format!(\"{}\", clause.name())"));
 }
+
+#[test]
+fn anf_linearizes_short_circuit_awaits_while_conditions_nested_self_awaits_and_timed_matches() {
+    let ir: Value = serde_json::from_str(r#"{
+        "ir": 1,
+        "name": "anf-codegen",
+        "types": [
+            { "name": "Cfg", "type": "record", "fields": [{ "name": "ch", "type": "u8", "channel": true }] },
+            { "name": "Ev", "type": "union", "variants": [{ "name": "done", "fields": [{ "name": "v", "type": "u64" }] }] }
+        ],
+        "contracts": [{ "schema": { "name": "anf.events", "version": 1 }, "event": "Ev" }],
+        "decoder": {
+            "name": "anf-codegen",
+            "category": "line",
+            "config": { "type": "Cfg", "defaults": { "ch": 0 } },
+            "input": { "kind": "logic" },
+            "output": { "schema": { "name": "anf.events", "version": 1 } },
+            "state": [{
+                "name": "buf",
+                "type": { "fixedBuf": "u8", "length": 4 },
+                "init": { "expr": "intrinsic", "name": "fixed-buf", "args": [{ "expr": "lit", "value": 4 }, { "expr": "lit", "value": 0 }] }
+            }],
+            "methods": [
+                {
+                    "name": "isHigh",
+                    "params": [{ "name": "lv", "type": "levels" }],
+                    "ret": "bool",
+                    "body": [{
+                        "stmt": "return",
+                        "value": { "expr": "intrinsic", "name": "levels-high", "args": [
+                            { "expr": "local", "name": "lv" },
+                            { "expr": "field", "of": { "expr": "self", "field": "config" }, "name": "ch" }
+                        ] }
+                    }]
+                },
+                {
+                    "name": "inner",
+                    "async": true,
+                    "ret": "u64",
+                    "body": [
+                        { "stmt": "expr", "expr": { "expr": "await", "op": { "op": "sample" } } },
+                        { "stmt": "return", "value": { "expr": "u64", "value": "0x8000000000000005" } }
+                    ]
+                },
+                {
+                    "name": "outer",
+                    "async": true,
+                    "params": [{ "name": "x", "type": "u64" }],
+                    "ret": "u64",
+                    "body": [
+                        { "stmt": "expr", "expr": { "expr": "await", "op": { "op": "sample" } } },
+                        { "stmt": "return", "value": { "expr": "local", "name": "x" } }
+                    ]
+                },
+                {
+                    "name": "run",
+                    "async": true,
+                    "body": [
+                        {
+                            "stmt": "if",
+                            "cond": {
+                                "expr": "binary",
+                                "op": "and",
+                                "left": { "expr": "lit", "value": false },
+                                "right": { "expr": "method", "name": "isHigh", "args": [{ "expr": "await", "op": { "op": "sample" } }] }
+                            },
+                            "then": [{ "stmt": "return" }]
+                        },
+                        {
+                            "stmt": "while",
+                            "cond": { "expr": "method", "name": "isHigh", "args": [{ "expr": "await", "op": { "op": "sample" } }] },
+                            "body": [{ "stmt": "break" }]
+                        },
+                        {
+                            "stmt": "for",
+                            "var": "i",
+                            "from": { "expr": "cast", "value": { "expr": "lit", "value": 0 }, "to": "u8" },
+                            "to": { "expr": "cast", "value": { "expr": "lit", "value": 255 }, "to": "u8" },
+                            "inclusive": true,
+                            "body": [
+                                { "stmt": "expr", "expr": { "expr": "intrinsic", "name": "buf-set", "args": [
+                                    { "expr": "self", "field": "buf" },
+                                    { "expr": "binary", "op": "bit-and", "left": { "expr": "local", "name": "i" }, "right": { "expr": "lit", "value": 3 } },
+                                    { "expr": "local", "name": "i" }
+                                ] } }
+                            ]
+                        },
+                        {
+                            "stmt": "let",
+                            "name": "nested",
+                            "value": { "expr": "await", "op": { "op": "method", "name": "outer", "args": [
+                                { "expr": "await", "op": { "op": "method", "name": "inner", "args": [] } }
+                            ] } }
+                        },
+                        {
+                            "stmt": "loop",
+                            "body": [
+                                {
+                                    "stmt": "let",
+                                    "name": "t",
+                                    "value": { "expr": "await", "op": {
+                                        "op": "next-change-before",
+                                        "mask": { "expr": "intrinsic", "name": "mask", "args": [{ "expr": "field", "of": { "expr": "self", "field": "config" }, "name": "ch" }] },
+                                        "until": { "expr": "local", "name": "nested" }
+                                    } }
+                                },
+                                {
+                                    "stmt": "match",
+                                    "value": { "expr": "local", "name": "t" },
+                                    "arms": [
+                                        {
+                                            "pattern": { "pattern": "variant", "name": "edge", "binds": { "tick": "et" } },
+                                            "body": [{ "stmt": "expr", "expr": { "expr": "await", "op": {
+                                                "op": "emit",
+                                                "event": { "expr": "variant", "type": "Ev", "kind": "done", "fields": { "v": { "expr": "local", "name": "et" } } },
+                                                "at": { "expr": "intrinsic", "name": "at", "args": [{ "expr": "local", "name": "et" }] }
+                                            } } }]
+                                        },
+                                        {
+                                            "pattern": { "pattern": "variant", "name": "quiet", "binds": { "tick": "qt" } },
+                                            "body": [{ "stmt": "return" }]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    }"#).expect("valid fixture JSON");
+
+    let rust = generate_value(ir).expect("ANF MIR constructs emit clean Rust");
+    for expected in [
+        "buf: [u8; 4]",
+        "0u8..=255u8",
+        "Timed::Edge",
+        "Timed::Quiet",
+        "let _tmp_",
+        "self.inner(io).await?",
+        "self.outer(io,",
+    ] {
+        assert!(rust.contains(expected), "missing {expected:?} in:\n{rust}");
+    }
+    // Nested self.outer(io, self.inner(io).await?) must never appear inline.
+    assert!(!rust.contains("self.outer(io, self.inner"));
+}

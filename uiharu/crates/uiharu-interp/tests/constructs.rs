@@ -678,3 +678,210 @@ fn a_stream_decoder_reads_a_compiled_decoder_through_a_bridge() {
     assert!(matches!(harness.items.last(), Some(Item::End(Tick(255)))));
     let _ = as_dyn::<PwmEvent>(&[]);
 }
+
+#[test]
+fn short_circuit_awaits_inclusive_u8_loops_dynamic_compound_assign_and_fixed_buf_execute_soundly() {
+    let module = json!({
+        "ir": 1,
+        "name": "anf-vm-regressions",
+        "types": [
+            { "name": "Cfg", "type": "record", "fields": [] },
+            { "name": "Ev", "type": "union", "variants": [{
+                "name": "report",
+                "fields": [
+                    { "name": "posAfterShortCircuit", "type": "u64" },
+                    { "name": "whileTicks", "type": "u64" },
+                    { "name": "u8InclusiveSum", "type": "u64" },
+                    { "name": "bufEntry", "type": "u8" },
+                    { "name": "origZero", "type": "u8" },
+                    { "name": "cowZero", "type": "u8" },
+                    { "name": "fullU64", "type": "u64", "json": "hex-u64" }
+                ]
+            }] }
+        ],
+        "contracts": [{ "schema": { "name": "anf.vm", "version": 1 }, "event": "Ev" }],
+        "decoder": {
+            "name": "anf-vm-regressions",
+            "category": "line",
+            "config": { "type": "Cfg", "defaults": {} },
+            "input": { "kind": "logic" },
+            "output": { "schema": { "name": "anf.vm", "version": 1 } },
+            "state": [
+                {
+                    "name": "buf",
+                    "type": { "fixedBuf": "u8", "length": 4 },
+                    "init": intrinsic("fixed-buf", vec![lit(4), lit(1)])
+                },
+                {
+                    "name": "arr",
+                    "type": { "array": "u8", "bound": 4 },
+                    "init": json!({ "expr": "array", "items": [lit(10), lit(20), lit(30)] })
+                }
+            ],
+            "methods": [
+                {
+                    "name": "edgeBefore50",
+                    "params": [{ "name": "e", "type": "u64" }],
+                    "ret": "bool",
+                    "body": [ret(bin("lt", local("e"), lit(50)))]
+                },
+                {
+                    "name": "run",
+                    "async": true,
+                    "body": [
+                        stmt(awaited(json!({ "op": "sample" }))),
+                        // 1. Short-circuit `false && ... await next-change`: RHS await MUST NOT run!
+                        if_(
+                            bin(
+                                "and",
+                                flag(false),
+                                field(
+                                    awaited(json!({ "op": "next-change", "mask": intrinsic("mask", vec![lit(0)]) })),
+                                    "tick",
+                                ),
+                            ),
+                            vec![ret(Json::Null)],
+                            vec![],
+                        ),
+                        // Wait: coerce bool on RHS via `lt`:
+                        let_("pos0", intrinsic("position", vec![])),
+                        // 2. `while` with `await` inside condition MUST re-evaluate every iteration (ticks 20, 40, then 60 exits).
+                        let_as("wsum", json!("u64"), lit(0)),
+                        while_(
+                            json!({
+                                "expr": "method",
+                                "name": "edgeBefore50",
+                                "args": [field(
+                                    awaited(json!({ "op": "next-change", "mask": intrinsic("mask", vec![lit(0)]) })),
+                                    "tick"
+                                )]
+                            }),
+                            vec![assign_op(local("wsum"), "add", intrinsic("position", vec![]))],
+                        ),
+                        // 3. `for (let i: u8 = 0; i <= 255; i++)` inclusive u8 loop (sum 0..=255 == 32640).
+                        let_as("isum", json!("u64"), lit(0)),
+                        json!({
+                            "stmt": "for",
+                            "var": "i",
+                            "from": cast(lit(0), "u8"),
+                            "to": cast(lit(255), "u8"),
+                            "inclusive": true,
+                            "body": [assign_op(local("isum"), "add", cast(local("i"), "u64"))]
+                        }),
+                        // 4. FixedBuf set/get + dynamic-index compound assignment + COW on Bounded array.
+                        stmt(intrinsic("buf-set", vec![this("buf"), lit(2), lit(77)])),
+                        let_as("idx", json!("u64"), lit(0)),
+                        let_("copy", this("arr")),
+                        assign_op(index(local("copy"), local("idx")), "add", lit(5)),
+                        emit(
+                            variant("Ev", "report", json!({
+                                "posAfterShortCircuit": local("pos0"),
+                                "whileTicks": local("wsum"),
+                                "u8InclusiveSum": local("isum"),
+                                "bufEntry": intrinsic("buf-get", vec![this("buf"), lit(2)]),
+                                "origZero": index(this("arr"), lit(0)),
+                                "cowZero": index(local("copy"), lit(0)),
+                                "fullU64": { "expr": "u64", "value": "0xfedcba9876543219" }
+                            })),
+                            one(intrinsic("position", vec![])),
+                        )
+                    ]
+                }
+            ]
+        }
+    });
+    // Fix RHS of short-circuit `and` to boolean so MIR type-checks `bool && bool`:
+    let mut module = module;
+    module["decoder"]["methods"][1]["body"][1]["cond"]["right"] = bin(
+        "gt",
+        field(
+            awaited(json!({ "op": "next-change", "mask": intrinsic("mask", vec![lit(0)]) })),
+            "tick",
+        ),
+        lit(0),
+    );
+
+    let program = Arc::new(load(module).expect("loads"));
+    let mut harness: Harness<DynEvent> = Harness::build(
+        2,
+        TimeBase::new(1_000_000),
+        GraphConfig::default(),
+        |graph, source| {
+            let node = graph.add(Interpreter::new(program, &json!({})).expect("configures"));
+            graph.connect(source.samples, Interpreter::logic_input(node))?;
+            Ok(Interpreter::events(node))
+        },
+    )
+    .expect("builds");
+    harness.run_all(&toggles());
+
+    let events = harness.events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].payload.0,
+        json!({
+            "kind": "report",
+            "posAfterShortCircuit": 0,
+            "whileTicks": 62,
+            "u8InclusiveSum": 32640,
+            "bufEntry": 77,
+            "origZero": 10,
+            "cowZero": 15,
+            "fullU64": "0xfedcba9876543219"
+        })
+    );
+}
+
+#[test]
+fn synchronous_infinite_loop_hits_step_budget_fault_without_hanging() {
+    let module = json!({
+        "ir": 1,
+        "name": "budget-fault",
+        "types": [
+            { "name": "Cfg", "type": "record", "fields": [] },
+            { "name": "Ev", "type": "union", "variants": [{ "name": "ok", "fields": [] }] }
+        ],
+        "contracts": [{ "schema": { "name": "budget.vm", "version": 1 }, "event": "Ev" }],
+        "decoder": {
+            "name": "budget-fault",
+            "category": "line",
+            "config": { "type": "Cfg", "defaults": {} },
+            "input": { "kind": "logic" },
+            "output": { "schema": { "name": "budget.vm", "version": 1 } },
+            "state": [{ "name": "spin", "type": "bool", "init": flag(true) }],
+            "methods": [{
+                "name": "run",
+                "async": true,
+                "body": [
+                    stmt(awaited(json!({ "op": "sample" }))),
+                    while_(
+                        flag(true),
+                        vec![if_( un("not", this("spin")), vec![brk(None)], vec![] )],
+                    )
+                ]
+            }]
+        }
+    });
+
+    let program = Arc::new(load(module).expect("loads"));
+    let mut fault = None;
+    let mut harness: Harness<DynEvent> = Harness::build(
+        2,
+        TimeBase::new(1_000_000),
+        GraphConfig::default(),
+        |graph, source| {
+            let node = Interpreter::new(program, &json!({})).expect("configures");
+            fault = Some(node.fault_handle());
+            let node = graph.add(node);
+            graph.connect(source.samples, Interpreter::logic_input(node))?;
+            Ok(Interpreter::events(node))
+        },
+    )
+    .expect("builds");
+    harness.run_all(&toggles());
+    assert_eq!(
+        fault.and_then(|h| h.get()).as_deref(),
+        Some("loop exceeded step budget without yielding")
+    );
+    assert!(matches!(harness.items.last(), Some(Item::End(Tick(100)))));
+}

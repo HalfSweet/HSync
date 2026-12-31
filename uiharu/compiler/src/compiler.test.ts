@@ -240,10 +240,11 @@ describe('the subset', () => {
     expect(loop?.stmt).toBe('for')
     if (loop?.stmt !== 'for') throw new Error('helper contains the counted loop')
     const exit = loop.body[0]
-    expect(exit?.stmt).toBe('loop')
-    if (exit?.stmt !== 'loop') throw new Error('switch has its own exit target')
+    expect(exit?.stmt).toBe('block')
+    if (exit?.stmt !== 'block') throw new Error('switch has its own exit target')
     expect(exit.label).toBeDefined()
     expect(loop.label).toBeDefined()
+    expect(exit.body).toHaveLength(1)
     const match = exit.body[0]
     if (match?.stmt !== 'match') throw new Error('switch lowers to a match')
     const body = match.arms[0]?.body
@@ -259,7 +260,6 @@ describe('the subset', () => {
       stmt: 'for',
       body: [{ stmt: 'if', then: [{ stmt: 'break' }] }],
     })
-    expect(exit.body[1]).toMatchObject({ stmt: 'break' })
   })
 
   test('lowers the roles of a contract, a lone error condition as a list', () => {
@@ -370,5 +370,141 @@ export const test = defineLogicDecoder({
       ['lines', true],
       ['mode', false],
     ])
+  })
+
+  test('lowers width conversion intrinsics u8..u64 and lossless 64-bit bigint literals', () => {
+    const text = `
+import type { Channel, Tick } from 'uiharu'
+import { LogicDecoder, atLeast, defineLogicDecoder, eventSchema, mask, one, u8, u16, u32, u64 } from 'uiharu'
+
+export type Event = { kind: 'val'; a: u8; b: u16; c: u32; d: u64 }
+export const events = eventSchema<Event>('test.events', 1).roles({ val: 'data' })
+export interface Config { channel: Channel }
+
+const MASK64 = u64(0xffff_ffff_ffff_fffen)
+
+class Test extends LogicDecoder<Config, Event> {
+  readonly watch = mask(this.config.channel)
+  override async run(): Promise<void> {
+    for (;;) {
+      const edge = await this.signal.nextChange(this.watch)
+      const t: Tick = edge.tick
+      await this.out.emit(
+        {
+          kind: 'val',
+          a: u8(t & 0xff),
+          b: u16(t),
+          c: u32(t),
+          d: u64(0xfedc_ba98_7654_3210n) ^ MASK64,
+        },
+        one(t),
+      )
+    }
+  }
+}
+
+export const test = defineLogicDecoder({
+  name: 'test',
+  category: 'line',
+  config: { defaults: { channel: 0 } },
+  requires: (c) => ({ channels: atLeast(c.channel + 1) }),
+  output: events,
+  decoder: Test,
+})
+`
+
+    const { module, diagnostics } = lowerSnippet(text)
+    expect(diagnostics).toEqual([])
+    expect(module?.consts?.[0]).toEqual({
+      name: 'MASK64',
+      type: 'u64',
+      value: '0xfffffffffffffffe',
+    })
+    const json = JSON.stringify(module)
+    expect(json).toContain('"value":"0xfedcba9876543210"')
+
+    const bad = text.replace('u64(0xfedc_ba98_7654_3210n)', 'u64(0x1_0000_0000_0000_0000n)')
+    const { ok, diagnostics: overflow } = compileSnippet(bad)
+    expect(ok).toBe(false)
+    expect(overflow[0]?.message).toContain('u64')
+  })
+
+  test('lowers FixedBuf state, inclusive counted loops, symmetric variant checks and shadow-safe borrows', () => {
+    const text = `
+import type { Channel, FixedBuf, bool, u8, u64 } from 'uiharu'
+import { LogicDecoder, atLeast, defineLogicDecoder, eventSchema, fixedBuf, mask, one } from 'uiharu'
+
+export type Event = { kind: 'sum'; total: u64 } | { kind: 'idle' }
+export const events = eventSchema<Event>('test.events', 1).roles({ sum: 'data', idle: 'line' })
+export interface Config { channel: Channel }
+interface Boxed { count: u64 }
+
+function bumpBox(b: Boxed): void {
+  b.count += 1
+}
+
+function isSum(ev: Event): bool {
+  if ('sum' === ev.kind) {
+    return ev.total > 0
+  }
+  return false
+}
+
+class Test extends LogicDecoder<Config, Event> {
+  readonly watch = mask(this.config.channel)
+  buf: FixedBuf<u8, 4> = fixedBuf(4, 0)
+  box: Boxed = { count: 0 }
+  optBox: Boxed | undefined = undefined
+
+  helper(): u64 {
+    const borrowed = this.box
+    bumpBox(borrowed)
+
+    const unborrowed = this.box
+    if (unborrowed.count > 0) {
+      let unborrowed: Boxed = { count: 1 }
+      unborrowed.count += 2
+    }
+
+    let acc: u64 = 0
+    for (let i: u8 = 0; i <= 255; i++) {
+      acc += i
+    }
+    this.buf.fill(1)
+    this.buf.set(2, 9)
+    for (const item of this.buf) {
+      acc += item
+    }
+    return acc + this.buf.get(2) + this.buf.length + (isSum({ kind: 'sum', total: 1 }) ? 1 : 0)
+  }
+
+  override async run(): Promise<void> {
+    for (;;) {
+      const edge = await this.signal.nextChange(this.watch)
+      await this.out.emit({ kind: 'sum', total: this.helper() }, one(edge.tick))
+    }
+  }
+}
+
+export const test = defineLogicDecoder({
+  name: 'test',
+  category: 'line',
+  config: { defaults: { channel: 0 } },
+  requires: (c) => ({ channels: atLeast(c.channel + 1) }),
+  output: events,
+  decoder: Test,
+})
+`
+    const { module, diagnostics } = lowerSnippet(text)
+    expect(diagnostics).toEqual([])
+    const bufState = module?.decoder?.state?.find((s) => s.name === 'buf')
+    expect(bufState?.type).toEqual({ fixedBuf: 'u8', length: 4 })
+    const helper = module?.decoder?.methods.find((m) => m.name === 'helper')
+    // `borrowed` is passed to mutating `bumpBox`, so it becomes `let-ref`.
+    expect(helper?.body[0]).toMatchObject({ stmt: 'let-ref', name: 'borrowed' })
+    // `unborrowed` is only mutated inside an inner shadowed `let unborrowed`, so outer stays `let`.
+    expect(helper?.body[2]).toMatchObject({ stmt: 'let', name: 'unborrowed' })
+    const inclusiveFor = helper?.body.find((s) => s.stmt === 'for')
+    expect(inclusiveFor).toMatchObject({ stmt: 'for', inclusive: true })
   })
 })
