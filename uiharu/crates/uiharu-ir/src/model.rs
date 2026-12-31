@@ -145,6 +145,12 @@ pub enum Type {
         fixed_array: Box<Type>,
         length: u32,
     },
+    /// A mutable fixed-length buffer of `length` items in decoder state or locals.
+    FixedBuf {
+        #[serde(rename = "fixedBuf")]
+        fixed_buf: Box<Type>,
+        length: u32,
+    },
     /// A batch of at most `bound` items with the provenance of what it holds.
     Batch { batch: Box<Type>, bound: u32 },
 }
@@ -568,6 +574,12 @@ pub enum Stmt {
         value: Expr,
         arms: Vec<Arm>,
     },
+    /// A structured block, optionally labelled as an early `break` target.
+    Block {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        body: Vec<Stmt>,
+    },
     Loop {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
@@ -579,13 +591,15 @@ pub enum Stmt {
         cond: Expr,
         body: Vec<Stmt>,
     },
-    /// `var` over the half-open range `from..to`.
+    /// `var` over the range `from..to` (or `from..=to` when `inclusive` is true).
     For {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
         var: String,
         from: Expr,
         to: Expr,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        inclusive: bool,
         body: Vec<Stmt>,
     },
     /// `var` over the items of a bounded array.
@@ -645,6 +659,10 @@ pub enum Expr {
     /// An integer or a boolean.
     Lit {
         value: Literal,
+    },
+    /// A lossless 64-bit unsigned integer literal encoded as a `"0x..."` hexadecimal string.
+    U64 {
+        value: String,
     },
     /// Text, only in messages.
     Text {
@@ -835,4 +853,15 @@ pub enum Op {
     },
     /// An asynchronous method of `self`.
     Method { name: String, args: Vec<Expr> },
+}
+
+/// Parses a `"0x..."` or `"0X..."` hexadecimal 64-bit unsigned integer literal.
+pub fn parse_hex_u64(text: &str) -> Option<u64> {
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))?;
+    if digits.is_empty() {
+        return None;
+    }
+    u64::from_str_radix(digits, 16).ok()
 }

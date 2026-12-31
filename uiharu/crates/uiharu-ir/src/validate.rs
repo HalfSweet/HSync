@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::IR_VERSION;
 use crate::model::{
-    Contract, Decoder, Expr, Field, Framing, Function, Input, Module, Op, Pattern, Stmt, Type,
-    TypeDef, TypeKind, UnionVariant,
+    BinaryOp, Contract, Decoder, Expr, Field, Framing, Function, Input, Literal, Module, Op,
+    Pattern, Stmt, Type, TypeDef, TypeKind, UnaryOp, UnionVariant, parse_hex_u64,
 };
 
 /// A rule a module breaks, with the path of the item that breaks it.
@@ -27,6 +27,7 @@ pub struct Diagnostic {
 pub fn validate(module: &Module) -> Vec<Diagnostic> {
     let mut checker = Checker::new(module);
     checker.module();
+    checker.types_graph.check(&mut checker.diagnostics);
     checker.calls.check(&mut checker.diagnostics);
     checker.diagnostics
 }
@@ -39,13 +40,21 @@ enum InputClass {
     Bus,
 }
 
-/// The call graph, for the recursion check.
+/// Directed dependency graph for cycle checks (call graph and type graph).
 #[derive(Default)]
 struct Calls {
     edges: BTreeMap<String, BTreeSet<String>>,
+    kind_label: &'static str,
 }
 
 impl Calls {
+    fn new(kind_label: &'static str) -> Self {
+        Self {
+            edges: BTreeMap::new(),
+            kind_label,
+        }
+    }
+
     fn add(&mut self, from: &str, to: String) {
         self.edges.entry(from.to_owned()).or_default().insert(to);
     }
@@ -71,9 +80,14 @@ impl Calls {
         for next in self.edges.get(node).into_iter().flatten() {
             if let Some(at) = stack.iter().position(|seen| seen == next) {
                 let cycle = stack[at..].join(" → ");
+                let kind = if self.kind_label.is_empty() {
+                    "recursion"
+                } else {
+                    self.kind_label
+                };
                 diagnostics.push(Diagnostic {
                     path: node.to_owned(),
-                    message: format!("recursion is not allowed: {cycle} → {next}"),
+                    message: format!("{kind} is not allowed: {cycle} → {next}"),
                 });
                 continue;
             }
@@ -88,6 +102,13 @@ impl Calls {
     }
 }
 
+/// An enclosing control-flow target: a loop or a labelled structured block.
+#[derive(Clone, Debug)]
+struct ControlTarget {
+    label: Option<String>,
+    is_loop: bool,
+}
+
 /// What a body is checked in: whose it is, what it may do and what is in scope.
 struct Cx {
     path: String,
@@ -99,8 +120,8 @@ struct Cx {
     scopes: Vec<Vec<String>>,
     /// The locals of each block that borrow a field of `self`, innermost last.
     borrows: Vec<Vec<String>>,
-    /// The labels of the enclosing loops, innermost last.
-    loops: Vec<Option<String>>,
+    /// Enclosing loops and labelled blocks, innermost last.
+    targets: Vec<ControlTarget>,
 }
 
 impl Cx {
@@ -112,7 +133,7 @@ impl Cx {
             is_async,
             scopes: vec![Vec::new()],
             borrows: vec![Vec::new()],
-            loops: Vec::new(),
+            targets: Vec::new(),
         }
     }
 
@@ -154,6 +175,7 @@ struct Checker<'a> {
     input: Option<InputClass>,
     diagnostics: Vec<Diagnostic>,
     calls: Calls,
+    types_graph: Calls,
 }
 
 impl<'a> Checker<'a> {
@@ -172,7 +194,8 @@ impl<'a> Checker<'a> {
             state: BTreeSet::new(),
             input,
             diagnostics: Vec::new(),
-            calls: Calls::default(),
+            calls: Calls::new("recursion"),
+            types_graph: Calls::new("recursive type"),
         }
     }
 
@@ -218,6 +241,15 @@ impl<'a> Checker<'a> {
         for (index, constant) in module.consts.iter().enumerate() {
             let path = format!("consts[{index}]");
             self.type_ref(&path, &constant.ty);
+            if matches!(&constant.ty, Type::Name(n) if matches!(n.as_str(), "u8" | "u16" | "u32" | "u64"))
+                && let Literal::Text(hex) = &constant.value
+                && parse_hex_u64(hex).is_none()
+            {
+                self.report(
+                    path.clone(),
+                    format!("{hex:?} is not a valid 64-bit hexadecimal literal"),
+                );
+            }
             if !self.consts.insert(&constant.name) {
                 self.report(path, format!("{} is declared twice", constant.name));
             }
@@ -296,6 +328,7 @@ impl<'a> Checker<'a> {
         match &def.kind {
             TypeKind::Record { fields } => {
                 for (index, field) in fields.iter().enumerate() {
+                    self.record_type_edges(&def.name, &field.ty);
                     self.field(&format!("{path}.fields[{index}]"), field);
                 }
             }
@@ -332,6 +365,7 @@ impl<'a> Checker<'a> {
                         self.report(path, format!("{} is declared twice", variant.name));
                     }
                     if let Some(payload) = &variant.payload {
+                        self.record_type_edges(&def.name, payload);
                         self.type_ref(&format!("{path}.variants[{index}].payload"), payload);
                     }
                 }
@@ -342,10 +376,31 @@ impl<'a> Checker<'a> {
                 }
                 for (i, variant) in variants.iter().enumerate() {
                     for (j, field) in variant.fields.iter().enumerate() {
+                        self.record_type_edges(&def.name, &field.ty);
                         self.field(&format!("{path}.variants[{i}].fields[{j}]"), field);
                     }
                 }
             }
+        }
+    }
+
+    fn record_type_edges(&mut self, owner: &str, ty: &Type) {
+        match ty {
+            Type::Name(name) => {
+                if !Type::is_primitive_name(name) && self.types.contains_key(name.as_str()) {
+                    self.types_graph
+                        .add(&format!("type:{owner}"), format!("type:{name}"));
+                }
+            }
+            Type::Option { option: inner }
+            | Type::Array { array: inner, .. }
+            | Type::FixedArray {
+                fixed_array: inner, ..
+            }
+            | Type::FixedBuf {
+                fixed_buf: inner, ..
+            }
+            | Type::Batch { batch: inner, .. } => self.record_type_edges(owner, inner),
         }
     }
 
@@ -373,6 +428,12 @@ impl<'a> Checker<'a> {
                     self.report(path, "a fixed array has 1 to 32 items, the native array lengths supported by serde");
                 }
                 self.type_ref(path, fixed_array);
+            }
+            Type::FixedBuf { fixed_buf, length } => {
+                if !(1..=65_536).contains(length) {
+                    self.report(path, "a fixed buffer has 1 to 65536 items");
+                }
+                self.type_ref(path, fixed_buf);
             }
             Type::Array { array, bound }
             | Type::Batch {
@@ -492,7 +553,10 @@ impl<'a> Checker<'a> {
                     _ => false,
                 },
             },
-            Type::Array { .. } | Type::FixedArray { .. } | Type::Batch { .. } => false,
+            Type::Array { .. }
+            | Type::FixedArray { .. }
+            | Type::FixedBuf { .. }
+            | Type::Batch { .. } => false,
         }
     }
 
@@ -964,9 +1028,12 @@ impl<'a> Checker<'a> {
         if !bounded && !yields(body, &mut Vec::new()) {
             self.report(path, "a loop waits, breaks or returns in every iteration");
         }
-        cx.loops.push(label.clone());
+        cx.targets.push(ControlTarget {
+            label: label.clone(),
+            is_loop: true,
+        });
         self.block(cx, path, body);
-        cx.loops.pop();
+        cx.targets.pop();
     }
 
     fn stmt(&mut self, cx: &mut Cx, path: &str, stmt: &Stmt) {
@@ -1074,18 +1141,28 @@ impl<'a> Checker<'a> {
                     cx.pop_block();
                 }
             }
+            Stmt::Block { label, body } => {
+                cx.targets.push(ControlTarget {
+                    label: label.clone(),
+                    is_loop: false,
+                });
+                self.block(cx, &format!("{path}.body"), body);
+                cx.targets.pop();
+            }
             Stmt::Loop { label, body } => {
                 self.loop_body(cx, &format!("{path}.body"), label, body, false)
             }
             Stmt::While { label, cond, body } => {
                 self.expr(cx, cond);
-                self.loop_body(cx, &format!("{path}.body"), label, body, false);
+                let bounded = const_bool(cond) == Some(false) || awaits(cond);
+                self.loop_body(cx, &format!("{path}.body"), label, body, bounded);
             }
             Stmt::For {
                 label,
                 var,
                 from,
                 to,
+                inclusive: _,
                 body,
             } => {
                 self.expr(cx, from);
@@ -1107,11 +1184,33 @@ impl<'a> Checker<'a> {
                 self.loop_body(cx, &format!("{path}.body"), label, body, true);
                 cx.pop_block();
             }
-            Stmt::Break { label } | Stmt::Continue { label } => {
-                if cx.loops.is_empty() {
+            Stmt::Break { label } => match label {
+                None => {
+                    if !cx.targets.iter().any(|target| target.is_loop) {
+                        self.report(path, "outside a loop");
+                    }
+                }
+                Some(label) => {
+                    if !cx
+                        .targets
+                        .iter()
+                        .any(|target| target.label.as_ref() == Some(label))
+                    {
+                        self.report(
+                            path,
+                            format!("no enclosing loop or block is labelled {label}"),
+                        );
+                    }
+                }
+            },
+            Stmt::Continue { label } => {
+                if !cx.targets.iter().any(|target| target.is_loop) {
                     self.report(path, "outside a loop");
                 } else if let Some(label) = label
-                    && !cx.loops.iter().any(|have| have.as_ref() == Some(label))
+                    && !cx
+                        .targets
+                        .iter()
+                        .any(|target| target.is_loop && target.label.as_ref() == Some(label))
                 {
                     self.report(path, format!("no enclosing loop is labelled {label}"));
                 }
@@ -1129,6 +1228,11 @@ impl<'a> Checker<'a> {
         let path = cx.path.clone();
         match expr {
             Expr::Lit { .. } | Expr::None => {}
+            Expr::U64 { value } => {
+                if parse_hex_u64(value).is_none() {
+                    self.report(path, format!("{value:?} is not a hexadecimal u64 literal"));
+                }
+            }
             Expr::Text { .. } | Expr::Format { .. } => {
                 if cx.is_method {
                     self.report(
@@ -1388,7 +1492,7 @@ impl<'a> Checker<'a> {
 }
 
 /// The runtime helpers a body may call.
-const INTRINSICS: [&str; 30] = [
+const INTRINSICS: [&str; 36] = [
     "min",
     "max",
     "saturating-sub",
@@ -1409,12 +1513,18 @@ const INTRINSICS: [&str; 30] = [
     "seek",
     "batch",
     "batch-length",
+    "batch-capacity",
     "batch-is-empty",
     "batch-is-full",
     "batch-at",
     "batch-push",
     "batch-take",
     "batch-clear",
+    "fixed-buf",
+    "buf-length",
+    "buf-get",
+    "buf-set",
+    "buf-fill",
     "consumed",
     "tx-id",
     "tx-partial",
@@ -1451,55 +1561,186 @@ fn leaves(block: &[Stmt]) -> bool {
     }
 }
 
-/// Whether a loop's body waits, breaks out of this loop or returns on some path. `inner` holds
-/// the labels of the loops nested between this loop and the statements looked at: an
-/// unlabelled break inside one of them does not leave this loop, and a labelled one leaves it
-/// unless it names one of them.
-fn yields(body: &[Stmt], inner: &mut Vec<Option<String>>) -> bool {
-    body.iter().any(|stmt| match stmt {
-        Stmt::Return { .. } => true,
-        Stmt::Break { label: target } => match target {
-            None => inner.is_empty(),
-            Some(target) => !inner.iter().any(|label| label.as_ref() == Some(target)),
+/// Constant boolean evaluation for dead-branch pruning in loop progress checks.
+fn const_bool(expr: &Expr) -> Option<bool> {
+    match expr {
+        Expr::Lit {
+            value: Literal::Bool(b),
+        } => Some(*b),
+        Expr::Unary {
+            op: UnaryOp::Not,
+            value,
+        } => const_bool(value).map(|b| !b),
+        Expr::Binary {
+            op: BinaryOp::And,
+            left,
+            right,
+        } => match (const_bool(left), const_bool(right)) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
         },
-        Stmt::Continue { .. } | Stmt::LetRef { .. } => false,
-        Stmt::Let { value, .. } | Stmt::Expr { expr: value } => awaits(value),
-        Stmt::Assign { target, value, .. } => awaits(target) || awaits(value),
+        Expr::Binary {
+            op: BinaryOp::Or,
+            left,
+            right,
+        } => match (const_bool(left), const_bool(right)) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether `stmt` definitely transfers control out of the sequential block on every reachable
+/// path without falling through to the next statement.
+fn diverges(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => true,
         Stmt::If {
             cond,
             then,
             otherwise,
-        } => awaits(cond) || yields(then, inner) || yields(otherwise, inner),
+        } => match const_bool(cond) {
+            Some(true) => block_diverges(then),
+            Some(false) => block_diverges(otherwise),
+            None => !otherwise.is_empty() && block_diverges(then) && block_diverges(otherwise),
+        },
         Stmt::IfSome {
-            value,
-            then,
-            otherwise,
-            ..
-        } => awaits(value) || yields(then, inner) || yields(otherwise, inner),
-        Stmt::LetSome {
-            value, otherwise, ..
-        } => awaits(value) || yields(otherwise, inner),
-        Stmt::Match { value, arms } => {
-            awaits(value) || arms.iter().any(|arm| yields(&arm.body, inner))
+            then, otherwise, ..
+        } => !otherwise.is_empty() && block_diverges(then) && block_diverges(otherwise),
+        Stmt::Match { arms, .. } => {
+            arms.iter()
+                .any(|arm| matches!(arm.pattern, Pattern::Default))
+                && arms.iter().all(|arm| block_diverges(&arm.body))
         }
-        Stmt::Loop { label, body } => nested(label, body, inner),
-        Stmt::While { label, cond, body } => awaits(cond) || nested(label, body, inner),
-        Stmt::For {
-            label,
-            from,
-            to,
-            body,
-            ..
-        } => awaits(from) || awaits(to) || nested(label, body, inner),
-        Stmt::ForEach {
-            label, array, body, ..
-        } => awaits(array) || nested(label, body, inner),
+        Stmt::Block { label, body } => {
+            block_diverges(body) && !contains_break_to(body, label.as_deref(), false)
+        }
+        _ => false,
+    }
+}
+
+fn block_diverges(body: &[Stmt]) -> bool {
+    body.iter().any(diverges)
+}
+
+fn contains_break_to(body: &[Stmt], target: Option<&str>, in_inner_loop: bool) -> bool {
+    body.iter().any(|stmt| match stmt {
+        Stmt::Break { label: None } => !in_inner_loop && target.is_none(),
+        Stmt::Break { label: Some(l) } => target == Some(l.as_str()),
+        Stmt::If {
+            then, otherwise, ..
+        }
+        | Stmt::IfSome {
+            then, otherwise, ..
+        } => {
+            contains_break_to(then, target, in_inner_loop)
+                || contains_break_to(otherwise, target, in_inner_loop)
+        }
+        Stmt::LetSome { otherwise, .. } => contains_break_to(otherwise, target, in_inner_loop),
+        Stmt::Match { arms, .. } => arms
+            .iter()
+            .any(|arm| contains_break_to(&arm.body, target, in_inner_loop)),
+        Stmt::Block { label, body } => {
+            if label.as_deref() == target && target.is_some() {
+                false
+            } else {
+                contains_break_to(body, target, in_inner_loop)
+            }
+        }
+        Stmt::Loop { label, body }
+        | Stmt::While { label, body, .. }
+        | Stmt::For { label, body, .. }
+        | Stmt::ForEach { label, body, .. } => {
+            if label.as_deref() == target && target.is_some() {
+                false
+            } else {
+                contains_break_to(body, target, true)
+            }
+        }
+        _ => false,
     })
 }
 
-/// [`yields`] for the body of a loop nested in the one looked at.
-fn nested(label: &Option<String>, body: &[Stmt], inner: &mut Vec<Option<String>>) -> bool {
-    inner.push(label.clone());
+/// Whether a loop's body has a reachable CFG path that awaits, returns, or breaks out of the
+/// target loop. Dead statements after an unconditional jump and statically-false branches are
+/// pruned so constructs such as `if (false) break` or `continue; await sample()` cannot mask a
+/// busy-spin loop.
+fn yields(body: &[Stmt], inner: &mut Vec<ControlTarget>) -> bool {
+    for stmt in body {
+        let reached = match stmt {
+            Stmt::Return { .. } => true,
+            Stmt::Break { label: target } => match target {
+                None => !inner.iter().any(|t| t.is_loop),
+                Some(target) => !inner.iter().any(|t| t.label.as_ref() == Some(target)),
+            },
+            Stmt::Continue { .. } | Stmt::LetRef { .. } => false,
+            Stmt::Let { value, .. } | Stmt::Expr { expr: value } => awaits(value),
+            Stmt::Assign { target, value, .. } => awaits(target) || awaits(value),
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                awaits(cond)
+                    || match const_bool(cond) {
+                        Some(true) => yields(then, inner),
+                        Some(false) => yields(otherwise, inner),
+                        None => yields(then, inner) || yields(otherwise, inner),
+                    }
+            }
+            Stmt::IfSome {
+                value,
+                then,
+                otherwise,
+                ..
+            } => awaits(value) || yields(then, inner) || yields(otherwise, inner),
+            Stmt::LetSome {
+                value, otherwise, ..
+            } => awaits(value) || yields(otherwise, inner),
+            Stmt::Match { value, arms } => {
+                awaits(value) || arms.iter().any(|arm| yields(&arm.body, inner))
+            }
+            Stmt::Block { label, body } => nested(label, false, body, inner),
+            Stmt::Loop { label, body } => nested(label, true, body, inner),
+            Stmt::While { label, cond, body } => {
+                awaits(cond)
+                    || (const_bool(cond) != Some(false) && nested(label, true, body, inner))
+            }
+            Stmt::For {
+                label,
+                from,
+                to,
+                body,
+                ..
+            } => awaits(from) || awaits(to) || nested(label, true, body, inner),
+            Stmt::ForEach {
+                label, array, body, ..
+            } => awaits(array) || nested(label, true, body, inner),
+        };
+        if reached {
+            return true;
+        }
+        if diverges(stmt) {
+            return false;
+        }
+    }
+    false
+}
+
+/// [`yields`] for the body of a loop or block nested in the one looked at.
+fn nested(
+    label: &Option<String>,
+    is_loop: bool,
+    body: &[Stmt],
+    inner: &mut Vec<ControlTarget>,
+) -> bool {
+    inner.push(ControlTarget {
+        label: label.clone(),
+        is_loop,
+    });
     let found = yields(body, inner);
     inner.pop();
     found
@@ -1510,6 +1751,7 @@ fn awaits(expr: &Expr) -> bool {
     match expr {
         Expr::Await { .. } => true,
         Expr::Lit { .. }
+        | Expr::U64 { .. }
         | Expr::Text { .. }
         | Expr::None
         | Expr::Local { .. }

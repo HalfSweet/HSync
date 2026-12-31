@@ -332,9 +332,11 @@ fn manifest_of(module: &Module, program: &Program, defaults: &serde_json::Value)
                         Type::Array { bound, .. } => FieldKind::Channels {
                             max: Some(bound_u8(*bound)),
                         },
-                        Type::FixedArray { length, .. } => FieldKind::Channels {
-                            max: Some(bound_u8(*length)),
-                        },
+                        Type::FixedArray { length, .. } | Type::FixedBuf { length, .. } => {
+                            FieldKind::Channels {
+                                max: Some(bound_u8(*length)),
+                            }
+                        }
                         _ => FieldKind::Channel,
                     },
                     Type::Name(name) => match name.as_str() {
@@ -383,6 +385,7 @@ fn manifest_of(module: &Module, program: &Program, defaults: &serde_json::Value)
                     },
                     Type::Array { .. }
                     | Type::FixedArray { .. }
+                    | Type::FixedBuf { .. }
                     | Type::Batch { .. }
                     | Type::Option { .. } => FieldKind::Text,
                 };
