@@ -2,7 +2,7 @@
 /** OpenFSI1.0.0 packet transport, OpenPOWER Foundation2016, chapters3–4.
  * Original bounded parser. CRC covers logical start and all payload bits.
  * Wire facts cross-checked with RaptorEngineering2020 AGPL reference, no copied body. */
-import type { Channel, Tick, Range, Provenance, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { Channel, Tick, Range, Provenance, bool, u16, u32, u64 } from 'uiharu'
 import {
   LogicDecoder,
   defineLogicDecoder,
@@ -14,6 +14,7 @@ import {
   one,
   over,
   join,
+  u8,
 } from 'uiharu'
 export interface Config {
   clock: Channel
@@ -520,10 +521,8 @@ class Fsi extends LogicDecoder<Config, Event> {
           {
             kind: 'interrupt',
             packet: this.packet,
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- The DSL IR requires an explicit u8 narrowing at this boundary.
-            levels: (this.value >> 3) as u8,
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- The DSL IR requires an explicit u8 narrowing at this boundary.
-            dma: (this.value & 7) as u8,
+            levels: u8(this.value >> 3),
+            dma: u8(this.value & 7),
           },
           at,
         )

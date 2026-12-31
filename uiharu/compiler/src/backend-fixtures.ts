@@ -38,5 +38,5 @@ export function backendFixtures(): Module[] {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await writeIrModules(backendFixtureIr, backendFixtures())
+  writeIrModules(backendFixtureIr, backendFixtures())
 }

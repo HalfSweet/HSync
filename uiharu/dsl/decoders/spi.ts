@@ -190,9 +190,7 @@ class Spi extends LogicDecoder<SpiConfig, SpiEvent> {
       this.transfer = undefined
       await this.out.emit({ kind: 'end', tx, reason: 'aborted' }, at(tick))
     } else {
-      this.transfer.bits = 0
-      this.transfer.mosi = 0
-      this.transfer.miso = 0
+      this.transfer = newTransfer(0)
     }
   }
 
@@ -208,7 +206,13 @@ class Spi extends LogicDecoder<SpiConfig, SpiEvent> {
   async shift(tick: Tick, levels: Levels): Promise<void> {
     const config = this.config
     if (this.transfer === undefined) return
-    const transfer = this.transfer
+    let transfer: Transfer = {
+      tx: this.transfer.tx,
+      bits: this.transfer.bits,
+      mosi: this.transfer.mosi,
+      miso: this.transfer.miso,
+      firstBit: this.transfer.firstBit,
+    }
     if (transfer.bits === 0) transfer.firstBit = tick
     const mosi = fromBool(config.mosi !== undefined && levels.high(config.mosi))
     const miso = fromBool(config.miso !== undefined && levels.high(config.miso))
@@ -220,7 +224,10 @@ class Spi extends LogicDecoder<SpiConfig, SpiEvent> {
       transfer.miso |= miso << transfer.bits
     }
     transfer.bits += 1
-    if (transfer.bits < config.wordBits) return
+    if (transfer.bits < config.wordBits) {
+      this.transfer = transfer
+      return
+    }
     const word: SpiEvent = {
       kind: 'word',
       tx: transfer.tx,
@@ -228,9 +235,8 @@ class Spi extends LogicDecoder<SpiConfig, SpiEvent> {
       miso: config.miso === undefined ? undefined : transfer.miso,
     }
     const where = over(transfer.firstBit, tick + 1, tick)
-    transfer.bits = 0
-    transfer.mosi = 0
-    transfer.miso = 0
+    transfer = newTransfer(transfer.tx)
+    this.transfer = transfer
     await this.out.emit(word, where)
   }
 
