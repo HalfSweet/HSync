@@ -11,12 +11,12 @@ use uiharu_core::dsl::{Frame, Framer};
 
 use crate::event::DynEvent;
 use crate::json;
+use crate::layout::{FrameItem, Heap, SmallSlots};
 use crate::program::{FramingData, Program};
-use crate::value::Value;
 
 /// The framing of a contract read at run time, for [`uiharu_core::dsl::FramedBus`]: frames
-/// are named by a `u64`, items are the values of the item type the module declares for the
-/// contract.
+/// are named by a `u64`, items are flat `u64`-slot values of the item type the module
+/// declares for the contract.
 #[derive(Clone)]
 pub struct DynFramer {
     program: Arc<Program>,
@@ -49,16 +49,16 @@ impl DynFramer {
 
 /// An event that belongs to no frame the cursor could read: skipped outside a frame, and
 /// inside one it ends the frame as cut off.
-fn foreign() -> Frame<u64, Value> {
+fn foreign() -> Frame<u64, FrameItem> {
     Frame::Item {
         id: u64::MAX,
-        item: Value::Unit,
+        item: FrameItem::unit(),
     }
 }
 
 impl Framer<DynEvent> for DynFramer {
     type Id = u64;
-    type Item = Value;
+    type Item = FrameItem;
 
     fn frame(&self, event: &DynEvent) -> Frame<Self::Id, Self::Item> {
         let Some(framing) = self.framing() else {
@@ -91,8 +91,28 @@ impl Framer<DynEvent> for DynFramer {
         if !framing.items.iter().any(|item| item == kind) {
             return foreign();
         }
-        match json::item_from_event(&self.program.types, &framing.item, &event.0) {
-            Ok(item) => Frame::Item { id, item },
+        let mut slots = SmallSlots::zeroed(framing.item_slots as usize);
+        let has_handles = self.program.layouts.get(framing.item_layout).has_handles;
+        let mut detached_heap = Heap::new();
+        match json::item_from_event(
+            &self.program.types,
+            &self.program.layouts,
+            framing.item_layout,
+            &event.0,
+            slots.as_mut_slice(),
+            &mut detached_heap,
+        ) {
+            Ok(()) => Frame::Item {
+                id,
+                item: FrameItem {
+                    slots,
+                    heap: if has_handles {
+                        Some(Box::new(detached_heap))
+                    } else {
+                        None
+                    },
+                },
+            },
             Err(_) => foreign(),
         }
     }
