@@ -132,7 +132,7 @@ Click the sample rate │ duration │ channels button in the top bar. The pop-u
 
 Press `/` to focus the search box in the top bar:
 
-- **Decoded data**: type a number (`79` or `0x4F`) to find the events with a field of that value, several numbers (`0x4F 0x32`) to find the events whose bytes hold them in a row, or a word (`address`, `frame`, `stop`) to find events of that kind or with that enumerated value; every word must match. Measured values are matched by the integer behind them, not by what you read: a PWM duty cycle of 50% is `500000` (`hsync-cli catalog show pwm` prints each field's unit and scale). Press Enter for the next match, Shift + Enter for the previous one, and `Esc` to clear the box.
+- **Decoded data**: type a number (`79` or `0x4F`, negative with its sign: `-40`) to find the events with a field of that value, several numbers (`0x4F 0x32`) to find the events whose bytes hold them in a row, or a word (`address`, `frame`, `stop`) to find events of that kind or with that enumerated value; every word must match. Measured values are matched by the integer behind them, not by what you read: a PWM duty cycle of 50% is `500000` (`hsync-cli catalog show pwm` prints each field's unit and scale). Press Enter for the next match, Shift + Enter for the previous one, and `Esc` to clear the box.
 - **Level pattern**: type conditions such as `D3=R D5=1` (0 low, 1 high, R rising, F falling, C either edge, X any), then press Enter to find the next place where they all hold.
 
 ## Files
