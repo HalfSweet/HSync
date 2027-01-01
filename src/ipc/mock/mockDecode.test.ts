@@ -58,8 +58,8 @@ describe('mock decoders', () => {
   })
 
   it('searches like the store', () => {
-    expect(parseNeedle('frame 0x41 65 -2')).toEqual({
-      sequences: [[0x41, 65, -2]],
+    expect(parseNeedle('frame 0x41 65 -2 -0x28')).toEqual({
+      sequences: [[0x41, 65, -2, -40]],
       names: ['frame'],
     })
     expect(parseNeedle('  ')).toBeNull()
