@@ -11,7 +11,15 @@ import ts from 'typescript'
 
 import type { Arm, BinaryOp, Expr, Literal, Op, Stmt, Type, TypeDef } from './ir.ts'
 import { CompileError } from './program.ts'
-import { bigIntLiteral, integerLiteral, type Types } from './types.ts'
+import {
+  integerLiteral,
+  integerValue,
+  irInteger,
+  isIntegerType,
+  type IntegerType,
+  type Types,
+  wrapInteger,
+} from './types.ts'
 
 /** What the lowering knows about the decoder a method belongs to. */
 export interface DecoderShape {
@@ -46,13 +54,6 @@ const INTRINSICS: Record<string, string> = {
   mask: 'mask',
   batch: 'batch',
   fixedBuf: 'fixed-buf',
-}
-
-const WIDTH_CASTS: Record<string, { to: 'u8' | 'u16' | 'u32' | 'u64'; mask: bigint }> = {
-  u8: { to: 'u8', mask: 0xffn },
-  u16: { to: 'u16', mask: 0xffffn },
-  u32: { to: 'u32', mask: 0xffff_ffffn },
-  u64: { to: 'u64', mask: 0xffff_ffff_ffff_ffffn },
 }
 
 const BATCH_PROPERTIES: Record<string, string> = {
@@ -784,7 +785,8 @@ export class Lowerer {
   private caseValue(node: ts.Expression): Literal {
     const bare = unparen(node)
     if (ts.isStringLiteral(bare)) return bare.text
-    if (ts.isNumericLiteral(bare)) return numeric(bare)
+    const integer = integerValue(bare)
+    if (integer !== undefined) return irInteger(integer)
     if (bare.kind === ts.SyntaxKind.TrueKeyword) return true
     if (bare.kind === ts.SyntaxKind.FalseKeyword) return false
     throw new CompileError(node, 'a case is a literal')
@@ -829,7 +831,7 @@ export class Lowerer {
     // The IR range derives its counter width from its bounds. Preserve an explicit
     // source counter width even when both bounds are otherwise untyped literals.
     const counterType = decl.type ? this.types.mapNode(decl.type) : undefined
-    if (typeof counterType === 'string' && ['u8', 'u16', 'u32', 'u64'].includes(counterType)) {
+    if (isIntegerType(counterType)) {
       from = { expr: 'cast', value: from, to: counterType }
     }
     const to = this.expr(cond.right)
@@ -865,12 +867,12 @@ export class Lowerer {
     if (bare !== node) return this.expr(bare)
     if (ts.isNumericLiteral(bare))
       return this.number(bare, this.types.checker.getContextualType(bare))
-    if (ts.isBigIntLiteral(bare)) {
-      const value = bigIntLiteral(bare)
-      if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
-        return { expr: 'u64', value: `0x${value.toString(16)}` }
+    const literal = integerValue(bare)
+    if (literal !== undefined) {
+      if (ts.isPrefixUnaryExpression(bare) && ts.isNumericLiteral(unparen(bare.operand))) {
+        return { expr: 'lit', value: Number(literal) }
       }
-      return { expr: 'cast', value: { expr: 'lit', value: Number(value) }, to: 'u64' }
+      return integerOfType(literal, literal < 0n ? 'i64' : 'u64')
     }
     if (bare.kind === ts.SyntaxKind.TrueKeyword) return { expr: 'lit', value: true }
     if (bare.kind === ts.SyntaxKind.FalseKeyword) return { expr: 'lit', value: false }
@@ -904,7 +906,10 @@ export class Lowerer {
       if (bare.operator === ts.SyntaxKind.TildeToken) {
         return { expr: 'unary', op: 'bit-not', value: this.expr(bare.operand) }
       }
-      throw new CompileError(bare, 'integers are unsigned: no unary minus or plus')
+      if (bare.operator === ts.SyntaxKind.MinusToken) {
+        return { expr: 'unary', op: 'neg', value: this.expr(bare.operand) }
+      }
+      throw new CompileError(bare, 'an integer has no unary plus')
     }
     if (ts.isBinaryExpression(bare)) return this.binary(bare)
     if (ts.isConditionalExpression(bare)) return this.conditional(bare)
@@ -950,7 +955,8 @@ export class Lowerer {
       const mapped = this.types.map(type)
       const scalar =
         typeof mapped === 'string' &&
-        (['bool', 'u8', 'u16', 'u32', 'u64', 'text'].includes(mapped) ||
+        (['bool', 'text'].includes(mapped) ||
+          isIntegerType(mapped) ||
           ['enum', 'numeric-enum'].includes(this.module.types.get(mapped)?.type ?? ''))
       // Arithmetic on width-tagged operands has TS's plain number type; the backend
       // retains their integer widths (for example MAX_CHANNELS - 1 in a diagnostic).
@@ -1117,30 +1123,20 @@ export class Lowerer {
     if (ts.isIdentifier(callee)) {
       const lib = this.types.libName(callee)
       if (lib !== undefined) {
-        const castSpec = WIDTH_CASTS[lib]
-        if (castSpec !== undefined) {
+        if (isIntegerType(lib)) {
           if (node.arguments.length !== 1) {
             throw new CompileError(node, `${lib} takes exactly 1 argument`)
           }
           const raw = unparen(node.arguments[0] as ts.Expression)
-          if (ts.isBigIntLiteral(raw)) {
-            const masked = bigIntLiteral(raw) & castSpec.mask
-            if (castSpec.to === 'u64' && masked > BigInt(Number.MAX_SAFE_INTEGER)) {
-              return plain({ expr: 'u64', value: `0x${masked.toString(16)}` })
-            }
-            return plain({
-              expr: 'cast',
-              value: { expr: 'lit', value: Number(masked) },
-              to: castSpec.to,
-            })
-          }
+          const literal = integerValue(raw)
+          if (literal !== undefined) return plain(integerOfType(literal, lib))
           if (this.types.numericEnumOf(this.types.declaredType(raw))) {
             throw new CompileError(
               raw,
               'numeric enums are constructed from declared literals, not casts',
             )
           }
-          return plain({ expr: 'cast', value: this.expr(raw), to: castSpec.to })
+          return plain({ expr: 'cast', value: this.expr(raw), to: lib })
         }
         const intrinsic = INTRINSICS[lib]
         if (!intrinsic) throw new CompileError(callee, `${lib} is not called in a decoder`)
@@ -1609,6 +1605,16 @@ function isBoolean(node: ts.Expression): boolean {
 
 function isReference(node: ts.Expression): boolean {
   return ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)
+}
+
+/** A literal converted to `type`: its low bits as the type holds them. */
+function integerOfType(value: bigint, type: IntegerType): Expr {
+  const held = irInteger(wrapInteger(value, type))
+  if (typeof held === 'number') {
+    return { expr: 'cast', value: { expr: 'lit', value: held }, to: type }
+  }
+  const bits: Expr = { expr: 'u64', value: held }
+  return type === 'u64' ? bits : { expr: 'cast', value: bits, to: type }
 }
 
 function numeric(node: ts.NumericLiteral): number {

@@ -7,7 +7,7 @@
 #[path = "fixtures/backend/generated/lib.rs"]
 mod generated;
 // Generated modules import their shared types through the crate root, as production does.
-pub use generated::{backend_contracts, backend_forward, backend_probe};
+pub use generated::{backend_contracts, backend_forward, backend_probe, backend_signed};
 
 use std::path::PathBuf;
 use std::sync::Arc;

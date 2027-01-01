@@ -10,10 +10,11 @@
  * decoder IR and emits Rust over the runtime of `uiharu-core`. The rules of the subset are in
  * `docs/dsl.md`; this file declares the API, which is why everything in it is a `declare`.
  *
- * Integers carry their width in the type (`u8`, `u16`, `u32`, `u64`): a literal or a plain
- * `number` fits any width, a narrower value widens on its own, and a wider one does not fit a
- * narrower variable, which TypeScript reports. Arithmetic is done at the width of the wider
- * operand and wraps there; JavaScript's own number semantics never apply.
+ * Integers carry their width in the type, unsigned (`u8`, `u16`, `u32`, `u64`) or signed in
+ * two's complement (`i8`, `i16`, `i32`, `i64`): a literal or a plain `number` fits any of them,
+ * a value converts on its own to a type that holds every value of its own, and to no other,
+ * which TypeScript reports. Arithmetic is done in the smallest type that holds the values of
+ * both operands and wraps there; JavaScript's own number semantics never apply.
  */
 
 declare const width: unique symbol
@@ -21,6 +22,9 @@ declare const channel: unique symbol
 declare const bound: unique symbol
 declare const hex: unique symbol
 declare const quantity: unique symbol
+
+// The brand of an integer type is the widths of the types it holds, signed ones below zero:
+// one type is assignable to another exactly when the other holds all its values.
 
 /** An unsigned 8-bit integer. */
 export type u8 = number & { readonly [width]?: 8 }
@@ -30,6 +34,16 @@ export type u16 = number & { readonly [width]?: 8 | 16 }
 export type u32 = number & { readonly [width]?: 8 | 16 | 32 }
 /** An unsigned 64-bit integer. */
 export type u64 = number & { readonly [width]?: 8 | 16 | 32 | 64 }
+/** A signed 8-bit integer. */
+export type i8 = number & { readonly [width]?: -8 }
+/** A signed 16-bit integer. */
+export type i16 = number & { readonly [width]?: -8 | -16 | 8 }
+/** A signed 32-bit integer. */
+export type i32 = number & { readonly [width]?: -8 | -16 | -32 | 8 | 16 }
+/** A signed 64-bit integer. */
+export type i64 = number & { readonly [width]?: -8 | -16 | -32 | -64 | 8 | 16 | 32 }
+/** Any integer. */
+export type Integer = u64 | i64
 /** Truncates or converts `value` (including `bigint` literals) to an 8-bit unsigned integer. */
 export declare function u8(value: number | bigint): u8
 /** Truncates or widens `value` (including `bigint` literals) to a 16-bit unsigned integer. */
@@ -38,6 +52,14 @@ export declare function u16(value: number | bigint): u16
 export declare function u32(value: number | bigint): u32
 /** Converts `value` (including full 64-bit `bigint` literals such as `0xffff_ffff_ffff_ffffn`) to `u64`. */
 export declare function u64(value: number | bigint): u64
+/** Reads the low 8 bits of `value` as a signed integer in two's complement. */
+export declare function i8(value: number | bigint): i8
+/** Reads the low 16 bits of `value` as a signed integer; a narrower signed one keeps its value. */
+export declare function i16(value: number | bigint): i16
+/** Reads the low 32 bits of `value` as a signed integer; a narrower signed one keeps its value. */
+export declare function i32(value: number | bigint): i32
+/** Reads the 64 bits of `value` as a signed integer; a narrower signed one keeps its value. */
+export declare function i64(value: number | bigint): i64
 /** A u64 contract field serialized losslessly as hexadecimal text in JSON. */
 export type HexU64 = u64 & { readonly [hex]?: true }
 /** A validated numeric enum, with stable names for its generated Rust variants. */
@@ -122,11 +144,12 @@ export declare function join(a: Provenance, b: Provenance): Provenance
 // Integer helpers, in the integer arithmetic the runtime does
 
 /** The smaller of two integers. */
-export declare function min<T extends u64>(a: T, b: T): T
+export declare function min<T extends Integer>(a: T, b: T): T
 /** The larger of two integers. */
-export declare function max<T extends u64>(a: T, b: T): T
-/** `a - b`, or zero when `b` is larger. */
-export declare function saturatingSub<T extends u64>(a: T, b: T): T
+export declare function max<T extends Integer>(a: T, b: T): T
+/** `a - b`, or the nearest number of the type when that is not one: for an unsigned type, zero
+ * when `b` is larger. */
+export declare function saturatingSub<T extends Integer>(a: T, b: T): T
 /** How many bits of `value` are set. */
 export declare function countOnes(value: u64): u8
 /** `1` for `true`, `0` for `false`. */
@@ -373,7 +396,7 @@ export declare function eventSchema<E extends Tagged>(name: string, version: u32
 // Ports
 
 /** A value a port property or requirement may take. */
-export type PropValue = bool | u64 | string
+export type PropValue = bool | Integer | string
 
 /** What an input requires of one property of the output it reads. */
 export interface Requirement {
@@ -382,11 +405,11 @@ export interface Requirement {
 }
 
 /** The property must be an integer of at least `least`. */
-export declare function atLeast(least: u64): Requirement
+export declare function atLeast(least: Integer): Requirement
 /** The property must be an integer of at most `most`. */
-export declare function atMost(most: u64): Requirement
+export declare function atMost(most: Integer): Requirement
 /** The property must be an integer from `min` to `max`, both included. */
-export declare function within(min: u64, max: u64): Requirement
+export declare function within(min: Integer, max: Integer): Requirement
 /** The property must equal one of `values`. */
 export declare function oneOf(...values: readonly PropValue[]): Requirement
 

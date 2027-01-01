@@ -20,7 +20,7 @@ export const backendFixtureIr = path.resolve(
 
 /** Compile the TS fixtures using the same project and lowering as production decoders. */
 export function backendFixtures(): Module[] {
-  const sources = ['backend-contracts', 'backend-probe', 'backend-forward']
+  const sources = ['backend-contracts', 'backend-probe', 'backend-forward', 'backend-signed']
   const virtual = Object.fromEntries(
     sources.map((name) => [
       path.join(dsl, 'decoders', `${name}.ts`),
