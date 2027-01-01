@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Assertions preserve IR integer widths. */
+
 /** Independently authored from ST UM0470 Rev4 §§3.2–3.6; native decoder retained as baseline. */
 import type { Channel, Measure, Tick, Range, u8, u32, u64, bool } from 'uiharu'
 import {

@@ -36,7 +36,15 @@ import type {
 } from './ir.ts'
 import { Lowerer, type DecoderShape, type ModuleShape } from './lower.ts'
 import { CompileError, diagnose, typeErrors, type Diagnostic, type Project } from './program.ts'
-import { integerLiteral, Types } from './types.ts'
+import {
+  integerLiteral,
+  integerValue,
+  irInteger,
+  isIntegerType,
+  type IntegerType,
+  Types,
+  wrapInteger,
+} from './types.ts'
 
 /** The hooks whose parameters a method may leave out, with the parameters' names and types. */
 const HOOKS: Record<string, Param[]> = {
@@ -218,50 +226,21 @@ class ModuleLowerer {
         this.definition = this.readDefinition(init, lib)
         return
       }
-      if (
-        (lib === 'u8' || lib === 'u16' || lib === 'u32' || lib === 'u64') &&
-        init.arguments.length === 1 &&
-        init.arguments[0]
-      ) {
-        let arg = init.arguments[0]
-        while (ts.isParenthesizedExpression(arg)) arg = arg.expression
-        let val: number | string | undefined
-        if (ts.isNumericLiteral(arg)) {
-          const n = integerLiteral(arg)
-          const max =
-            lib === 'u8'
-              ? 0xff
-              : lib === 'u16'
-                ? 0xffff
-                : lib === 'u32'
-                  ? 0xffff_ffff
-                  : Number.MAX_SAFE_INTEGER
-          if (n > max) throw new CompileError(arg, `${n} does not fit a ${lib}`)
-          val = n
-        } else if (ts.isBigIntLiteral(arg)) {
-          const big = BigInt(arg.text.slice(0, -1).replaceAll('_', ''))
-          const max =
-            lib === 'u8'
-              ? 0xffn
-              : lib === 'u16'
-                ? 0xffffn
-                : lib === 'u32'
-                  ? 0xffff_ffffn
-                  : 0xffff_ffff_ffff_ffffn
-          if (big < 0n || big > max) {
-            throw new CompileError(arg, `${arg.text} does not fit a ${lib}`)
-          }
-          val = big <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(big) : `0x${big.toString(16)}`
-        }
-        if (val !== undefined) {
-          const type: Type = decl.type ? this.types.mapNode(decl.type) : lib
-          this.consts.push({ name: decl.name.text, type, value: val })
-          this.shape.consts.add(decl.name.text)
+      if (isIntegerType(lib) && init.arguments.length === 1 && init.arguments[0]) {
+        const value = integerValue(init.arguments[0])
+        if (value !== undefined) {
+          this.integerConstant(decl.name, value, lib, decl.type)
           return
         }
       }
     }
     // A constant: a literal with its type.
+    const integer = integerValue(init)
+    if (integer !== undefined) {
+      if (!decl.type) throw new CompileError(decl, 'an integer constant says its width')
+      this.integerConstant(decl.name, integer, undefined, decl.type)
+      return
+    }
     const value = literalValue(init)
     if (value === undefined) {
       throw new CompileError(
@@ -275,6 +254,24 @@ class ModuleLowerer {
     const type: Type = decl.type ? this.types.mapNode(decl.type) : 'bool'
     this.consts.push({ name: decl.name.text, type, value })
     this.shape.consts.add(decl.name.text)
+  }
+
+  /** Declares an integer constant: of the type it is declared with, or the one it is written
+   * in (`u8(0x0a)`), both of which hold it. */
+  private integerConstant(
+    name: ts.Identifier,
+    value: bigint,
+    written: IntegerType | undefined,
+    declared: ts.TypeNode | undefined,
+  ): void {
+    const type: Type = declared ? this.types.mapNode(declared) : (written as Type)
+    for (const holder of [written, type]) {
+      if (isIntegerType(holder) && wrapInteger(value, holder) !== value) {
+        throw new CompileError(name, `${value} does not fit ${withArticle(holder)}`)
+      }
+    }
+    this.consts.push({ name: name.text, type, value: irInteger(value) })
+    this.shape.consts.add(name.text)
   }
 
   /** The contract an `eventSchema(...).roles({...})` initializer declares, framed by a
@@ -1155,11 +1152,16 @@ function methodAsArrow(method: ts.MethodDeclaration): ts.Expression {
   )
 }
 
+function withArticle(type: IntegerType): string {
+  return type.startsWith('i') ? `an ${type}` : `a ${type}`
+}
+
 /** A literal's value: a number, a string or a boolean. */
 function literalValue(node: ts.Expression): boolean | number | string | undefined {
   let bare = node
   while (ts.isParenthesizedExpression(bare)) bare = bare.expression
-  if (ts.isNumericLiteral(bare)) return integerLiteral(bare)
+  const integer = integerValue(bare)
+  if (integer !== undefined) return irInteger(integer)
   if (ts.isStringLiteral(bare) || ts.isNoSubstitutionTemplateLiteral(bare)) return bare.text
   if (bare.kind === ts.SyntaxKind.TrueKeyword) return true
   if (bare.kind === ts.SyntaxKind.FalseKeyword) return false

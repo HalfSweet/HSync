@@ -19,12 +19,12 @@ use uiharu_core::dsl::{
     Transaction, mul_div, mul_div_ceil,
 };
 use uiharu_core::{ChannelMask, Levels, Provenance, Tick, TickRange};
-use uiharu_ir::mir::MirCmpOp;
+use uiharu_ir::mir::{IntWidth, MirCmpOp};
 
 use crate::event::DynEvent;
 use crate::framer::DynFramer;
 use crate::json;
-use crate::layout::{FrameItem, Heap, LayoutId, LayoutTable, arith};
+use crate::layout::{FrameItem, Heap, LayoutId, LayoutTable, arith, saturating_sub};
 use crate::node::{LogicDriver, StreamDriver};
 use crate::program::{
     AccessStep, AwaitOp, BatchQuery, CompiledFormatPart, CopyOut, FuncId, PlaceRoot, Program,
@@ -595,15 +595,12 @@ impl Machine {
                 RegInstr::CmpInt { dst, op, lhs, rhs } => {
                     let a = regs[base + *lhs as usize];
                     let b = regs[base + *rhs as usize];
-                    let ans = match op {
-                        MirCmpOp::Eq => a == b,
-                        MirCmpOp::Ne => a != b,
-                        MirCmpOp::Lt => a < b,
-                        MirCmpOp::Le => a <= b,
-                        MirCmpOp::Gt => a > b,
-                        MirCmpOp::Ge => a >= b,
-                    };
-                    regs[base + *dst as usize] = u64::from(ans);
+                    regs[base + *dst as usize] = u64::from(compare(*op, a, b));
+                }
+                RegInstr::CmpSigned { dst, op, lhs, rhs } => {
+                    let a = regs[base + *lhs as usize].cast_signed();
+                    let b = regs[base + *rhs as usize].cast_signed();
+                    regs[base + *dst as usize] = u64::from(compare(*op, a, b));
                 }
                 RegInstr::CmpEqVal {
                     dst,
@@ -1069,6 +1066,26 @@ impl Machine {
     }
 }
 
+fn compare<T: Ord>(op: MirCmpOp, a: T, b: T) -> bool {
+    match op {
+        MirCmpOp::Eq => a == b,
+        MirCmpOp::Ne => a != b,
+        MirCmpOp::Lt => a < b,
+        MirCmpOp::Le => a <= b,
+        MirCmpOp::Gt => a > b,
+        MirCmpOp::Ge => a >= b,
+    }
+}
+
+/// [`compare`] of two integers of `width` as the registers hold them.
+fn compare_ints(width: IntWidth, op: MirCmpOp, a: u64, b: u64) -> bool {
+    if width.signed() {
+        compare(op, a.cast_signed(), b.cast_signed())
+    } else {
+        compare(op, a, b)
+    }
+}
+
 fn consume_fuel(fuel: &mut u32) -> Result<(), Fault> {
     if *fuel == 0 {
         return Err(internal("loop exceeded step budget without yielding"));
@@ -1132,15 +1149,36 @@ fn run_sync_intrinsic(
     base: usize,
 ) -> Result<(), Fault> {
     match intr {
-        SyncIntrinsic::Min { dst, lhs, rhs } => {
-            regs[base + *dst as usize] = regs[base + *lhs as usize].min(regs[base + *rhs as usize]);
+        SyncIntrinsic::Min {
+            dst,
+            width,
+            lhs,
+            rhs,
+        } => {
+            let (a, b) = (regs[base + *lhs as usize], regs[base + *rhs as usize]);
+            let op = MirCmpOp::Le;
+            let first = compare_ints(*width, op, a, b);
+            regs[base + *dst as usize] = if first { a } else { b };
         }
-        SyncIntrinsic::Max { dst, lhs, rhs } => {
-            regs[base + *dst as usize] = regs[base + *lhs as usize].max(regs[base + *rhs as usize]);
+        SyncIntrinsic::Max {
+            dst,
+            width,
+            lhs,
+            rhs,
+        } => {
+            let (a, b) = (regs[base + *lhs as usize], regs[base + *rhs as usize]);
+            let op = MirCmpOp::Ge;
+            let first = compare_ints(*width, op, a, b);
+            regs[base + *dst as usize] = if first { a } else { b };
         }
-        SyncIntrinsic::SaturatingSub { dst, lhs, rhs } => {
-            regs[base + *dst as usize] =
-                regs[base + *lhs as usize].saturating_sub(regs[base + *rhs as usize]);
+        SyncIntrinsic::SaturatingSub {
+            dst,
+            width,
+            lhs,
+            rhs,
+        } => {
+            let (a, b) = (regs[base + *lhs as usize], regs[base + *rhs as usize]);
+            regs[base + *dst as usize] = saturating_sub(*width, a, b);
         }
         SyncIntrinsic::CountOnes { dst, src } => {
             regs[base + *dst as usize] = u64::from(regs[base + *src as usize].count_ones());

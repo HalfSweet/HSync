@@ -124,7 +124,7 @@ impl<'a> Generator<'a> {
         for constant in &self.mir.consts {
             let value = match &constant.value {
                 MirConstValue::Bool(b) => b.to_string(),
-                MirConstValue::Int { value, .. } => value.to_string(),
+                MirConstValue::Int { value, width } => width.number(*value).to_string(),
                 MirConstValue::Text(text) => plain_literal(text),
                 MirConstValue::Enum {
                     enum_name,
@@ -541,8 +541,8 @@ impl<'a> Generator<'a> {
             (serde_json::Value::Bool(b), MirTy::Bool) => Ok(b.to_string()),
             (serde_json::Value::Number(n), MirTy::Int(w)) => {
                 let number = n
-                    .as_u64()
-                    .ok_or_else(|| GenError::new(format!("{n} is not an unsigned integer")))?;
+                    .as_i128()
+                    .ok_or_else(|| GenError::new(format!("{n} is not an integer")))?;
                 if !w.fits(number) {
                     return Err(GenError::new(format!(
                         "{n} is out of range for {}",
@@ -852,8 +852,9 @@ fn to_i64(code: &str, ty: &MirTy) -> Result<String, GenError> {
         MirTy::Int(uiharu_ir::mir::IntWidth::W64) => {
             Ok(format!("i64::try_from({code}).unwrap_or(i64::MAX)"))
         }
+        MirTy::Int(uiharu_ir::mir::IntWidth::I64) => Ok(code.to_owned()),
         MirTy::Int(_) => Ok(format!("i64::from({code})")),
-        MirTy::IntLit => Ok(format!("({code} as i64)")),
+        MirTy::IntLit | MirTy::NegLit => Ok(format!("({code} as i64)")),
         other => Err(GenError::new(format!(
             "a {} is not an integer",
             other.describe()

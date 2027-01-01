@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Engineering values from Aosong AM2302 and classic integer-only DHT11 data frames. */
-import type { Measure, bool, u32 } from 'uiharu'
+import type { Measure, bool, i32, u32 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema } from 'uiharu'
 import { am230xEvents, type Am230xEvent } from '../contracts/am230x'
 export type Model = 'am2302' | 'dht11'
@@ -12,12 +12,11 @@ export type Event =
   | {
       kind: 'reading'
       humidityMilliPercent: Measure<u32, 'ratio', -5>
-      temperatureMilliCelsius: Measure<u32, '°C', -3>
-      negative: bool
+      temperatureMilliCelsius: Measure<i32, '°C', -3>
       valid: bool
     }
   | { kind: 'error'; reason: Reason }
-export const events = eventSchema<Event>('am230x-values.events', 1).roles({
+export const events = eventSchema<Event>('am230x-values.events', 2).roles({
   reading: 'data',
   error: 'error',
 })
@@ -36,8 +35,9 @@ class Am230xValues extends StreamDecoder<Config, Am230xEvent, Event> {
           continue
         }
         let humidity: u32 = e.humidityRaw * 100
-        let temperature: u32 = (e.temperatureRaw & 0x7fff) * 100
-        let negative = (e.temperatureRaw & 0x8000) !== 0
+        // The sensor sends a sign and a magnitude, not two's complement.
+        let temperature: i32 = (e.temperatureRaw & 0x7fff) * 100
+        if ((e.temperatureRaw & 0x8000) !== 0) temperature = -temperature
         if (this.config.model === 'dht11') {
           if (e.bytes[1] !== 0 || e.bytes[3] !== 0) {
             await this.out.emit({ kind: 'error', reason: 'decimal' }, r.at)
@@ -45,15 +45,13 @@ class Am230xValues extends StreamDecoder<Config, Am230xEvent, Event> {
           }
           humidity = e.bytes[0] * 1000
           temperature = e.bytes[2] * 1000
-          negative = false
         }
-        const valid = humidity <= 100000 && (negative ? temperature <= 40000 : temperature <= 80000)
+        const valid = humidity <= 100000 && temperature >= -40000 && temperature <= 80000
         await this.out.emit(
           {
             kind: 'reading',
             humidityMilliPercent: humidity,
             temperatureMilliCelsius: temperature,
-            negative,
             valid,
           },
           r.at,
@@ -80,7 +78,6 @@ export const am230xValues = defineStreamDecoder({
       eventFields: {
         humidityMilliPercent: 'Humidity',
         temperatureMilliCelsius: 'Temperature',
-        negative: 'Negative temperature',
         valid: 'In range',
         reason: 'Error reason',
       },
@@ -94,7 +91,6 @@ export const am230xValues = defineStreamDecoder({
       eventFields: {
         humidityMilliPercent: '湿度',
         temperatureMilliCelsius: '温度',
-        negative: '负温度',
         valid: '范围有效',
         reason: '错误原因',
       },

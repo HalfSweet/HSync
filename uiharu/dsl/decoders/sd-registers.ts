@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
+/* eslint-disable @typescript-eslint/no-empty-object-type -- DSL integer widths and empty configuration records carry IR meaning. */
 /** SD SPI CID/CSD/OCR register interpretation, SD Physical Layer Simplified Spec
  * §§5.1–5.3/7.3: https://www.sdcard.org/downloads/pls/ .
  * Does not replace sdcard-spi command/block decoder. CMD9/10/58 only; CID fields,

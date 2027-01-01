@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation; TypeScript aliases alone do not encode these semantics. */
+
 /** Independently authored from Arm IHI0014Q Chapter7, packet/atom/branch diagrams.
  * https://documentation-service.arm.com/static/5f90158b4966cd7c95fd5b5e */
 import type { Measure, bool, u8, u16, u32, u64, Provenance, Tick, Range } from 'uiharu'

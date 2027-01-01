@@ -67,11 +67,10 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
     }
   | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('atsha204a.events', 1).roles({
+export const deviceEvents = eventSchema<DeviceEvent>('atsha204a.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
@@ -173,11 +172,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, read: bool, where: Provenance): Promise<void> {
     if (!read && register !== 3) return
@@ -185,15 +183,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       this.count = byte
       this.check = 0
       this.position = 1
-      await this.field(
-        op,
-        register,
-        'count',
-        byte,
-        false,
-        byte >= (read ? 4 : 7) && byte <= 84,
-        where,
-      )
+      await this.field(op, register, 'count', byte, byte >= (read ? 4 : 7) && byte <= 84, where)
       if (byte < (read ? 4 : 7) || byte > 84) {
         this.count = 0
         this.packetError = true
@@ -218,8 +208,8 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       const at = join(this.halfAt!, where)
       this.half = undefined
       this.halfAt = undefined
-      await this.field(op, register, 'expected-crc', this.check, false, true, at)
-      await this.field(op, register, 'crc', received, false, received === this.check, at)
+      await this.field(op, register, 'expected-crc', this.check, true, at)
+      await this.field(op, register, 'crc', received, received === this.check, at)
       return
     }
     this.check = packetCrc(this.check, byte)
@@ -229,18 +219,17 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         register,
         this.count === 4 ? 'status' : 'response-byte',
         byte,
-        false,
         true,
         where,
       )
       return
     }
     if (index === 1) {
-      await this.field(op, register, opcodeField(byte), byte, false, true, where)
+      await this.field(op, register, opcodeField(byte), byte, true, where)
       return
     }
     if (index === 2) {
-      await this.field(op, register, 'parameter-1', byte, false, true, where)
+      await this.field(op, register, 'parameter-1', byte, true, where)
       return
     }
     if (index === 3) {
@@ -253,10 +242,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       const at = join(this.halfAt!, where)
       this.half = undefined
       this.halfAt = undefined
-      await this.field(op, register, 'parameter-2', value, false, true, at)
+      await this.field(op, register, 'parameter-2', value, true, at)
       return
     }
-    await this.field(op, register, 'command-data', byte, false, true, where)
+    await this.field(op, register, 'command-data', byte, true, where)
   }
   advance(_register: u8, _ack: bool): void {}
   override async transaction(tx: Transaction<BusItem>): Promise<void> {
@@ -315,7 +304,6 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
                       ? 'command-flag'
                       : 'unknown-word-address',
               item.byte,
-              false,
               item.byte <= 3,
               where,
             )
@@ -373,7 +361,6 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -397,7 +384,6 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
         valid: '有效',
         reason: '原因',
       },

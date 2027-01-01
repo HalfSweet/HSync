@@ -265,8 +265,7 @@ export interface Needle {
 }
 
 function parseNumber(word: string): number | null {
-  const hex = /^0x([0-9a-f]+)$/i.exec(word)
-  if (hex?.[1]) return parseInt(hex[1], 16)
+  if (/^-?0x[0-9a-f]+$/i.test(word)) return parseInt(word, 16)
   if (/^-?\d+$/.test(word)) return parseInt(word, 10)
   if (/^-?\d*\.\d+$/.test(word)) return parseFloat(word)
   return null

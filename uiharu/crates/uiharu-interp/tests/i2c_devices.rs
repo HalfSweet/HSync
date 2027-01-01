@@ -132,12 +132,11 @@ fn decode(name: &str, config: &Value, b: &LogicBlock, gaps: &[TickRange]) -> Har
     );
     compiled
 }
-fn field(events: &[Value], name: &str, value: u32, negative: bool, valid: bool) {
+fn field(events: &[Value], name: &str, value: u32, valid: bool) {
     assert!(
         events.iter().any(|e| e["kind"] == "field"
             && e["field"] == name
             && e["value"] == value
-            && e["negative"] == negative
             && e["valid"] == valid),
         "{name}: {events:?}"
     );
@@ -166,17 +165,17 @@ fn rtc_bcd_modes_flags_ranges_and_pointer_wrap() {
     read(&mut w, 0x68, 0, &[0x6a]);
     write(&mut w, 0x68, &[0x3f, 0xab, 0x12]);
     let e = events(&decode("ds1307", &json!({}), &w.finish(), &[]));
-    field(&e, "second", 59, false, true);
-    field(&e, "clock-halted", 1, false, true);
-    field(&e, "hour-12", 11, false, true);
-    field(&e, "pm", 1, false, true);
-    field(&e, "weekday", 7, false, true);
-    field(&e, "day", 31, false, true);
-    field(&e, "month", 12, false, true);
-    field(&e, "year", 24, false, true);
-    field(&e, "second", 70, false, false);
-    field(&e, "ram", 0xab, false, true);
-    field(&e, "second", 12, false, true);
+    field(&e, "second", 59, true);
+    field(&e, "clock-halted", 1, true);
+    field(&e, "hour-12", 11, true);
+    field(&e, "pm", 1, true);
+    field(&e, "weekday", 7, true);
+    field(&e, "day", 31, true);
+    field(&e, "month", 12, true);
+    field(&e, "year", 24, true);
+    field(&e, "second", 70, false);
+    field(&e, "ram", 0xab, true);
+    field(&e, "second", 12, true);
     let mut w = wave();
     read(
         &mut w,
@@ -187,11 +186,11 @@ fn rtc_bcd_modes_flags_ranges_and_pointer_wrap() {
         ],
     );
     let e = events(&decode("rtc8564", &json!({}), &w.finish(), &[]));
-    field(&e, "voltage-low", 1, false, true);
-    field(&e, "hour", 23, false, true);
-    field(&e, "century", 1, false, true);
-    field(&e, "alarm-disabled", 1, false, true);
-    field(&e, "weekday", 6, false, true);
+    field(&e, "voltage-low", 1, true);
+    field(&e, "hour", 23, true);
+    field(&e, "century", 1, true);
+    field(&e, "alarm-disabled", 1, true);
+    field(&e, "weekday", 6, true);
 }
 #[test]
 fn lm75_positive_negative_thresholds_and_incomplete_word() {
@@ -204,17 +203,17 @@ fn lm75_positive_negative_thresholds_and_incomplete_word() {
     let e = events(&decode("lm75", &json!({}), &w.finish(), &[]));
     has(
         &e,
-        json!({"kind": "temperature", "field": "temperature", "value": 25000000, "negative": false}),
+        json!({"kind": "temperature", "field": "temperature", "value": 25000000}),
     );
     has(
         &e,
-        json!({"kind": "temperature", "field": "temperature", "value": 500000, "negative": true}),
+        json!({"kind": "temperature", "field": "temperature", "value": -500000}),
     );
     has(
         &e,
-        json!({"kind": "temperature", "field": "hysteresis", "value": 80000000, "negative": false}),
+        json!({"kind": "temperature", "field": "hysteresis", "value": 80000000}),
     );
-    field(&e, "configuration", 31, false, true);
+    field(&e, "configuration", 31, true);
     assert!(
         e.iter()
             .any(|e| e["kind"] == "end" && e["reason"] == "incomplete")
@@ -228,19 +227,19 @@ fn mlx90614_published_pec_vector_errors_and_negative_temperatures() {
     read(&mut w, 0x5a, 6, &[0, 0, 0]);
     read(&mut w, 0x5a, 7, &[0xd2, 0xba, 0x30]);
     let e = events(&decode("mlx90614", &json!({}), &w.finish(), &[]));
-    field(&e, "word", 0x3ad2, false, true);
-    field(&e, "pec", 0x30, false, true);
+    field(&e, "word", 0x3ad2, true);
+    field(&e, "pec", 0x30, true);
     has(
         &e,
-        json!({"kind": "temperature", "field": "object-1", "value": 2801, "negative": false, "valid": true}),
+        json!({"kind": "temperature", "field": "object-1", "value": 2801, "valid": true}),
     );
     has(
         &e,
-        json!({"kind": "temperature", "field": "ambient", "value": 27315, "negative": true, "valid": true}),
+        json!({"kind": "temperature", "field": "ambient", "value": -27315, "valid": true}),
     );
     has(
         &e,
-        json!({"kind": "temperature", "field": "object-1", "value": 2801, "negative": false, "valid": false}),
+        json!({"kind": "temperature", "field": "object-1", "value": 2801, "valid": false}),
     );
     assert!(e.iter().any(|e| e["field"] == "pec" && e["valid"] == false));
 }
@@ -251,11 +250,11 @@ fn adxl345_little_endian_axes_keep_sign_and_registers() {
     read(&mut w, 0x53, 0x32, &[0, 1, 0xff, 0xff, 0, 0x80]);
     write(&mut w, 0x53, &[0x31, 0x0b]);
     let e = events(&decode("adxl345", &json!({}), &w.finish(), &[]));
-    field(&e, "device-id", 0xe5, false, true);
-    field(&e, "x-raw", 256, false, true);
-    field(&e, "y-raw", 1, true, true);
-    field(&e, "z-raw", 32768, true, true);
-    field(&e, "data-format", 11, false, true);
+    field(&e, "device-id", 0xe5, true);
+    has(&e, json!({"kind": "axis", "axis": "x", "value": 256}));
+    has(&e, json!({"kind": "axis", "axis": "y", "value": -1}));
+    has(&e, json!({"kind": "axis", "axis": "z", "value": -32768}));
+    field(&e, "data-format", 11, true);
 }
 #[test]
 fn gpio_registers_pointerless_latch_banks_and_pair_toggle() {
@@ -267,26 +266,26 @@ fn gpio_registers_pointerless_latch_banks_and_pair_toggle() {
     w.stop();
     w.idle(8);
     let e = events(&decode("pca9571", &json!({}), &w.finish(), &[]));
-    field(&e, "output-mask", 0xa5, false, true);
-    field(&e, "output-mask", 0x3c, false, true);
+    field(&e, "output-mask", 0xa5, true);
+    field(&e, "output-mask", 0x3c, true);
     assert!(!e.iter().any(|e| e["kind"] == "pointer"));
     let mut w = wave();
     write(&mut w, 0x20, &[3, 0xf0, 0x0f]);
     read(&mut w, 0x20, 0, &[0xa5]);
     let e = events(&decode("tca6408a", &json!({}), &w.finish(), &[]));
-    field(&e, "input-direction-mask", 0xf0, false, true);
-    field(&e, "input-direction-mask", 0x0f, false, true);
-    field(&e, "input-mask", 0xa5, false, true);
+    field(&e, "input-direction-mask", 0xf0, true);
+    field(&e, "input-direction-mask", 0x0f, true);
+    field(&e, "input-mask", 0xa5, true);
     let mut w = wave();
     write(&mut w, 0x20, &[0x0a, 0x20]);
     read(&mut w, 0x20, 0x12, &[0xa5, 0x3c, 0x55]);
     write(&mut w, 0x20, &[0x0a, 0x80]);
     write(&mut w, 0x20, &[0x19, 0xc3]);
     let e = events(&decode("mcp230xx", &json!({}), &w.finish(), &[]));
-    field(&e, "gpio-mask", 0xa5, false, true);
-    field(&e, "gpio-mask", 0x3c, false, true);
-    field(&e, "gpio-mask", 0x55, false, true);
-    field(&e, "gpio-mask", 0xc3, false, true);
+    field(&e, "gpio-mask", 0xa5, true);
+    field(&e, "gpio-mask", 0x3c, true);
+    field(&e, "gpio-mask", 0x55, true);
+    field(&e, "gpio-mask", 0xc3, true);
     assert!(e.iter().any(|e| e["field"] == "port" && e["value"] == 1));
     let mut w = wave();
     write(&mut w, 0x20, &[5, 0x20]);
@@ -297,8 +296,8 @@ fn gpio_registers_pointerless_latch_banks_and_pair_toggle() {
         &w.finish(),
         &[],
     ));
-    field(&e, "gpio-mask", 0x11, false, true);
-    field(&e, "gpio-mask", 0x22, false, true);
+    field(&e, "gpio-mask", 0x11, true);
+    field(&e, "gpio-mask", 0x22, true);
 }
 #[test]
 fn wrong_targets_nacks_unknown_pointers_and_partial_frames_do_not_invent_values() {
@@ -406,11 +405,11 @@ fn lm75_all_resolution_profiles() {
         ));
         has(
             &e,
-            json!({"kind": "temperature", "value": 1_000_000u32 >> (resolution - 8), "negative": false}),
+            json!({"kind": "temperature", "value": 1_000_000i32 >> (resolution - 8)}),
         );
         has(
             &e,
-            json!({"kind": "temperature", "value": 1_000_000u32 >> (resolution - 8), "negative": true}),
+            json!({"kind": "temperature", "value": -(1_000_000i32 >> (resolution - 8))}),
         );
     }
 }
@@ -427,10 +426,10 @@ fn edid_checksum_identity_and_split_multibyte_recovery() {
     let mut w = wave();
     read(&mut w, 0x50, 0, &block);
     let e = events(&decode("edid", &json!({}), &w.finish(), &[]));
-    field(&e, "manufacturer-code", 0x4c2d, false, true);
-    field(&e, "product-code", 0x1234, false, true);
-    field(&e, "serial-number", 0xf2345678, false, true);
-    field(&e, "checksum", 0, false, true);
+    field(&e, "manufacturer-code", 0x4c2d, true);
+    field(&e, "product-code", 0x1234, true);
+    field(&e, "serial-number", 0xf2345678, true);
+    field(&e, "checksum", 0, true);
     // Every split within a multi-byte identity or timing field must discard its pending provenance.
     for split in [9, 11, 13, 14, 15, 55, 57, 58, 60, 61] {
         let mut w = wave();
@@ -458,7 +457,7 @@ fn ltc_model_widths_and_incomplete_command() {
             &w.finish(),
             &[],
         ));
-        field(&e, "dac-code", code, false, true);
+        field(&e, "dac-code", code, true);
         // The default reference is 1.5 V, in microvolts.
         let output = u64::from(code) * 1_500_000
             / if model == "ltc2607" {
@@ -472,7 +471,7 @@ fn ltc_model_widths_and_incomplete_command() {
             &e,
             json!({"kind": "output", "value": output, "valid": true}),
         );
-        field(&e, "channel", 1, false, true);
+        field(&e, "channel", 1, true);
         assert!(e.iter().any(|v| v["reason"] == "incomplete"));
     }
 }
@@ -498,10 +497,10 @@ fn nunchuk_raw_report_and_legacy_transform() {
             &w.finish(),
             &[],
         ));
-        field(&e, "stick-x", 128, false, true);
-        field(&e, "accel-x", 514, false, true);
-        field(&e, "accel-y", 257, false, true);
-        field(&e, "accel-z", 131, false, true);
+        field(&e, "stick-x", 128, true);
+        field(&e, "accel-x", 514, true);
+        field(&e, "accel-y", 257, true);
+        field(&e, "accel-z", 131, true);
     }
 }
 #[test]
@@ -509,8 +508,8 @@ fn mxc_signed_axes_and_xfp_signed_diagnostics() {
     let mut w = wave();
     read(&mut w, 0x15, 0, &[0x80, 0x7f, 0xff, 0xff]);
     let e = events(&decode("mxc6225xu", &json!({}), &w.finish(), &[]));
-    field(&e, "x-raw", 128, true, true);
-    field(&e, "y-raw", 127, false, true);
+    has(&e, json!({"kind": "axis", "axis": "x", "value": -128}));
+    has(&e, json!({"kind": "axis", "axis": "y", "value": 127}));
     let mut w = wave();
     read(&mut w, 0x15, 3, &[0x25]);
     let e = events(&decode("mxc6225xu", &json!({}), &w.finish(), &[]));
@@ -530,7 +529,7 @@ fn mxc_signed_axes_and_xfp_signed_diagnostics() {
     let e = events(&decode("xfp", &json!({}), &w.finish(), &[]));
     has(
         &e,
-        json!({"kind": "temperature", "field": "module", "value": 50_000_000u64, "negative": true}),
+        json!({"kind": "temperature", "field": "module", "value": -50_000_000}),
     );
     has(
         &e,
@@ -538,7 +537,7 @@ fn mxc_signed_axes_and_xfp_signed_diagnostics() {
     );
     has(&e, json!({"kind": "power", "field": "tx", "value": 5000}));
     has(&e, json!({"kind": "power", "field": "rx", "value": 10}));
-    field(&e, "vendor-name-byte", 65, false, true);
+    field(&e, "vendor-name-byte", 65, true);
 }
 #[test]
 fn atsha_published_wake_crc_and_excess_bytes() {
@@ -558,7 +557,7 @@ fn atsha_published_wake_crc_and_excess_bytes() {
         w.idle(8);
         let e = events(&decode("atsha204a", &json!({}), &w.finish(), &[]));
         if tail.len() >= 4 {
-            field(&e, "crc", 0x4333, false, true);
+            field(&e, "crc", 0x4333, true);
         }
         assert!(
             e.iter().any(|v| v["kind"] == "end"
@@ -676,9 +675,9 @@ fn edid_standard_timings_and_streamed_monitor_name() {
         &e,
         json!({"kind": "frequency", "field": "standard-refresh", "value": 60, "valid": true}),
     );
-    field(&e, "monitor-name-byte", 65, false, true);
-    field(&e, "additional-color-point-byte", 2, false, true);
-    field(&e, "additional-standard-timing-byte", 3, false, true);
+    field(&e, "monitor-name-byte", 65, true);
+    field(&e, "additional-color-point-byte", 2, true);
+    field(&e, "additional-standard-timing-byte", 3, true);
 }
 
 #[test]
@@ -770,10 +769,10 @@ fn edid_chromaticity_established_full_dtd_and_range_limits() {
         &[0, 0, 0, 0xfd, 0x0f, 50, 75, 30, 83, 17, 1],
     );
     let e = events(&decode("edid", &json!({}), &w.finish(), &[]));
-    field(&e, "red-x-1024", 513, false, true);
-    field(&e, "red-y-1024", 258, false, true);
-    field(&e, "green-x-1024", 387, false, true);
-    field(&e, "white-y-1024", 579, false, true);
+    field(&e, "red-x-1024", 513, true);
+    field(&e, "red-y-1024", 258, true);
+    field(&e, "green-x-1024", 387, true);
+    field(&e, "white-y-1024", 579, true);
     assert_eq!(e.iter().filter(|v| v["kind"] == "timing").count(), 5);
     assert!(e.iter().any(|v| v["kind"] == "timing"
         && v["width"] == 1280
@@ -802,8 +801,8 @@ fn edid_chromaticity_established_full_dtd_and_range_limits() {
             json!({"kind": kind, "field": name, "value": value, "block": 0}),
         );
     }
-    field(&e, "sync-format", 3, false, true);
-    field(&e, "sync-flags", 3, false, true);
+    field(&e, "sync-format", 3, true);
+    field(&e, "sync-flags", 3, true);
 }
 
 fn cta_block() -> [u8; 128] {
@@ -851,9 +850,9 @@ fn eddc_segment_cta_streaming_descriptors_and_reset() {
         && v["rates"] == 7
         && v["detail"] == 7
         && v["valid"] == true));
-    field(&e, "cta-vendor-oui", 0xc03, false, true);
-    field(&e, "cta-speaker-mask", 1, false, true);
-    field(&e, "cta-extended-tag", 5, false, true);
+    field(&e, "cta-vendor-oui", 0xc03, true);
+    field(&e, "cta-speaker-mask", 1, true);
+    field(&e, "cta-extended-tag", 5, true);
     assert!(
         e.iter()
             .any(|v| v["kind"] == "byte" && v["absolute"] == 256)
@@ -954,7 +953,7 @@ fn xfp_thresholds_control_and_complete_page_one_named_profile() {
     let e = events(&decode("xfp", &json!({}), &w.finish(), &[]));
     has(
         &e,
-        json!({"kind": "temperature-threshold", "level": "high-alarm", "value": 50_000_000u64, "negative": true}),
+        json!({"kind": "temperature-threshold", "level": "high-alarm", "value": -50_000_000}),
     );
     has(
         &e,
@@ -1009,7 +1008,7 @@ fn xfp_thresholds_control_and_complete_page_one_named_profile() {
         ("clei-present", 1),
         ("rx-power-average", 1),
     ] {
-        field(&e, name, value, false, true)
+        field(&e, name, value, true)
     }
     assert!(
         e.iter()
@@ -1070,5 +1069,5 @@ fn xfp_split_threshold_wavelength_date_and_unknown_table_are_conservative() {
     read(&mut w, 0x50, 131, &[0xff]);
     let e = events(&decode("xfp", &json!({}), &w.finish(), &[]));
     assert!(!e.iter().any(|v| v["kind"] == "capability"));
-    field(&e, "unknown-table", 255, false, true);
+    field(&e, "unknown-table", 255, true);
 }

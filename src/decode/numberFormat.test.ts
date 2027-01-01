@@ -12,6 +12,8 @@ describe('number formats', () => {
     expect(formatNumber(65, 'ascii')).toBe('A')
     expect(formatNumber(10, 'ascii')).toBe('[0A]')
     expect(formatNumber(-1, 'hex')).toBe('-01')
+    expect(formatNumber(-40, 'bin')).toBe('-00101000')
+    expect(formatNumber(-65, 'ascii')).toBe('[-41]')
     expect(formatNumber(1.5, 'hex')).toBe('1.5')
   })
 

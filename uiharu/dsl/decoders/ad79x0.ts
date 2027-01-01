@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
 
 /** AD7910/AD7920 16-clock conversion frames, four leading zero bits and optional two trailing zeros; fixed-point voltage with explicit reference and early-CS power-down requests.
  * Public specification: https://www.analog.com/media/en/technical-documentation/data-sheets/ad7910_7920.pdf .

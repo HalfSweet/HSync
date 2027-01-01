@@ -34,7 +34,7 @@ pub use model::{
 pub use validate::{Diagnostic, validate};
 
 /// The version of the IR the compiler writes; a module says which one it is in. Version 2 adds
-/// the quantities of fields ([`Quantity`]).
+/// the quantities of fields ([`Quantity`]) and the signed integers.
 pub const IR_VERSION: u32 = 2;
 
 /// The oldest version still read: modules travel in saved captures, and outlive the

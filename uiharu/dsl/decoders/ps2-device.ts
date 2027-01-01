@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation; TypeScript aliases alone do not encode these semantics. */
+
 /** Original PS/2 Set 2 and standard three-byte mouse consumer. Wire facts:
  * Microchip AVR313/AN1235; Holtek HT82K629B keyboard command table;
  * Infineon PS2D software module datasheet. No keyboard layout is inferred. */
-import type { Measure, Provenance, Range, Tick, bool, u8, u16 } from 'uiharu'
-import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
+import type { Measure, Provenance, Range, Tick, bool, u8, i16 } from 'uiharu'
+import { StreamDecoder, defineStreamDecoder, eventSchema, over, i8 } from 'uiharu'
 import { ps2Events, type Ps2Event } from '../contracts/ps2'
 export type Mode =
   'keyboard-set1' | 'keyboard-set2' | 'keyboard-set3' | 'mouse' | 'mouse-wheel' | 'mouse-explorer'
@@ -25,19 +25,17 @@ export type Event =
   | {
       kind: 'mouse'
       buttons: u8
-      x: Measure<u16, 'count'>
-      xNegative: bool
-      y: Measure<u16, 'count'>
-      yNegative: bool
+      x: Measure<i16, 'count'>
+      y: Measure<i16, 'count'>
       xOverflow: bool
       yOverflow: bool
     }
-  | { kind: 'wheel'; buttons: u8; magnitude: Measure<u8, 'count'>; negative: bool }
+  | { kind: 'wheel'; buttons: u8; value: Measure<i8, 'count'> }
   | { kind: 'command'; value: u8; parameter: bool }
   | { kind: 'reply'; command: u8 | undefined; index: Measure<u8, 'count'>; value: u8 }
   | { kind: 'status'; value: u8 }
   | { kind: 'error'; reason: Reason }
-export const events = eventSchema<Event>('ps2-device.events', 1).roles({
+export const events = eventSchema<Event>('ps2-device.events', 2).roles({
   key: 'data',
   pause: 'data',
   'print-screen': 'data',
@@ -389,19 +387,16 @@ class Ps2Device extends StreamDecoder<Config, Ps2Event, Event> {
     }
     const yByte: u8 = this.config.mode === 'mouse' ? b : this.y
     const first = this.first
-    const xn = (this.header & 16) !== 0
-    const yn = (this.header & 32) !== 0
-    const x: u16 = xn ? 256 - (this.x as u16) : this.x
-    const y: u16 = yn ? 256 - (yByte as u16) : yByte
+    // The header holds the sign, the ninth bit, of both movements.
+    const x: i16 = (this.header & 16) !== 0 ? this.x - 256 : this.x
+    const y: i16 = (this.header & 32) !== 0 ? yByte - 256 : yByte
     if (first !== undefined)
       await this.out.emit(
         {
           kind: 'mouse',
           buttons: this.header & 7,
           x,
-          xNegative: xn && x !== 0,
           y,
-          yNegative: yn && y !== 0,
           xOverflow: (this.header & 64) !== 0,
           yOverflow: (this.header & 128) !== 0,
         },
@@ -409,18 +404,13 @@ class Ps2Device extends StreamDecoder<Config, Ps2Event, Event> {
       )
     if (this.config.mode !== 'mouse') {
       const explorer = this.config.mode === 'mouse-explorer'
-      const wheel: u8 = explorer ? b & 15 : b
-      const negative = explorer ? (wheel & 8) !== 0 : (wheel & 128) !== 0
-      const modulus: u16 = explorer ? 16 : 256
-      const magnitude: u8 = negative ? ((modulus - wheel) as u8) : wheel
       if (explorer && (b & 0xc0) !== 0) await this.fail('bad-sequence', at)
       else
         await this.out.emit(
           {
             kind: 'wheel',
             buttons: (this.header & 7) | (explorer ? (b & 0x30) >> 1 : 0),
-            magnitude,
-            negative,
+            value: explorer ? i8(b << 4) >> 4 : i8(b),
           },
           at,
         )
@@ -511,16 +501,12 @@ export const ps2Device = defineStreamDecoder({
         error: 'Protocol error',
       },
       eventFields: {
-        magnitude: 'Wheel magnitude',
-        negative: 'Negative wheel',
         code: 'Scan code',
         extended: 'Extended',
         released: 'Released',
         buttons: 'Button mask',
-        x: 'X magnitude',
-        xNegative: 'Negative X',
-        y: 'Y magnitude',
-        yNegative: 'Negative Y',
+        x: 'X movement',
+        y: 'Y movement',
         xOverflow: 'X overflow',
         yOverflow: 'Y overflow',
         value: 'Value',
@@ -556,16 +542,12 @@ export const ps2Device = defineStreamDecoder({
         error: '协议错误',
       },
       eventFields: {
-        magnitude: '滚轮绝对值',
-        negative: '滚轮负方向',
         code: '扫描码',
         extended: '扩展码',
         released: '释放',
         buttons: '按键掩码',
-        x: 'X绝对值',
-        xNegative: 'X负方向',
-        y: 'Y绝对值',
-        yNegative: 'Y负方向',
+        x: 'X位移',
+        y: 'Y位移',
         xOverflow: 'X溢出',
         yOverflow: 'Y溢出',
         value: '数值',

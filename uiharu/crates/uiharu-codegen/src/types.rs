@@ -16,6 +16,7 @@ pub fn rust_ty(ty: &MirTy, lower: Option<&str>) -> String {
         MirTy::Bool => "bool".into(),
         MirTy::Int(w) => w.name().into(),
         MirTy::IntLit => "u64".into(),
+        MirTy::NegLit => "i64".into(),
         MirTy::Text => "String".into(),
         MirTy::Mask => "ChannelMask".into(),
         MirTy::Levels => "Levels".into(),

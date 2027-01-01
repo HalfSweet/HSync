@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation; TypeScript aliases alone do not encode these semantics. */
 
 /** MIPS32 EJTAG registers, independently from MIPS MD00249 02.03 §§8.4–8.5
  * https://hades.mech.northwestern.edu/images/c/c1/M4K_Software_Manual.pdf

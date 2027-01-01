@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Explicit integer casts retain SFDP field widths in the IR. */
 
 /** Phase-aware SDR flash from Winbond W25Q128JV rev F §§8.2.6–8.2.11,
  * figures18/20/22/24: https://www.winbond.com/resource-files/w25q128jv%20revf%2003272018%20plus.pdf .

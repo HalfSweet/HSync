@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
+/* eslint-disable @typescript-eslint/no-empty-object-type -- DSL integer widths and empty configuration records carry IR meaning. */
 /** HopeRF RFM12B command/status words, command table page14:
  * https://www.hoperf.com/uploads/RFM12BDatasheet_1695367948.pdf .
  * Raw 16-bit control and simultaneous status; no over-the-air packet inference. */

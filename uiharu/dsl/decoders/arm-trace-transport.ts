@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation; TypeScript aliases alone do not encode these semantics. */
 
 /** CoreSight formatter: Arm IHI0029D D4, fixed sixteen-byte frames.
  * https://documentation-service.arm.com/static/5f9009d5f86e16515cdc0417?token=

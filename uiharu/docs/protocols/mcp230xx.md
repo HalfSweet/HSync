@@ -8,15 +8,15 @@ from the [manufacturer datasheet](https://ww1.microchip.com/downloads/en/DeviceD
 
 `address` is a seven-bit target address, default `0x20`. Ten-bit addresses and
 other targets are ignored. Input is `i2c.events` version 1; output is
-`mcp230xx.events` version 1 with output property `address`.
+`mcp230xx.events` version 2 with output property `address`.
 
-| Kind      | Meaning                                                                                 |
-| --------- | --------------------------------------------------------------------------------------- |
-| `begin`   | One addressed segment: `op`, lower `tx`, `read` direction, address `ack`                |
-| `pointer` | Attempted register/command pointer and its ACK; absent on pointerless devices           |
-| `byte`    | Immediate raw byte, optional known `register`, `read`, `ack`                            |
-| `field`   | Decoded numeric field: `register`, enum `field`, magnitude `value`, `negative`, `valid` |
-| `end`     | Segment result: complete, incomplete, aborted or nack                                   |
+| Kind      | Meaning                                                                       |
+| --------- | ----------------------------------------------------------------------------- |
+| `begin`   | One addressed segment: `op`, lower `tx`, `read` direction, address `ack`      |
+| `pointer` | Attempted register/command pointer and its ACK; absent on pointerless devices |
+| `byte`    | Immediate raw byte, optional known `register`, `read`, `ack`                  |
+| `field`   | Decoded numeric field: `register`, enum `field`, `value`, `valid`             |
+| `end`     | Segment result: complete, incomplete, aborted or nack                         |
 
 A read-ending NACK is normal and its final byte is retained. An unacknowledged
 write does not change interpreted device state and invalidates the pointer.

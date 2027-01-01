@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- Empty DSL records and explicit integer-width casts carry IR meaning. */
+/* eslint-disable @typescript-eslint/no-empty-object-type -- Empty DSL records and explicit integer-width casts carry IR meaning. */
 /** Original bounded consumer of the canonical native network contract. */
-import type { HexU64, Measure, Provenance, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
-import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
+import type { HexU64, Measure, Provenance, Range, Tick, bool, u8, u16, u64, i32 } from 'uiharu'
+import { StreamDecoder, defineStreamDecoder, eventSchema, over, i16 } from 'uiharu'
 import { onewireEvents, type OneWireEvent } from '../contracts/onewire'
 function crc8(crc: u8, byte: u8): u8 {
   let value: u8 = crc ^ byte
@@ -32,8 +32,7 @@ export type Event =
   | {
       kind: 'temperature'
       raw: u16
-      microCelsius: Measure<u32, '°C', -6>
-      negative: bool
+      microCelsius: Measure<i32, '°C', -6>
       resolution: Measure<u8, 'count'>
       crcOk: bool
     }
@@ -42,7 +41,7 @@ export type Event =
   | { kind: 'status'; value: u8; count: Measure<u8, 'count'> }
   | { kind: 'check'; check: Check; ok: bool; value: u8 }
   | { kind: 'error'; reason: Reason }
-export const events = eventSchema<Event>('ds28ea00.events', 1).roles({
+export const events = eventSchema<Event>('ds28ea00.events', 2).roles({
   rom: { role: 'address', errorWhen: { crcOk: false } },
   command: 'command',
   data: 'data',
@@ -182,8 +181,7 @@ class Ds28ea00 extends StreamDecoder<Config, OneWireEvent, Event> {
           {
             kind: 'temperature',
             raw,
-            microCelsius: ((raw & 0x8000) !== 0 ? 65536 - (raw as u32) : raw) * 62500,
-            negative: (raw & 0x8000) !== 0,
+            microCelsius: i16(raw) * 62500,
             resolution: this.resolution,
             crcOk: this.crc === b,
           },
@@ -335,9 +333,8 @@ export const device = defineStreamDecoder({
         command: 'Command',
         index: 'Index',
         value: 'Value',
-        negative: 'Negative temperature',
         raw: 'Raw',
-        microCelsius: 'Temperature magnitude',
+        microCelsius: 'Temperature',
         resolution: 'Resolution',
         a: 'A',
         b: 'B',
@@ -388,7 +385,6 @@ export const device = defineStreamDecoder({
         check: '完整性校验',
         ok: '校验有效',
         reason: '错误原因',
-        negative: '负温度',
       },
     },
   },

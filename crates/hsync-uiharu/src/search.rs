@@ -27,8 +27,16 @@ enum Number {
 
 impl Number {
     fn parse(text: &str) -> Option<Self> {
-        if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-            return i128::from_str_radix(hex, 16).ok().map(Number::Integer);
+        let (magnitude, sign) = text.strip_prefix('-').map_or((text, 1), |rest| (rest, -1));
+        if let Some(hex) = magnitude
+            .strip_prefix("0x")
+            .or_else(|| magnitude.strip_prefix("0X"))
+        {
+            // `from_str_radix` takes a sign of its own: `0x-5` is no number.
+            return hex
+                .starts_with(|first: char| first.is_ascii_hexdigit())
+                .then(|| i128::from_str_radix(hex, 16).ok())?
+                .map(|integer| Number::Integer(sign * integer));
         }
         if let Ok(integer) = text.parse::<i128>() {
             return Some(Number::Integer(integer));
@@ -244,6 +252,12 @@ mod tests {
         assert!(needle("0x41").matches(FRAME));
         assert!(needle("65.0").matches(FRAME));
         assert!(!needle("66").matches(FRAME));
+        assert!(!needle("-65").matches(FRAME));
+        let reading = br#"{"kind":"temperature","value":-40}"#;
+        assert!(needle("-40").matches(reading));
+        assert!(needle("-0x28").matches(reading));
+        assert!(!needle("40").matches(reading));
+        assert!(!needle("0x-28").matches(reading));
         assert!(needle("3").matches(DATA));
         assert!(needle("8").matches(DATA));
     }

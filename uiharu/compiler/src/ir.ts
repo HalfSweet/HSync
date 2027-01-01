@@ -198,7 +198,7 @@ export type BinaryOp =
   | 'and'
   | 'or'
 
-export type UnaryOp = 'not' | 'bit-not'
+export type UnaryOp = 'not' | 'bit-not' | 'neg'
 
 export type Pattern =
   | { pattern: 'variant'; name: string; binds?: Record<string, string> }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * From TypeScript's types to the IR's: integer widths read from the brand of `u8` … `u64`,
+ * From TypeScript's types to the IR's: integer types read from the brand of `u8` … `i64`,
  * the DSL's own interfaces mapped to the runtime's types, declared records, enums and unions
  * by name; and the collection of a file's type declarations as IR type definitions.
  */
@@ -90,11 +90,13 @@ export class Types {
     return this.checker.getTypeAtLocation(node)
   }
 
-  /** The width of an integer type, from the brand of `u8` … `u64`. */
-  widthOf(type: ts.Type): 8 | 16 | 32 | 64 | undefined {
+  /** The name of an integer type, from the brand of `u8` … `i64`: the widths of the types it
+   * holds, signed ones below zero. A signed type is as wide as the widest signed one. */
+  integerOf(type: ts.Type): IntegerType | undefined {
     const parts = type.isIntersection() ? type.types : [type]
     if (!parts.some((part) => part.flags & ts.TypeFlags.Number)) return undefined
-    let width: 8 | 16 | 32 | 64 | undefined
+    let unsigned = 0
+    let signed = 0
     for (const part of parts) {
       if (!(part.flags & ts.TypeFlags.Object)) continue
       for (const property of part.getProperties()) {
@@ -102,13 +104,14 @@ export class Types {
         const brand = this.checker.getTypeOfSymbol(property)
         for (const literal of brand.isUnion() ? brand.types : [brand]) {
           if (literal.isNumberLiteral()) {
-            const value = literal.value as 8 | 16 | 32 | 64
-            if (width === undefined || value > width) width = value
+            unsigned = Math.max(unsigned, literal.value)
+            signed = Math.max(signed, -literal.value)
           }
         }
       }
     }
-    return width
+    if (signed) return `i${signed}` as IntegerType
+    return unsigned ? (`u${unsigned}` as IntegerType) : undefined
   }
 
   /** Whether the type is `Channel`. */
@@ -206,7 +209,7 @@ export class Types {
       if (part.aliasTypeArguments) return part.aliasTypeArguments.some(contains)
       return false
     }
-    if (contains(type) && !(field && this.isHex(type) && this.widthOf(type) === 64)) {
+    if (contains(type) && !(field && this.isHex(type) && this.integerOf(type) === 'u64')) {
       throw new CompileError(at, 'HexU64 is only supported as the direct type of a u64 field')
     }
   }
@@ -272,7 +275,7 @@ export class Types {
   /** A quantity belongs to a direct integer field, optional or not, never to a nested type. */
   checkMeasure(type: ts.Type, at: ts.Node, field: boolean): void {
     const bare = this.checker.getNonNullableType(type)
-    if (field && this.quantityProperty(bare) && this.widthOf(bare) !== undefined) {
+    if (field && this.quantityProperty(bare) && this.integerOf(bare) !== undefined) {
       if (this.isHex(bare) || this.isChannel(bare)) {
         throw new CompileError(at, 'a Channel or a HexU64 has no Measure')
       }
@@ -330,8 +333,8 @@ export class Types {
     if (bare.isUnion() && bare.types.every((t) => t.flags & ts.TypeFlags.BooleanLiteral)) {
       return 'bool'
     }
-    const width = this.widthOf(bare)
-    if (width !== undefined) return `u${width}`
+    const integer = this.integerOf(bare)
+    if (integer !== undefined) return integer
     const enumName = this.enumOf(bare)
     if (enumName !== undefined) return enumName
     const external = this.externalEnumOf(bare)
@@ -621,6 +624,48 @@ function isNumericType(node: ts.TypeNode): node is ts.LiteralTypeNode {
 
 function numericTypeValue(node: ts.TypeNode): number {
   return integerLiteral((node as ts.LiteralTypeNode).literal as ts.NumericLiteral)
+}
+
+/** The integer types, by the name they have in the DSL and the IR. */
+export const INTEGER_TYPES = ['u8', 'u16', 'u32', 'u64', 'i8', 'i16', 'i32', 'i64'] as const
+export type IntegerType = (typeof INTEGER_TYPES)[number]
+
+export function isIntegerType(type: unknown): type is IntegerType {
+  return INTEGER_TYPES.some((name) => name === type)
+}
+
+/** The low bits of `value` as `type` holds them: in two's complement when it is signed. */
+export function wrapInteger(value: bigint, type: IntegerType): bigint {
+  const bits = Number(type.slice(1))
+  return type.startsWith('i') ? BigInt.asIntN(bits, value) : BigInt.asUintN(bits, value)
+}
+
+/** An integer as the IR writes it: a JSON number, or the hexadecimal text of its 64 bits when
+ * a JSON number would lose some of them. */
+export function irInteger(value: bigint): number | string {
+  const number = Number(value)
+  return Number.isSafeInteger(number) ? number : `0x${BigInt.asUintN(64, value).toString(16)}`
+}
+
+/** The value of an integer literal, `bigint` or not, with a minus before it or not. */
+export function integerValue(node: ts.Expression): bigint | undefined {
+  if (ts.isParenthesizedExpression(node)) return integerValue(node.expression)
+  if (ts.isNumericLiteral(node)) return BigInt(integerLiteral(node))
+  if (ts.isBigIntLiteral(node)) return bigIntLiteral(node)
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) {
+    const value = isMinus(node.operand) ? undefined : integerValue(node.operand)
+    if (value !== undefined && value > 1n << 63n) {
+      throw new CompileError(node, 'a negative literal is at least -0x8000000000000000')
+    }
+    return value === undefined ? undefined : -value
+  }
+  return undefined
+}
+
+function isMinus(node: ts.Expression): boolean {
+  return ts.isParenthesizedExpression(node)
+    ? isMinus(node.expression)
+    : ts.isPrefixUnaryExpression(node)
 }
 
 /** JSON-backed IR numbers must retain every bit of the source literal. */

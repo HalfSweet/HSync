@@ -15,8 +15,9 @@ import type {
   u32,
   u64,
   u8,
+  i32,
 } from 'uiharu'
-import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
+import { BusDecoder, defineBusDecoder, eventSchema, join, i16 } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
 type BusItem = ItemOf<typeof i2cEvents>
@@ -40,7 +41,6 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
     }
   | {
@@ -48,8 +48,7 @@ export type DeviceEvent =
       op: Measure<u64, 'id'>
       register: u8
       field: Temperature
-      value: Measure<u32, '°C', -6>
-      negative: bool
+      value: Measure<i32, '°C', -6>
     }
   | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
 export const deviceEvents = eventSchema<DeviceEvent>('lm75.events', 2).roles({
@@ -106,19 +105,18 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, _read: bool, where: Provenance): Promise<void> {
     if (register === 1) {
-      await this.field(op, register, 'configuration', byte, false, true, where)
+      await this.field(op, register, 'configuration', byte, true, where)
       return
     }
     if (register > 3) {
-      await this.field(op, register, 'unknown', byte, false, true, where)
+      await this.field(op, register, 'unknown', byte, true, where)
       return
     }
     if (this.half === undefined) {
@@ -131,17 +129,12 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     this.half = undefined
     this.halfAt = undefined
     const raw: u16 = (upper << 8) | byte
-    const negative = (raw & 0x8000) !== 0
-    const sample: u16 = raw >> (16 - this.config.resolution)
-    const counts: u32 = negative ? (1 << this.config.resolution) - sample : sample
-    const magnitude: u32 = (counts * 1000000) / (1 << (this.config.resolution - 8))
+    const counts = i16(raw) >> (16 - this.config.resolution)
+    const value: i32 = (counts * 1000000) / (1 << (this.config.resolution - 8))
     let field: Temperature = 'temperature'
     if (register === 2) field = 'hysteresis'
     if (register === 3) field = 'overtemperature'
-    await this.out.emit(
-      { kind: 'temperature', op, register, field, value: magnitude, negative },
-      at,
-    )
+    await this.out.emit({ kind: 'temperature', op, register, field, value }, at)
   }
   advance(_register: u8, _ack: bool): void {}
   override async transaction(tx: Transaction<BusItem>): Promise<void> {
@@ -233,7 +226,6 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -258,7 +250,6 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
         valid: '有效',
         reason: '原因',
       },

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
+
 /** Explicit ADE7753/ADE7758 models with their distinct addresses, register lengths and signed codes; byte-stream commands may run without CS.
  * Public manufacturer specification: https://www.analog.com/media/en/technical-documentation/data-sheets/ade7753.pdf .
  * Each transfer is bounded state and streaming data. Partial CS frames are skipped;
  * missing required data closes incomplete/aborted rather than inventing bytes. */
 import type { Measure, bool, Provenance, Tick, Range, u8, u16, u32, u64 } from 'uiharu'
-import { StreamDecoder, at, defineStreamDecoder, eventSchema, join, oneOf } from 'uiharu'
+import { StreamDecoder, at, defineStreamDecoder, eventSchema, join, oneOf, i32 } from 'uiharu'
 import { spiEvents, type SpiEvent } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'unsupported'
 export type Model = 'ade7753' | 'ade7758'
@@ -150,8 +150,7 @@ export type Event =
       read: bool
       bits: Measure<u8, 'count'>
       raw: u32
-      negative: bool
-      magnitude: Measure<u32, 'count'>
+      value: Measure<i32, 'count'>
     }
   | {
       kind: 'mode'
@@ -182,7 +181,7 @@ export type Event =
       reset: bool
     }
   | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
-export const events = eventSchema<Event>('ade77xx.events', 1).roles({
+export const events = eventSchema<Event>('ade77xx.events', 2).roles({
   begin: 'framing',
   command: 'command',
   data: 'data',
@@ -493,7 +492,7 @@ class Device extends StreamDecoder<Config, SpiEvent, Event> {
         address === 17 ||
         address === 18 ||
         (address >= 36 && address <= 65)
-    const negative = signed && (raw & (1 << (bits - 1))) !== 0
+    const unused = 32 - bits
     await this.out.emit(
       {
         kind: 'register',
@@ -502,8 +501,7 @@ class Device extends StreamDecoder<Config, SpiEvent, Event> {
         read: read,
         bits,
         raw,
-        negative,
-        magnitude: negative ? (1 << bits) - raw : raw,
+        value: signed ? i32(raw << unused) >> unused : i32(raw),
       },
       where,
     )
@@ -677,8 +675,6 @@ export const device = defineStreamDecoder({
         register: 'Register',
         bits: 'Bits',
         raw: 'Raw',
-        negative: 'Negative',
-        magnitude: 'Magnitude',
         highPassDisabled: 'High Pass Disabled',
         lowPassDisabled: 'Low Pass Disabled',
         cfDisabled: 'Cf Disabled',
@@ -726,8 +722,6 @@ export const device = defineStreamDecoder({
         register: '寄存器',
         bits: '位数',
         raw: '原始值',
-        negative: '负数',
-        magnitude: '绝对值',
         highPassDisabled: '高通滤波禁用',
         lowPassDisabled: '低通滤波禁用',
         cfDisabled: 'CF输出禁用',

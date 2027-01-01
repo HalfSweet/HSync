@@ -4,7 +4,7 @@
 
 The authoritative implementation is `dsl/decoders/adxl345-spi.ts`. Its schema, configuration defaults and localized labels are generated from that source.
 
-Multibyte register reads/writes, signed little-endian XYZ raw samples and named rate/power/range/interrupt/FIFO controls.
+Multibyte register reads/writes, signed little-endian XYZ samples and named rate/power/range/interrupt/FIFO controls.
 
 The remaining scope is: calibrated physical acceleration, orientation and interrupt timing.
 
@@ -14,6 +14,6 @@ Verification: Independent -1/+256/-32768 axes and queue/block/budget invariance.
 
 Events carry sample provenance. Gaps discard incomplete fields; complete previously emitted fields remain observations. Buffers are bounded and no whole transaction is retained. See the coverage ledger for input word widths, capture wiring and shared limitations.
 
-Registers 1Dh–39h include tap/activity/free-fall thresholds, signed offsets, tap duration/latency/window, inactivity/free-fall timing, axis control/status, rate, power, data format and FIFO fields. Since `adxl345-spi.events` version 2 each quantity has a kind of its own: `acceleration` (10⁻⁶ g, with `negative`: the axes, offsets and thresholds), `duration` (10⁻⁶ s: the tap, inactivity and free-fall times) and `data-rate` (10⁻³ Hz); `field` keeps raw samples, codes and flags. Thresholds use 62.5 mg/LSB; offsets use 15.6 mg/LSB.
+Registers 1Dh–39h include tap/activity/free-fall thresholds, signed offsets, tap duration/latency/window, inactivity/free-fall timing, axis control/status, rate, power, data format and FIFO fields. Since `adxl345-spi.events` version 2 each quantity has a kind of its own: `acceleration` (10⁻⁶ g, signed: the axes, offsets and thresholds), `duration` (10⁻⁶ s: the tap, inactivity and free-fall times) and `data-rate` (10⁻³ Hz); an `axis` event carries a sample as the signed count the device sends, and `field` keeps codes and flags. Thresholds use 62.5 mg/LSB; offsets use 15.6 mg/LSB.
 
-Axis accelerations require an observed DATA_FORMAT read/write. They account for full/fixed resolution, selected range and left/right justification, using the nominal 256 LSB/g full-resolution sensitivity (scaled for fixed resolution). The scalar magnitude and negative flag preserve signed values; integer conversion truncates fractional micro-g. Unknown initial format and gaps never invent a scale. These are nominal data-sheet conversions, not calibration measurements.
+Axis accelerations require an observed DATA_FORMAT read/write. They account for full/fixed resolution, selected range and left/right justification, using the nominal 256 LSB/g full-resolution sensitivity (scaled for fixed resolution). Integer conversion truncates fractional micro-g towards zero. Unknown initial format and gaps never invent a scale. These are nominal data-sheet conversions, not calibration measurements.

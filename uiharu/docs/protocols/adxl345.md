@@ -8,15 +8,16 @@ from the [manufacturer datasheet](https://www.analog.com/media/en/technical-docu
 
 `address` is a seven-bit target address, default `0x53`. Ten-bit addresses and
 other targets are ignored. Input is `i2c.events` version 1; output is
-`adxl345.events` version 1 with output property `address`.
+`adxl345.events` version 2 with output property `address`.
 
-| Kind      | Meaning                                                                                 |
-| --------- | --------------------------------------------------------------------------------------- |
-| `begin`   | One addressed segment: `op`, lower `tx`, `read` direction, address `ack`                |
-| `pointer` | Attempted register/command pointer and its ACK; absent on pointerless devices           |
-| `byte`    | Immediate raw byte, optional known `register`, `read`, `ack`                            |
-| `field`   | Decoded numeric field: `register`, enum `field`, magnitude `value`, `negative`, `valid` |
-| `end`     | Segment result: complete, incomplete, aborted or nack                                   |
+| Kind      | Meaning                                                                                            |
+| --------- | -------------------------------------------------------------------------------------------------- |
+| `begin`   | One addressed segment: `op`, lower `tx`, `read` direction, address `ack`                           |
+| `pointer` | Attempted register/command pointer and its ACK; absent on pointerless devices                      |
+| `byte`    | Immediate raw byte, optional known `register`, `read`, `ack`                                       |
+| `field`   | Decoded numeric field: `register`, enum `field`, `value`, `valid`                                  |
+| `axis`    | One acceleration sample: `register` of its low byte, `axis` (`x`, `y`, `z`) and the signed `value` |
+| `end`     | Segment result: complete, incomplete, aborted or nack                                              |
 
 A read-ending NACK is normal and its final byte is retained. An unacknowledged
 write does not change interpreted device state and invalidates the pointer.
@@ -26,7 +27,7 @@ drained. Gaps and truncation abort open segments and clear pointer knowledge.
 
 ## Device rules
 
-The pointer advances through sequential register bytes. Registers 0x32–0x37 pair little-endian axis bytes within one addressed segment. Fields x-raw/y-raw/z-raw contain the magnitude of the signed 16-bit wire value and a separate negative flag. DEVID, BW_RATE, POWER_CTL, INT_ENABLE, INT_MAP, INT_SOURCE, DATA_FORMAT and FIFO registers receive explicit names; other registers remain raw. Values are streamed one byte at a time; only one low axis byte is retained.
+The pointer advances through sequential register bytes. Registers 0x32–0x37 pair little-endian axis bytes within one addressed segment. Each pair is an `axis` event whose `value` is the signed 16-bit wire value, in counts. DEVID, BW_RATE, POWER_CTL, INT_ENABLE, INT_MAP, INT_SOURCE, DATA_FORMAT and FIFO registers receive explicit names; other registers remain raw. Values are streamed one byte at a time; only one low axis byte is retained.
 
 ## Streaming and limits
 

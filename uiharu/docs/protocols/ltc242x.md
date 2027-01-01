@@ -4,7 +4,7 @@
 
 The authoritative implementation is `dsl/decoders/ltc242x.ts`. Its schema, configuration defaults and localized labels are generated from that source.
 
-LTC2420/21/22 24-bit EOC/sign/extended-range/channel, signed µV magnitude and explicit reference.
+LTC2420/21/22 24-bit EOC/sign/extended-range/channel, signed µV and explicit reference. `microvolts` has its sign since `ltc242x.events` version 2.
 
 The remaining scope is: Other LTC24xx frame layouts and physical conversion timing.
 

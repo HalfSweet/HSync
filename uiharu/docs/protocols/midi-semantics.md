@@ -11,16 +11,16 @@ Association's [message summary](https://midi.org/summary-of-midi-1-0-messages),
 [manufacturer identifiers](https://midi.org/SysExIDtable). No reference decoder
 source is copied or adapted.
 
-`midi-semantics.events@1` provides these incremental observations:
+`midi-semantics.events@2` provides these incremental observations:
 
-| Event           | Fields and meaning                                                                                                                                                                                                                                        |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `note`          | Original message/channel/note, pitch class, scientific octave as magnitude plus sign, on/off/pressure action, velocity or pressure, and an optional standard GM percussion name on the configured channel. Note On with velocity zero is reported as off. |
-| `controller`    | Original controller number/value, optional assigned controller name, and whether the number selects the LSB half of a controller. Undefined and unassigned numbers keep a null name.                                                                      |
-| `pitch-bend`    | Exact 14-bit value, offset magnitude from the center 8192, and sign. No bend range or semitone tuning is assumed.                                                                                                                                         |
-| `song-position` | The exact 14-bit MIDI-beat count and its equivalent number of MIDI clocks (six clocks per beat).                                                                                                                                                          |
-| `quarter-frame` | Time-code piece number and four-bit value. No complete time code or absolute time is inferred from an incomplete set of pieces.                                                                                                                           |
-| `manufacturer`  | One- or three-byte SysEx identifier, extended-ID flag, and a recognized name where included in the bounded built-in table. Other identifiers retain their numeric value and a null name.                                                                  |
+| Event           | Fields and meaning                                                                                                                                                                                                                                                |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `note`          | Original message/channel/note, pitch class, scientific octave (note 60 is C4, note 0 is C-1), on/off/pressure action, velocity or pressure, and an optional standard GM percussion name on the configured channel. Note On with velocity zero is reported as off. |
+| `controller`    | Original controller number/value, optional assigned controller name, and whether the number selects the LSB half of a controller. Undefined and unassigned numbers keep a null name.                                                                              |
+| `pitch-bend`    | Exact 14-bit `value`, and `bend`, its signed distance from the center 8192. No bend range or semitone tuning is assumed.                                                                                                                                          |
+| `song-position` | The exact 14-bit MIDI-beat count and its equivalent number of MIDI clocks (six clocks per beat).                                                                                                                                                                  |
+| `quarter-frame` | Time-code piece number and four-bit value. No complete time code or absolute time is inferred from an incomplete set of pieces.                                                                                                                                   |
+| `manufacturer`  | One- or three-byte SysEx identifier, extended-ID flag, and a recognized name where included in the bounded built-in table. Other identifiers retain their numeric value and a null name.                                                                          |
 
 The manufacturer table names Sequential, Moog, Kawai, Roland, Korg, Yamaha,
 Casio, Akai, educational/noncommercial, the two universal namespaces and

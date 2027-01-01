@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Cast selects the unwrapped IR byte width. */
+
 /** Generic rising-edge clocked RGB triplets, distinct from APA102. Continuous
  * alignment starts at the first complete byte; a gap suspends alignment until
  * an observed clean CS assertion. CS-less captures therefore require a fresh

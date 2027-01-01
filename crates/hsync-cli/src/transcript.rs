@@ -750,10 +750,14 @@ fn format_compact_value(key: &str, value: &Value) -> String {
             if matches!(
                 key,
                 "address" | "byte" | "value" | "mosi" | "miso" | "id" | "code" | "command"
-            ) && n.as_u64().is_some() =>
+            ) && (n.is_u64() || n.is_i64()) =>
         {
-            let v = n.as_u64().unwrap_or(0);
-            format!("0x{v:02X}")
+            let sign = if n.is_u64() { "" } else { "-" };
+            let magnitude = n
+                .as_u64()
+                .or_else(|| n.as_i64().map(i64::unsigned_abs))
+                .unwrap_or(0);
+            format!("{sign}0x{magnitude:02X}")
         }
         Value::String(s) => s.clone(),
         other => other.to_string(),

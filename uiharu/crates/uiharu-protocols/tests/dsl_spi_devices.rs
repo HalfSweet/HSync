@@ -227,18 +227,9 @@ fn adxl345_little_endian_signed_axes_and_controls() {
             budget: 1
         }
     );
-    contains(
-        &events,
-        json!({"kind":"field","field":"x-raw","negative":true,"value":1}),
-    );
-    contains(
-        &events,
-        json!({"kind":"field","field":"y-raw","negative":false,"value":256}),
-    );
-    contains(
-        &events,
-        json!({"kind":"field","field":"z-raw","negative":true,"value":32768}),
-    );
+    contains(&events, json!({"kind":"axis","axis":"x","value":-1}));
+    contains(&events, json!({"kind":"axis","axis":"y","value":256}));
+    contains(&events, json!({"kind":"axis","axis":"z","value":-32768}));
     contains(
         &events,
         json!({"kind":"field","field":"full-resolution","value":1}),
@@ -273,7 +264,7 @@ fn ade7753_uses_register_width_and_signed_code() {
     );
     contains(
         &events,
-        json!({"kind":"register","register":"waveform","bits":24,"negative":true,"magnitude":2}),
+        json!({"kind":"register","register":"waveform","bits":24,"raw":0xfffffe,"value":-2}),
     );
     contains(
         &events,
@@ -394,11 +385,11 @@ fn ltc2422_identifies_channel_and_converts_signed_microvolts() {
     );
     contains(
         &events,
-        json!({"kind":"sample","channel":1,"microvolts":1250000,"negative":false,"valid":true}),
+        json!({"kind":"sample","channel":1,"microvolts":1250000,"valid":true}),
     );
     contains(
         &events,
-        json!({"kind":"sample","channel":0,"microvolts":625000,"negative":true,"valid":true}),
+        json!({"kind":"sample","channel":0,"microvolts":-625000,"valid":true}),
     );
 }
 #[test]
@@ -990,19 +981,19 @@ fn adxl345_threshold_timing_and_observed_format_scale_have_engineering_values() 
             budget: 1
         }
     );
-    for (field, value, negative) in [
-        ("tap-threshold", 125000, false),
-        ("offset-x", 15600, true),
-        ("activity-threshold", 375000, false),
-        ("inactivity-threshold", 437500, false),
-        ("freefall-threshold", 562500, false),
-        ("x", 1000000, false),
-        ("y", 1000000, true),
-        ("x", 2000000, false),
+    for (field, value) in [
+        ("tap-threshold", 125000),
+        ("offset-x", -15600),
+        ("activity-threshold", 375000),
+        ("inactivity-threshold", 437500),
+        ("freefall-threshold", 562500),
+        ("x", 1000000),
+        ("y", -1000000),
+        ("x", 2000000),
     ] {
         contains(
             &events,
-            json!({"kind":"acceleration","field":field,"value":value,"negative":negative}),
+            json!({"kind":"acceleration","field":field,"value":value}),
         );
     }
     for (field, value) in [

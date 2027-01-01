@@ -264,8 +264,7 @@ fn ds28ea00_scratchpad_negative_temperature_pio_chain_and_conditional_rom() {
     w.read_byte(0xaa);
     let events = decode("ds28ea00", json!({}), &w.finish());
     assert!(events.iter().any(|e| e["kind"] == "temperature"
-        && e["microCelsius"] == 10125000
-        && e["negative"] == true
+        && e["microCelsius"] == -10125000
         && e["crcOk"] == true));
     assert!(
         events
@@ -506,9 +505,9 @@ fn am230x_exact_five_bytes_engineering_values_sign_and_checksum() {
         Am230xConfig, Model,
         synth::{Am230xWaveform, with_checksum},
     };
-    for (model, raw, humidity, temperature, negative) in [
-        ("am2302", [2, 0x8c, 0x80, 0x7b], 65200, 12300, true),
-        ("dht11", [55, 0, 24, 0], 55000, 24000, false),
+    for (model, raw, humidity, temperature) in [
+        ("am2302", [2, 0x8c, 0x80, 0x7b], 65200, -12300),
+        ("dht11", [55, 0, 24, 0], 55000, 24000),
     ] {
         let cfg = Am230xConfig {
             data: 0,
@@ -542,7 +541,6 @@ fn am230x_exact_five_bytes_engineering_values_sign_and_checksum() {
         assert!(e.iter().any(|e| e["kind"] == "reading"
             && e["humidityMilliPercent"] == humidity
             && e["temperatureMilliCelsius"] == temperature
-            && e["negative"] == negative
             && e["valid"] == true));
         assert!(e.iter().any(|e| e["reason"] == "checksum"));
         if model == "dht11" {

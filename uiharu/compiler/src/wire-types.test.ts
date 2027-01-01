@@ -304,3 +304,115 @@ ${text}`
     expect(assigned("Measure<u32, 'A', -6>")).toBeGreaterThan(0)
   })
 })
+
+describe('signed integers', () => {
+  const contract = `
+import type { i16, i32, i64, i8, u16, u32, u64, u8 } from 'uiharu'
+import { eventSchema } from 'uiharu'
+export type Event = { kind: 'reading'; value: i16; exact: i64 | undefined }
+export const events = eventSchema<Event>('probe.events', 1).roles({ reading: 'data' })
+export interface Every { u8: u8; u16: u16; u32: u32; u64: u64; i8: i8; i16: i16; i32: i32; i64: i64 }
+`
+
+  test('have types of their own in the IR', () => {
+    const { module, diagnostics } = lower(contract)
+    expect(diagnostics).toEqual([])
+    const fields = (name: string) => {
+      const type = module?.types?.find((candidate) => candidate.name === name)
+      return type?.type === 'union'
+        ? type.variants[0]?.fields
+        : type?.type === 'record' && type.fields
+    }
+    expect(fields('Event')).toEqual([
+      { name: 'value', type: 'i16' },
+      { name: 'exact', type: { option: 'i64' } },
+    ])
+    const names = ['u8', 'u16', 'u32', 'u64', 'i8', 'i16', 'i32', 'i64']
+    expect(fields('Every')).toEqual(names.map((name) => ({ name, type: name })))
+  })
+
+  test('are assigned to the types that hold all their values, and to no other', () => {
+    const bits = (type: string) => Number(type.slice(1))
+    const holds = (to: string, from: string) =>
+      to[0] === from[0] ? bits(to) >= bits(from) : to.startsWith('i') && bits(to) > bits(from)
+    const names = ['u8', 'u16', 'u32', 'u64', 'i8', 'i16', 'i32', 'i64']
+    const pairs = names.flatMap((to) => names.map((from) => [to, from] as const))
+    const copies = pairs.map(
+      ([to, from]) => `export function ${to}_${from}(e: Every): void { e.${to} = e.${from} }`,
+    )
+    const refused = lower(`${contract}\n${copies.join('\n')}`).diagnostics.map(
+      (diagnostic) =>
+        /Type '(\w+)' is not assignable to type '(\w+)'/.exec(diagnostic.message) ?? [],
+    )
+    expect(refused.map(([, from, to]) => `${to} = ${from}`).sort()).toEqual(
+      pairs
+        .filter(([to, from]) => !holds(to, from))
+        .map(([to, from]) => `${to} = ${from}`)
+        .sort(),
+    )
+  })
+
+  const body = (source: string) => {
+    const { module, diagnostics } = lower(`${contract}\n${source}`)
+    expect(diagnostics).toEqual([])
+    return module?.functions?.[0]?.body
+  }
+
+  test('have a minus, in front of a literal or an expression', () => {
+    expect(body('export function f(x: i16): i16 { return -x }')).toEqual([
+      { stmt: 'return', value: { expr: 'unary', op: 'neg', value: { expr: 'local', name: 'x' } } },
+    ])
+    expect(body('export function f(): i16 { return -(40) }')).toEqual([
+      { stmt: 'return', value: { expr: 'lit', value: -40 } },
+    ])
+    expect(
+      body(
+        `export function f(x: i8): boolean { switch (x) { case -1: return true; default: return false } }`,
+      ),
+    ).toMatchObject([{ stmt: 'match', arms: [{ pattern: { values: [-1] } }, {}] }])
+  })
+
+  test('are written by every cast', () => {
+    const cast = (value: string, type: string) =>
+      body(
+        `import { ${type} as to } from 'uiharu'\nexport function f(): ${type} { return to(${value}) }`,
+      )
+    const lit = (value: number, to: string) => [
+      { stmt: 'return', value: { expr: 'cast', value: { expr: 'lit', value }, to } },
+    ]
+    expect(cast('0xff', 'i8')).toEqual(lit(-1, 'i8'))
+    expect(cast('-1', 'u8')).toEqual(lit(255, 'u8'))
+    expect(cast('-5n', 'i64')).toEqual(lit(-5, 'i64'))
+    expect(cast('0xffff_ffff_ffff_ffffn', 'i32')).toEqual(lit(-1, 'i32'))
+    expect(cast('0x8000_0000_0000_0000n', 'i64')).toEqual([
+      {
+        stmt: 'return',
+        value: { expr: 'cast', value: { expr: 'u64', value: '0x8000000000000000' }, to: 'i64' },
+      },
+    ])
+  })
+
+  test('are constants', () => {
+    const constants = (source: string) => {
+      const { module, diagnostics } = lower(`${contract}\n${source}`)
+      return module?.consts ?? diagnostics.map((diagnostic) => diagnostic.message)
+    }
+    expect(constants('export const OFFSET: i16 = -40')).toEqual([
+      { name: 'OFFSET', type: 'i16', value: -40 },
+    ])
+    expect(constants('export const WORD: i8 = 128')).toEqual(['128 does not fit an i8'])
+    expect(constants('export const WORD: u8 = -1')).toEqual(['-1 does not fit a u8'])
+  })
+
+  test.each([
+    ['a unary plus', 'export function f(x: i16): i16 { return +x }', 'no unary plus'],
+    [
+      'a literal below 64 bits',
+      'export function f(): i64 { return -9007199254740992 }',
+      'safe integer',
+    ],
+  ])('reject %s', (_name, source, message) => {
+    const { diagnostics } = lower(`${contract}\n${source}`)
+    expect(diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toContain(message)
+  })
+})

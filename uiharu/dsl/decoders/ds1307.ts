@@ -51,11 +51,10 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
     }
   | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('ds1307.events', 1).roles({
+export const deviceEvents = eventSchema<DeviceEvent>('ds1307.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
@@ -112,11 +111,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, _read: bool, where: Provenance): Promise<void> {
     let field: Field = 'second'
@@ -146,7 +144,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         }
         break
       case 3:
-        await this.field(op, register, 'weekday', byte & 7, false, byte >= 1 && byte <= 7, where)
+        await this.field(op, register, 'weekday', byte & 7, byte >= 1 && byte <= 7, where)
         return
       case 4:
         field = 'day'
@@ -164,17 +162,16 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         field = 'year'
         break
       case 7:
-        await this.field(op, register, 'control', byte, false, true, where)
+        await this.field(op, register, 'control', byte, true, where)
         return
       default:
-        await this.field(op, register, 'ram', byte, false, register < 64, where)
+        await this.field(op, register, 'ram', byte, register < 64, where)
         return
     }
-    await this.field(op, register, field, bcd(masked), false, bcdValid(masked, low, high), where)
-    if (register === 0)
-      await this.field(op, register, 'clock-halted', (byte >> 7) & 1, false, true, where)
+    await this.field(op, register, field, bcd(masked), bcdValid(masked, low, high), where)
+    if (register === 0) await this.field(op, register, 'clock-halted', (byte >> 7) & 1, true, where)
     if (register === 2 && (byte & 0x40) !== 0)
-      await this.field(op, register, 'pm', (byte >> 5) & 1, false, true, where)
+      await this.field(op, register, 'pm', (byte >> 5) & 1, true, where)
   }
   advance(register: u8, _ack: bool): void {
     this.pointer = (register + 1) & 63
@@ -267,7 +264,6 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -291,7 +287,6 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
         valid: '有效',
         reason: '原因',
       },

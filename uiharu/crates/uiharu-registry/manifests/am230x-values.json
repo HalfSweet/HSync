@@ -27,7 +27,6 @@
       "fields": [
         { "name": "humidityMilliPercent", "quantity": { "unit": "ratio", "exponent": -5 } },
         { "name": "temperatureMilliCelsius", "quantity": { "unit": "°C", "exponent": -3 } },
-        "negative",
         "valid"
       ]
     },
@@ -57,7 +56,6 @@
       "eventFields": {
         "humidityMilliPercent": "Humidity",
         "temperatureMilliCelsius": "Temperature",
-        "negative": "Negative temperature",
         "valid": "In range",
         "reason": "Error reason"
       }
@@ -81,7 +79,6 @@
       "eventFields": {
         "humidityMilliPercent": "湿度",
         "temperatureMilliCelsius": "温度",
-        "negative": "负温度",
         "valid": "范围有效",
         "reason": "错误原因"
       }

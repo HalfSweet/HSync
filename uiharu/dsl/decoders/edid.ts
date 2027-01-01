@@ -110,7 +110,6 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
       block: Measure<u16, 'count'> | undefined
     }
@@ -336,12 +335,11 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
     await this.out.emit(
-      { kind: 'field', op, register, field, value, negative, valid, block: this.block(register) },
+      { kind: 'field', op, register, field, value, valid, block: this.block(register) },
       where,
     )
   }
@@ -397,7 +395,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       if (this.covered === 128) {
         const at = join(this.checksumAt, where)
         this.checksumAt = undefined
-        await this.field(op, register, 'checksum', this.checksum, false, this.checksum === 0, at)
+        await this.field(op, register, 'checksum', this.checksum, this.checksum === 0, at)
       }
     } else {
       this.checksumAt = undefined
@@ -415,7 +413,6 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         register,
         'header-byte',
         byte,
-        false,
         byte === (register === 0 || register === 7 ? 0 : 255),
         where,
       )
@@ -436,7 +433,6 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         register - 1,
         register === 9 ? 'manufacturer-code' : 'product-code',
         value,
-        false,
         true,
         at,
       )
@@ -457,7 +453,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         this.half = undefined
         this.halfAt = undefined
         this.serialSeen = 0
-        await this.field(op, 12, 'serial-number', this.serial, false, true, at)
+        await this.field(op, 12, 'serial-number', this.serial, true, at)
       }
       return
     }
@@ -526,7 +522,6 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
           register,
           component,
           ((byte as u32) << 2) | ((packed >> (shift as u64)) & 3),
-          false,
           true,
           join(packedAt, where),
         )
@@ -544,7 +539,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     if (register >= 35 && register <= 37) {
       for (let bit = 0; bit < 8; bit += 1) {
         if ((byte & (128 >> (bit as u64))) === 0) continue
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- The DSL loop index must narrow explicitly to the bounded timing code.
+
         const code: u8 = (((register - 35) as u16) * 8 + (bit as u16)) as u8
         let width: u16 = 0
         let height: u16 = 0
@@ -609,7 +604,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       this.half = undefined
       this.halfAt = undefined
       if (first === 1 && byte === 1) {
-        await this.field(op, register - 1, 'standard-unused', 1, false, true, placed)
+        await this.field(op, register - 1, 'standard-unused', 1, true, placed)
         return
       }
       const horizontal: u32 = (first + 31) * 8
@@ -625,7 +620,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       await this.pixels(op, register - 1, 'standard-horizontal', horizontal, true, placed)
       await this.pixels(op, register - 1, 'standard-vertical', vertical, known, placed)
       await this.frequency(op, register - 1, 'standard-refresh', (byte & 63) + 60, true, placed)
-      await this.field(op, register - 1, 'standard-aspect-code', aspect, false, true, placed)
+      await this.field(op, register - 1, 'standard-aspect-code', aspect, true, placed)
       return
     }
     if (register >= 54 && register < 126) {
@@ -633,7 +628,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       return
     }
 
-    await this.field(op, register, field, byte, false, true, where)
+    await this.field(op, register, field, byte, true, where)
   }
   async extensionByte(op: u64, register: u8, byte: u8, where: Provenance): Promise<void> {
     const offset: u8 = register & 127
@@ -645,21 +640,13 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       this.dataAt = undefined
       this.detailed = false
       this.descriptorKnown = false
-      await this.field(op, register, 'extension-tag', byte, false, true, where)
+      await this.field(op, register, 'extension-tag', byte, true, where)
       return
     }
     if (this.extension !== 2) return
     if (offset === 1) {
       this.extensionRevision = byte
-      await this.field(
-        op,
-        register,
-        'extension-revision',
-        byte,
-        false,
-        byte >= 1 && byte <= 3,
-        where,
-      )
+      await this.field(op, register, 'extension-revision', byte, byte >= 1 && byte <= 3, where)
       return
     }
     if (offset === 2) {
@@ -669,14 +656,13 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         register,
         'cta-dtd-offset',
         byte,
-        false,
         byte === 0 || (byte >= 4 && byte <= 127),
         where,
       )
       return
     }
     if (offset === 3) {
-      await this.field(op, register, 'cta-flags', byte >> 4, false, true, where)
+      await this.field(op, register, 'cta-flags', byte >> 4, true, where)
       await this.count(op, register, 'cta-native-dtds', byte & 15, where)
       return
     }
@@ -754,12 +740,11 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
               register,
               tag === 3 ? 'cta-vendor-oui' : 'cta-speaker-mask',
               this.vendor,
-              false,
               true,
               placed,
             )
         } else if (tag === 7 && index === 0)
-          await this.field(op, register, 'cta-extended-tag', byte, false, true, placed)
+          await this.field(op, register, 'cta-extended-tag', byte, true, placed)
       }
       if (this.dataRemaining === 0) this.dataAt = undefined
       return
@@ -899,19 +884,18 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         return
       }
       if (index === 17) {
-        await this.field(op, register, 'interlaced', byte >> 7, false, true, where)
+        await this.field(op, register, 'interlaced', byte >> 7, true, where)
         const stereo: u8 = (byte >> 5) & 3
         await this.field(
           op,
           register,
           'stereo-code',
           stereo === 0 ? 0 : (stereo << 1) | (byte & 1),
-          false,
           true,
           where,
         )
-        await this.field(op, register, 'sync-format', (byte >> 3) & 3, false, true, where)
-        await this.field(op, register, 'sync-flags', (byte >> 1) & 3, false, true, where)
+        await this.field(op, register, 'sync-format', (byte >> 3) & 3, true, where)
+        await this.field(op, register, 'sync-flags', (byte >> 1) & 3, true, where)
         return
       }
     } else {
@@ -974,7 +958,6 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
             register,
             'range-timing-support',
             byte,
-            false,
             byte === 0 || byte === 1 || byte === 2 || byte === 4,
             where,
           )
@@ -997,7 +980,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       }
     }
 
-    await this.field(op, register, field, byte, false, true, where)
+    await this.field(op, register, field, byte, true, where)
   }
   advance(register: u8, _ack: bool): void {
     this.pointer = register === 255 ? 0 : register + 1
@@ -1182,7 +1165,6 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -1219,7 +1201,6 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
         valid: '有效',
         reason: '原因',
       },

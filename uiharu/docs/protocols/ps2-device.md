@@ -23,11 +23,12 @@ Set 1/3 profile stays suspended after reset until its set is selected.
 Shortened modifier-dependent Print Screen forms are outside these profiles.
 
 The mouse profile supports standard three-byte packets: three buttons, signed
-nine-bit X/Y movement and separate overflow flags. Magnitude plus a negative
-flag represents each delta, including -256. `mouse-wheel` retains the fourth signed eight-bit wheel byte;
+nine-bit X/Y movement and separate overflow flags. `x` and `y` are
+signed, down to -256. `mouse-wheel` retains the fourth signed eight-bit wheel byte;
 `mouse-explorer` interprets its signed four-bit wheel delta and buttons 4/5,
 rejecting nonzero reserved upper bits. A separate `wheel` event carries
-wheel magnitude/sign and the full button mask. These profiles are explicit;
+the signed wheel movement as its `value` and the full button mask. Movements have
+their sign since `ps2-device.events` version 2. These profiles are explicit;
 observed device IDs do not silently change the configured packet length. The first packet byte's bit 3
 is a synchronization heuristic; it cannot guarantee recovery at an arbitrary
 capture boundary. Packet data may equal ACK or BAT values, so those values are

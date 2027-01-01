@@ -61,8 +61,7 @@
         "read",
         { "name": "bits", "quantity": { "unit": "count" } },
         "raw",
-        "negative",
-        { "name": "magnitude", "quantity": { "unit": "count" } }
+        { "name": "value", "quantity": { "unit": "count" } }
       ]
     },
     {
@@ -143,8 +142,6 @@
         "register": "Register",
         "bits": "Bits",
         "raw": "Raw",
-        "negative": "Negative",
-        "magnitude": "Magnitude",
         "highPassDisabled": "High Pass Disabled",
         "lowPassDisabled": "Low Pass Disabled",
         "cfDisabled": "Cf Disabled",
@@ -200,8 +197,6 @@
         "register": "寄存器",
         "bits": "位数",
         "raw": "原始值",
-        "negative": "负数",
-        "magnitude": "绝对值",
         "highPassDisabled": "高通滤波禁用",
         "lowPassDisabled": "低通滤波禁用",
         "cfDisabled": "CF输出禁用",

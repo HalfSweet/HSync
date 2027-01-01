@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation. */
+
 /** ADIv5 SW-DP register observations and posted AP reads, Arm IHI0031A §§5,6,8.
  * ACK admits an AP request; it does not prove the later memory operation succeeded. */
 import type { Measure, bool, u8, u32, u64, Tick, Range, Provenance } from 'uiharu'

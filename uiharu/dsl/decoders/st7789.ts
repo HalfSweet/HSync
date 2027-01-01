@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
+
 /** Sitronix st7789 four-wire serial write interface; D/C distinguishes command and data.
  * Original manufacturer specification: https://www.waveshare.com/w/upload/a/ae/ST7789_Datasheet.pdf .
  * Raw parameters, CASET/RASET windows and RGB565/RGB666 pixel values after observed

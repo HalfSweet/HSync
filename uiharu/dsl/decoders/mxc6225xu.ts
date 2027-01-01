@@ -16,15 +16,13 @@ import type {
   u64,
   u8,
 } from 'uiharu'
-import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
+import { BusDecoder, defineBusDecoder, eventSchema, i8 } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
 type BusItem = ItemOf<typeof i2cEvents>
 export type OverlayEnd = 'complete' | 'incomplete' | 'aborted' | 'nack'
 export type Count = 'shake-count' | 'orientation-count'
 export type Field =
-  | 'x-raw'
-  | 'y-raw'
   | 'interrupt'
   | 'shake'
   | 'tilt'
@@ -33,6 +31,7 @@ export type Field =
   | 'power-down'
   | 'shake-mode'
   | 'unknown'
+export type Axis = 'x' | 'y'
 export type DeviceEvent =
   | { kind: 'begin'; op: Measure<u64, 'id'>; tx: Measure<u64, 'id'>; read: bool; ack: bool }
   | { kind: 'pointer'; op: Measure<u64, 'id'>; register: u8; ack: bool }
@@ -50,8 +49,14 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
+    }
+  | {
+      kind: 'axis'
+      op: Measure<u64, 'id'>
+      register: u8
+      axis: Axis
+      value: Measure<i8, 'count'>
     }
   | {
       kind: 'shake-threshold'
@@ -72,6 +77,7 @@ export const deviceEvents = eventSchema<DeviceEvent>('mxc6225xu.events', 2).role
   pointer: 'address',
   byte: 'data',
   field: { role: 'data', errorWhen: { valid: false } },
+  axis: 'data',
   'shake-threshold': 'data',
   count: 'data',
   end: 'framing',
@@ -120,53 +126,35 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, _read: bool, where: Provenance): Promise<void> {
     if (register === 0 || register === 1) {
-      const negative = (byte & 0x80) !== 0
-      await this.field(
-        op,
-        register,
-        register === 0 ? 'x-raw' : 'y-raw',
-        negative ? 256 - byte : byte,
-        negative,
-        true,
-        where,
-      )
+      const axis: Axis = register === 0 ? 'x' : 'y'
+      await this.out.emit({ kind: 'axis', op, register, axis, value: i8(byte) }, where)
       return
     }
     if (register === 2) {
-      await this.field(op, register, 'interrupt', (byte >> 7) & 1, false, true, where)
-      await this.field(
-        op,
-        register,
-        'shake',
-        (byte >> 5) & 3,
-        false,
-        ((byte >> 5) & 3) !== 3,
-        where,
-      )
-      await this.field(op, register, 'tilt', (byte >> 4) & 1, false, true, where)
+      await this.field(op, register, 'interrupt', (byte >> 7) & 1, true, where)
+      await this.field(op, register, 'shake', (byte >> 5) & 3, ((byte >> 5) & 3) !== 3, where)
+      await this.field(op, register, 'tilt', (byte >> 4) & 1, true, where)
       await this.field(
         op,
         register,
         'instant-orientation',
         (byte >> 2) & 3,
-        false,
         (byte & 0x10) === 0,
         where,
       )
-      await this.field(op, register, 'orientation', byte & 3, false, true, where)
+      await this.field(op, register, 'orientation', byte & 3, true, where)
       return
     }
     if (register === 3) {
-      await this.field(op, register, 'power-down', (byte >> 7) & 1, false, true, where)
-      await this.field(op, register, 'shake-mode', (byte >> 6) & 1, false, true, where)
+      await this.field(op, register, 'power-down', (byte >> 7) & 1, true, where)
+      await this.field(op, register, 'shake-mode', (byte >> 6) & 1, true, where)
       await this.out.emit(
         { kind: 'shake-threshold', op, register, value: (((byte >> 4) & 3) + 1) * 500 },
         where,
@@ -181,7 +169,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       )
       return
     }
-    await this.field(op, register, 'unknown', byte, false, true, where)
+    await this.field(op, register, 'unknown', byte, true, where)
   }
   advance(register: u8, _ack: bool): void {
     this.pointer = register === 255 ? 0 : register + 1
@@ -264,6 +252,7 @@ export const device = defineBusDecoder({
         pointer: 'Register pointer',
         byte: 'Register byte',
         field: 'Decoded field',
+        axis: 'Axis reading',
         'shake-threshold': 'Shake threshold',
         count: 'Detection count',
         end: 'End',
@@ -276,7 +265,7 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
+        axis: 'Axis',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -290,6 +279,7 @@ export const device = defineBusDecoder({
         pointer: '寄存器指针',
         byte: '寄存器字节',
         field: '解码字段',
+        axis: '轴读数',
         'shake-threshold': '摇动阈值',
         count: '检测次数',
         end: '结束',
@@ -302,7 +292,7 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
+        axis: '轴',
         valid: '有效',
         reason: '原因',
       },

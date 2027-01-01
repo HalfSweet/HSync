@@ -118,14 +118,13 @@ class Aud extends LogicDecoder<Config, Event> {
             kind: 'address',
             trace: this.trace,
             value: this.value,
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- The DSL IR requires an explicit u8 narrowing at this boundary.
+
             bits: (this.expected * 4) as u8,
           },
           placed,
         )
       } else
         await this.out.emit(
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- The DSL IR requires an explicit u8 narrowing at this boundary.
           { kind: 'address', trace: this.trace, value: undefined, bits: (this.expected * 4) as u8 },
           placed,
         )

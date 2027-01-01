@@ -422,7 +422,7 @@ impl<'a> Emitter<'a> {
                 .iter()
                 .map(|v| match v {
                     MirPatternValue::Bool(b) => b.to_string(),
-                    MirPatternValue::Int(n) => n.to_string(),
+                    MirPatternValue::Int { value, width } => width.number(*value).to_string(),
                     MirPatternValue::Enum {
                         enum_name,
                         variant_name,
@@ -468,9 +468,7 @@ impl<'a> Emitter<'a> {
     fn emit_expr(&self, expr: &MirExpr) -> Emitted {
         match &expr.kind {
             MirExprKind::LitBool(b) => Emitted::val(b.to_string()),
-            MirExprKind::LitInt { value, width } => {
-                Emitted::val(format!("{value}{}", width.name()))
-            }
+            MirExprKind::LitInt { value, width } => Emitted::val(int_literal(*value, *width)),
             MirExprKind::LitText(text) => {
                 Emitted::val(format!("String::from({})", plain_literal(text)))
             }
@@ -832,6 +830,17 @@ fn emit_field_access(of_ty: &MirTy, base_code: &str, field: &str) -> String {
         (MirTy::Provenance, "settled") => format!("{base_code}.{f}.0"),
         (MirTy::Range, "start" | "end") => format!("{base_code}.{f}.0"),
         _ => format!("{base_code}.{f}"),
+    }
+}
+
+/// A typed integer literal, in parentheses below zero so that a method can follow it.
+fn int_literal(value: u64, width: IntWidth) -> String {
+    let number = width.number(value);
+    let literal = format!("{number}{}", width.name());
+    if number < 0 {
+        format!("({literal})")
+    } else {
+        literal
     }
 }
 
