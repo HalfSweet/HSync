@@ -72,6 +72,7 @@ A decoder is a TypeScript module that imports from `uiharu` (`dsl/src/index.ts`)
 | `bool`                                         | `boolean`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `Tick`                                         | `u64`: a sample index on the source's clock. Ticks add and subtract like integers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `Channel`                                      | `u8`, a channel of the source; a configuration field of this type is offered as a channel by the interface                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `Measure<T, U, E>`                             | The integer type `T` with what it measures: the unit `U`, in steps of 10^`E` (0 when left out). A field annotation, described under [Quantities](#quantities)                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `'a' \| 'b'`                                   | An enum: a union of string literals, written as text in events and configurations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `interface R { … }`                            | A record: fields of these types. Records are values with one owner (a field of `this`, a local, a slot of an array). `const x = this.field` borrows the field when `x` is written through (`x.f = …`, or `x` passed to a function that writes through its parameter) and copies it otherwise; every other `const x = …` copies. In Rust every record is `Copy`                                                                                                                                                                                                                                                                       |
 | `{ kind: 'a'; … } \| { kind: 'b'; … }`         | A tagged union on `kind`: events, results, anything with cases. Fields are reached under `switch (x.kind)` or `if (x.kind === 'a')`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -136,6 +137,42 @@ punctuation or spellings that normalize to the same identifier never change the
 wire strings. Early `break` inside a `switch` leaves that switch, including when
 nested inside a loop; `continue` still targets the enclosing source loop.
 
+#### Quantities
+
+An integer in an event or a configuration is either a word — bits the bus carried, an opcode, an address — or a quantity: so many volts, so many ticks. `Measure<T, U, E>` says which quantity, on the field's type:
+
+```ts
+import type { Measure, u32, u64 } from 'uiharu'
+
+export type PwmEvent = {
+  kind: 'cycle'
+  periodTicks: Measure<u64, 'tick'>
+  activeTicks: Measure<u64, 'tick'>
+  /** `activeTicks / periodTicks`, in millionths. */
+  duty: Measure<u32, 'ratio', -6>
+}
+```
+
+The value is the integer × 10^`E` × the unit: a `duty` of 250 000 is 0.25, and 3 300 000 in a `Measure<u32, 'V', -6>` is 3.3 V. The scale is a power of ten so that every value is an exact decimal; a decoder whose device counts in other steps (1/16 °C, a fraction of a reference voltage) converts to a decimal one. `U` is one of these units:
+
+| Unit                     | Quantity                                                                                                                                  |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `s`, `Hz`, `V`, `A`, `W` | Time, frequency, voltage, current, power                                                                                                  |
+| `°C`                     | Temperature                                                                                                                               |
+| `ratio`                  | A share of a whole or a quotient of like quantities, which has no unit: a duty cycle, a relative humidity                                 |
+| `tick`                   | A length of time in ticks of the source's clock; a reader that knows the source's rate can turn it into seconds                           |
+| `count`                  | How many, how far along, or which one of several: a length, an offset, a channel's number, a year. The field's name and label say of what |
+| `id`                     | A number the decoder gives to what belongs together: a transaction, a frame                                                               |
+| `{ symbol: 'NTU' }`      | Any other unit, by the symbol it is written with                                                                                          |
+
+- A quantity names what a number is, never how it looks, as a role does for an event (§2.3). `%` is a way to write a ratio and `mV` a way to write volts, so neither is a unit: `E` carries the scale, and the interface picks the prefix, the percent sign and the digits.
+- A field without `Measure` is a word, which an interface shows in the number base its user picked. A reading whose scale the decoder does not know stays one: the raw temperature of an AM230x, whose coding depends on the model.
+- A field has one quantity. Where the unit would depend on another field — a register's `value` that is a temperature or a set of flags — the cases are different kinds of event (`lm75`'s `temperature` beside its `field`).
+- The annotation belongs to a direct field of a record or an event whose type is `u8` … `u64`, or one of them `| undefined`; anywhere else it is rejected. `E` is an integer literal from −18 to 18, and 0 for `tick`, `count` and `id`. A numeric enum takes none: its members are numbers by name, and a catalog lists such a field as a `count`. A symbol is 1 to 8 characters without spaces, and none of the units above.
+- Pick `E` so that the value is exact: the 1/256 °C of an XFP module is `Measure<u64, '°C', -8>`, 390625 to a step. Only a quotient that no power of ten holds is rounded, and its page says how.
+- It changes nothing at run time: the field stays a plain integer in Rust, in JSON, in a configuration and for the decoders that read the contract.
+- TypeScript reports a value of one quantity assigned to a field of another, in unit or in scale. Arithmetic yields a plain number, which fits any field, so a wrong conversion is not caught.
+
 ### 2.2 Code
 
 The subset is TypeScript without its dynamic parts: `let`/`const`, assignment and compound assignment, `if`/`else`, `switch` over an enum, a union's `kind` or integers (with `default`), `for (;;)`, `while`, `for (let i = a; i < b; i++)` and `for (let i = a; i <= b; i++)`, `for (const x of array)`, labelled `break`/`continue`, `return`, ternaries, `&&`/`||`/`!`, the arithmetic, bitwise and comparison operators, object literals of records and union variants, calls to the module's own functions and to the runtime's helpers, and `await` on the runtime's operations and the decoder's own `async` methods. Template strings make the messages of configuration checks.
@@ -176,7 +213,7 @@ the interpreter and catalog resolve the imported schema by both name and version
 Conflicting definitions of the same schema identity are rejected. Identical JSON
 shapes declared as unrelated Rust types are not an implicit adapter.
 
-Events carry bus data only, as the contract pages describe them; numbers take the narrowest width that fits, a line that is not connected or a value that could not be seen is `undefined`.
+Events carry bus data only, as the contract pages describe them; numbers take the narrowest width that fits, a line that is not connected or a value that could not be seen is `undefined`. A number that measures or counts says so with its type ([Quantities](#quantities)), not with its name or its label alone.
 
 ### 2.4 The decoder
 
@@ -193,7 +230,7 @@ class Pwm extends LogicDecoder<PwmConfig, PwmEvent> {
     for (;;) {
       const edge = await this.signal.nextChange(this.watch)
       …
-      await this.out.emit({ kind: 'cycle', periodTicks, activeTicks }, over(start, edge.tick, edge.tick))
+      await this.out.emit({ kind: 'cycle', periodTicks, activeTicks, duty }, over(start, edge.tick, edge.tick))
     }
   }
 }
@@ -284,11 +321,13 @@ The compiler lowers a DSL module to one JSON document per decoder, read by `uiha
 
 ```json
 {
-  "ir": 1, "name": "pwm",
-  "types":     [ { "name": "PwmEvent",  "type": "union",  "variants": [ { "name": "cycle", "fields": [ … ] } ] },
+  "ir": 2, "name": "pwm",
+  "types":     [ { "name": "PwmEvent",  "type": "union",  "variants": [ { "name": "cycle", "fields": [
+                   { "name": "periodTicks", "type": "u64", "quantity": { "unit": "tick" } }, …,
+                   { "name": "duty", "type": "u32", "quantity": { "unit": "ratio", "exponent": -6 } } ] } ] },
                  { "name": "Polarity",  "type": "enum",   "variants": ["active-high", "active-low"] },
                  { "name": "PwmConfig", "type": "record", "fields": [ { "name": "channel", "type": "u8", "channel": true }, … ] } ],
-  "contracts": [ { "schema": { "name": "pwm.events", "version": 1 }, "event": "PwmEvent" } ],
+  "contracts": [ { "schema": { "name": "pwm.events", "version": 2 }, "event": "PwmEvent" } ],
   "imports":   [ ],
   "consts":    [ ],
   "functions": [ { "name": "isActive", "params": [ … ], "ret": "bool", "body": [ … ] } ],
@@ -297,7 +336,7 @@ The compiler lowers a DSL module to one JSON document per decoder, read by `uiha
     "config":   { "type": "PwmConfig", "defaults": { "channel": 0, "polarity": "active-high" }, "validate": "validate" },
     "input":    { "kind": "logic" },
     "requires": [ { "key": "channels", "requirement": "at-least", "values": [ … ] } ],
-    "output":   { "schema": { "name": "pwm.events", "version": 1 } },
+    "output":   { "schema": { "name": "pwm.events", "version": 2 } },
     "props":    [ { "key": "polarity", "value": { … } } ],
     "locales":  { "en-US": { "name": "PWM", "summary": "…", "fields": { "channel": "Signal line" }, "values": { … }, "events": { … }, "eventFields": { … } }, "zh-CN": { … } },
     "state":    [ { "name": "leading", "type": { "option": "u64" }, "init": { "expr": "none" } }, … ],
@@ -319,6 +358,19 @@ fields for unit variants or one synthetic `value` field for a payload. This
 reuses variant matching and bindings while keeping the native wire shape.
 Existing IR version 1 modules remain valid without these optional forms.
 
+A field's `quantity` is what `Measure` declares (§2.1): `unit`, one of the names of
+the table or `{ "symbol": "NTU" }`, and `exponent`, left out when it is 0. It is
+metadata for whoever shows or exports the events: lowering, the generated Rust and
+the interpreter ignore it. Nor is it part of a contract's identity: two copies of a
+schema of the same name and version that differ only in quantities are the same
+contract, so that a module compiled before a contract declared them still stacks
+on it.
+
+**Versions.** `ir` is 2 in what the compiler writes. Version 2 adds `quantity`;
+everything else is version 1, which is still read, its numbers all words. A
+`quantity` in a version 1 module is refused, and so is a version the reader does
+not know. A new unit is a new version; until then a symbol names it.
+
 **The decoder** has its ports: `input` is `{ "kind": "logic" }`, `{ "kind": "stream", "schema": … }` or `{ "kind": "bus", "schema": … }`; `requires` and `props` are evaluated with `config` in scope; `locales` is the copy of §2.4 by language tag, every part optional; `partial` and `recovery` (with the reason enum's name) belong to bus decoders. `state` lists the fields with their initializers; `methods` the functions with `self`, the hooks among them by name.
 
 **Statements** are tagged by `stmt`: `let` (with `mutable` and an optional declared `type`), `let-ref` (a local borrowing a field of `self`), `assign` (with an optional compound `op`), `if`, `if-some` (an option tested and bound), `let-some` (bound, or an `else` that leaves the block; both carry `borrow` when the binding of a record field of `self` is written through), `match` (arms with a `variant` pattern binding fields, a `values` pattern of enum names or integers, or `default`), `block` (a single-entry scope targeted by labelled `break`, such as an early exit from a `switch`), `loop`, `while`, `for` (a half-open or `inclusive` integer range), `for-each` (an array or `FixedBuf`), `break`, `continue`, `return`, `expr`. A function's parameters carry `mutable` when the function writes through them.
@@ -337,6 +389,7 @@ Existing IR version 1 modules remain valid without these optional forms.
 - the hooks a decoder's kind calls for are there with the right shape (§2.4), and a bus decoder declares its recovery with variants of its reason enum;
 - a framed contract's framing names variants and fields that exist, and its normal ends are variants of the reason enum;
 - a contract's roles, when it has them, give every variant of its event union a role and name no other, and each error condition names fields of its kind with values those fields can take (a boolean, an integer, text, or the name of a variant of the field's enum);
+- a field's quantity is on an integer or an optional one, its exponent within −18 to 18 and 0 for `tick`, `count` and `id`, and a symbol is none of the named units;
 - the copy a decoder carries names fields of its configuration, values of its enumerated fields, kinds of event it emits and fields of those events, under language tags;
 - text is made only in free functions: the messages of configuration checks.
 
@@ -402,7 +455,7 @@ The IR is also run directly, by `crates/uiharu-interp`, for a decoder that is no
 - **Running.** `Interpreter::new(program, config)` is the node of a module for one configuration. The configuration is read from JSON directly into flat slots as the generated `Config` is (its fields in snake case, the module's defaults for what is left out, unknown fields, wrong types and values out of range refused with serde's words), checked by the module's `validate`, and the ports, properties and requirements are those the generated node declares, so that a description runs on either. The node runs on the same main loops (`run_logic`, `run_stream`, `run_bus`) through drivers that call the module's hooks, borrowing the flat state vector once per synchronous instruction burst and dropping the borrow across `.await` points; `hold` runs outside the body and may not change the state. Backward jumps consume a per-yield step budget so data-dependent loops in dynamically loaded IR cannot freeze the host thread.
 - **Events.** An interpreted decoder's events are `DynEvent`s: the JSON of the contract, as its Rust type serializes it (design.md §8). Interpreted decoders exchange them as they are; a stream between an interpreted decoder and a compiled one goes through a bridge node (`ToDyn<T>`, `FromDyn<T>`) that converts through that JSON and declares the producer's properties, so that the consumer's requirements are checked against the real stream. A bus decoder's lower stream is framed by the contract's declaration as data (`DynFramer`, a `Framer` for `FramedBus`, which the generated decoders drive through `Declared<E>`, the framing their event type implements).
 - **Faults.** A fault of the interpreter — a construct the checks let through, a hook that changes the state, an event of a lower stream that does not fit its contract — ends the decoder's decoding: what it emitted before stays, its stream passes through to the end, and the fault is reported through the node's `FaultHandle`, which the registry's `Built::faults` and the command line read.
-- **Where it is used.** `uiharu_registry::Catalog` holds loaded modules beside the engine's node types, under the module's name, with a manifest from the declarations that carries the module's copy (`locales`, its configuration fields keyed as the manifest names them); a loaded module stands in for the node type of the same name, so that a decoder under work replaces the one built in, and `build_with` wires a description with a catalog, inserting the bridges where a connection crosses. `uiharu decode --ir <file>` loads a module on the command line.
+- **Where it is used.** `uiharu_registry::Catalog` holds loaded modules beside the engine's node types, under the module's name, with a manifest from the declarations that carries the module's copy (`locales`, its configuration fields keyed as the manifest names them) and the quantities of its configuration and event fields; a loaded module stands in for the node type of the same name, so that a decoder under work replaces the one built in, and `build_with` wires a description with a catalog, inserting the bridges where a connection crosses. `uiharu decode --ir <file>` loads a module on the command line.
 - **Cost.** On the synthetic SPI NOR capture of `uiharu gen` (40 M samples, 632 400 SPI words, release build), the SPI → SPI NOR pipeline takes 0.5 s compiled, 1.0 s with SPI NOR interpreted over the compiled SPI, and 2.5 s with both interpreted: the edge-driven bus decoder pays about five times its compiled cost (mostly JSON `DynEvent` wire serialization), a device decoder over a compiled bus about two; the output is the same to the byte.
 
 ### Local generation workflow
@@ -436,3 +489,4 @@ Decoders are written in the DSL or by hand as convenient: the four reference pro
 
 1. The subset (§6): typed input properties, cursors with extra abnormal reasons, nodes with several inputs.
 2. Manifests for the interface, generated from the configuration record and the event kinds.
+3. Signed integers, `i8` … `i64`. Until then a signed value is a magnitude beside a `negative` field, and the quantity is the magnitude's.

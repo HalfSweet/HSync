@@ -11,9 +11,7 @@ no implementation body was copied or translated.
 Lower memory includes identifier, signal conditioner data rate/loopbacks,
 VPS voltage settings, named BER/wavelength/FEC control bytes, interrupt flags and
 masks, general control/status, and diagnostic pairs. Alarm/warning thresholds
-name their channel and high/low alarm/warning level. Temperature values and
-thresholds retain exact signed 1/256 °C numerators; bias uses exact 2 µA codes,
-TX/RX power exact 0.1 µW codes, and auxiliary inputs raw 16-bit codes. Auxiliary
+name their high/low alarm/warning level. Auxiliary inputs are raw 16-bit codes. Auxiliary
 monitor type events identify their declared quantities without guessing an
 unobserved auxiliary configuration. A single unfinished big-endian pair is held.
 
@@ -23,11 +21,28 @@ minimum/maximum bit rate, all five link media, transmitter technology and its
 control/cooling/detector/tunability flags, CDR/loopback support, vendor identity
 bytes/revision, wavelength/tolerance, case temperature, supply power/current,
 manufacture date, diagnostic mode, enhanced options and auxiliary types.
-Wavelength is integer picometers, power integer milliwatts and supply current
-integer milliamps. Text streams as individual bytes. Link events distinguish
+Text streams as individual bytes. Link events distinguish
 exact distances, byte-255 strict lower bounds, and byte-zero unspecified lengths;
 the raw code is always available. Date pairs require ASCII decimal digits and
 basic month/day ranges, without claiming full calendar validation.
+
+Since `xfp.events` version 2 each quantity has a kind of its own beside `field`,
+which keeps codes, flags and text bytes. All values are exact:
+
+| Kind                                      | `value`                              | `field`                             |
+| ----------------------------------------- | ------------------------------------ | ----------------------------------- |
+| `temperature`                             | 10⁻⁸ °C, a magnitude with `negative` | `module`, `maximum-case`            |
+| `current`                                 | 10⁻⁶ A                               | `tx-bias` and the supply limits     |
+| `power`                                   | 10⁻⁷ W                               | `tx`, `rx`, `maximum`, `power-down` |
+| `voltage`                                 | 10⁻³ V                               | The VPS settings                    |
+| `bit-rate`                                | 10⁶ bit/s                            | `signal`, `minimum`, `maximum`      |
+| `wavelength`                              | 10⁻¹² m                              | `nominal`, `tolerance`              |
+| `manufacture-date`                        | A number                             | `year`, `month`, `day`              |
+| `temperature-threshold`, `bias-threshold` | As above                             | None; `level` names the threshold   |
+| `power-threshold`                         | 10⁻⁷ W                               | `tx`, `rx`                          |
+| `auxiliary-threshold`                     | The raw code                         | None; `channel` is 1 or 2           |
+
+A link's length is in its `link` event alone; version 1 repeated it as a `field`.
 
 Table selection uses byte 127. Unsupported table writes may revert to table one,
 so writes other than one invalidate the assumed table until readback. Gaps also
