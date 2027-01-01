@@ -18,78 +18,146 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "control",
       "role": "command",
-      "fields": ["tx", "command", "status", "opcode"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "command", "status", "opcode"]
     },
     {
       "kind": "command",
       "role": "command",
-      "fields": ["tx", "command"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "command"]
     },
     {
       "kind": "field",
       "role": "data",
-      "fields": ["tx", "field", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "field", "value"]
     },
     {
       "kind": "wake-period",
       "role": "data",
-      "fields": ["tx", "microseconds"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "microseconds", "quantity": { "unit": "s", "exponent": -6 } }
+      ]
+    },
+    {
+      "kind": "frequency",
+      "role": "data",
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "field",
+        { "name": "value", "quantity": { "unit": "Hz" } }
+      ]
+    },
+    {
+      "kind": "crystal-load",
+      "role": "data",
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "value", "quantity": { "unit": { "symbol": "F" }, "exponent": -15 } }
+      ]
+    },
+    {
+      "kind": "battery-threshold",
+      "role": "data",
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "value", "quantity": { "unit": "V", "exponent": -6 } }
+      ]
+    },
+    {
+      "kind": "tx-attenuation",
+      "role": "data",
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "value", "quantity": { "unit": { "symbol": "dB" }, "exponent": -3 } }
+      ]
+    },
+    {
+      "kind": "duty-cycle",
+      "role": "data",
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "value", "quantity": { "unit": "ratio", "exponent": -4 } }
+      ]
+    },
+    {
+      "kind": "data-rate",
+      "role": "data",
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "value", "quantity": { "unit": { "symbol": "bit/s" } } }
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
     "en-US": {
       "name": "RFM12",
       "summary": "RFM12B named commands, radio parameters and returned status bits",
+      "fields": {},
       "events": {
         "begin": "Begin",
-        "command": "Command",
         "control": "Control",
-        "end": "End",
+        "command": "Command",
         "field": "Field",
+        "frequency": "Frequency",
+        "crystal-load": "Crystal load",
+        "battery-threshold": "Low-battery threshold",
+        "tx-attenuation": "Transmit attenuation",
+        "duty-cycle": "Low duty cycle",
+        "data-rate": "Data rate",
+        "end": "End",
         "wake-period": "Wake period"
       },
       "eventFields": {
-        "command": "Command",
-        "field": "Field",
-        "microseconds": "Duration (µs)",
-        "opcode": "Opcode",
-        "reason": "Reason",
-        "status": "Status",
         "tx": "Transaction",
-        "value": "Value"
-      }
+        "command": "Command",
+        "status": "Status",
+        "opcode": "Opcode",
+        "field": "Field",
+        "value": "Value",
+        "reason": "Reason",
+        "microseconds": "Duration"
+      },
+      "values": {}
     },
     "zh-CN": {
       "name": "RFM12",
       "summary": "解析RFM12B命令、射频参数及返回状态位",
+      "fields": {},
       "events": {
         "begin": "开始",
-        "command": "命令",
         "control": "控制字",
-        "end": "结束",
+        "command": "命令",
         "field": "字段",
+        "frequency": "频率",
+        "crystal-load": "晶振负载电容",
+        "battery-threshold": "低电压阈值",
+        "tx-attenuation": "发射衰减",
+        "duty-cycle": "低占空比",
+        "data-rate": "数据速率",
+        "end": "结束",
         "wake-period": "唤醒周期"
       },
       "eventFields": {
-        "command": "命令",
-        "field": "字段",
-        "microseconds": "时长（微秒）",
-        "opcode": "操作码",
-        "reason": "结束原因",
-        "status": "状态",
         "tx": "事务号",
-        "value": "数值"
-      }
+        "command": "命令",
+        "status": "状态",
+        "opcode": "操作码",
+        "field": "字段",
+        "value": "数值",
+        "reason": "结束原因",
+        "microseconds": "时长"
+      },
+      "values": {}
     }
   }
 }

@@ -31,62 +31,191 @@
     {
       "kind": "begin",
       "role": "address",
-      "fields": ["op", "tx", "read", "ack"],
-      "errorWhen": [
-        {
-          "ack": false
-        }
-      ]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "read",
+        "ack"
+      ],
+      "errorWhen": [{ "ack": false }]
     },
     {
       "kind": "pointer",
       "role": "address",
-      "fields": ["op", "register", "ack"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "register", "ack"]
     },
     {
       "kind": "byte",
       "role": "data",
-      "fields": ["op", "register", "value", "read", "ack"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "register", "value", "read", "ack"]
     },
     {
       "kind": "field",
       "role": "data",
-      "fields": ["op", "register", "field", "value", "negative", "valid"],
-      "errorWhen": [
-        {
-          "valid": false
-        }
-      ]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        "value",
+        "negative",
+        "valid"
+      ],
+      "errorWhen": [{ "valid": false }]
     },
     {
       "kind": "auxiliary-type",
       "role": "control",
-      "fields": ["op", "channel", "code", "type"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "channel", "quantity": { "unit": "count" } },
+        "code",
+        "type"
+      ]
     },
     {
       "kind": "link",
       "role": "data",
-      "fields": ["op", "register", "medium", "meters", "greaterThan", "specified"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "medium",
+        { "name": "meters", "quantity": { "unit": { "symbol": "m" } } },
+        "greaterThan",
+        "specified"
+      ]
     },
     {
       "kind": "description",
       "role": "data",
-      "fields": ["op", "register", "code", "description"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "register", "code", "description"]
     },
     {
-      "kind": "threshold",
+      "kind": "temperature",
       "role": "data",
-      "fields": ["op", "register", "channel", "level", "value", "negative"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        { "name": "value", "quantity": { "unit": "°C", "exponent": -8 } },
+        "negative"
+      ]
+    },
+    {
+      "kind": "current",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        { "name": "value", "quantity": { "unit": "A", "exponent": -6 } }
+      ]
+    },
+    {
+      "kind": "power",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        { "name": "value", "quantity": { "unit": "W", "exponent": -7 } }
+      ]
+    },
+    {
+      "kind": "voltage",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        { "name": "value", "quantity": { "unit": "V", "exponent": -3 } }
+      ]
+    },
+    {
+      "kind": "bit-rate",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        { "name": "value", "quantity": { "unit": { "symbol": "bit/s" }, "exponent": 6 } },
+        "valid"
+      ],
+      "errorWhen": [{ "valid": false }]
+    },
+    {
+      "kind": "wavelength",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        { "name": "value", "quantity": { "unit": { "symbol": "m" }, "exponent": -12 } }
+      ]
+    },
+    {
+      "kind": "manufacture-date",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        { "name": "value", "quantity": { "unit": "count" } },
+        "valid"
+      ],
+      "errorWhen": [{ "valid": false }]
+    },
+    {
+      "kind": "temperature-threshold",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "level",
+        { "name": "value", "quantity": { "unit": "°C", "exponent": -8 } },
+        "negative"
+      ]
+    },
+    {
+      "kind": "bias-threshold",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "level",
+        { "name": "value", "quantity": { "unit": "A", "exponent": -6 } }
+      ]
+    },
+    {
+      "kind": "power-threshold",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        "level",
+        { "name": "value", "quantity": { "unit": "W", "exponent": -7 } }
+      ]
+    },
+    {
+      "kind": "auxiliary-threshold",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        { "name": "channel", "quantity": { "unit": "count" } },
+        "level",
+        "value"
+      ]
     },
     {
       "kind": "capability",
       "role": "control",
-      "fields": ["op", "register", "name", "enabled"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "register", "name", "enabled"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["op", "reason"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
@@ -98,39 +227,49 @@
         "initial_table": "Initial upper memory table"
       },
       "events": {
-        "auxiliary-type": "Auxiliary monitor type",
         "begin": "Address",
-        "byte": "Register byte",
-        "capability": "Module capability",
-        "description": "Physical interface",
-        "end": "End",
-        "field": "Decoded field",
-        "link": "Supported link length",
         "pointer": "Register pointer",
-        "threshold": "Alarm/warning threshold"
+        "byte": "Register byte",
+        "field": "Decoded field",
+        "temperature": "Temperature",
+        "current": "Current",
+        "power": "Power",
+        "voltage": "Voltage",
+        "bit-rate": "Bit rate",
+        "wavelength": "Wavelength",
+        "manufacture-date": "Manufacture date",
+        "temperature-threshold": "Temperature threshold",
+        "bias-threshold": "Bias current threshold",
+        "power-threshold": "Optical power threshold",
+        "auxiliary-threshold": "Auxiliary threshold",
+        "capability": "Module capability",
+        "link": "Supported link length",
+        "description": "Physical interface",
+        "auxiliary-type": "Auxiliary monitor type",
+        "end": "End"
       },
       "eventFields": {
-        "ack": "Acknowledged",
-        "channel": "Threshold channel",
+        "channel": "Auxiliary channel",
+        "level": "Threshold level",
+        "name": "Capability",
+        "enabled": "Enabled",
+        "medium": "Medium",
+        "meters": "Length",
+        "greaterThan": "Strict lower bound",
+        "specified": "Length specified",
         "code": "Code",
         "description": "Description",
-        "enabled": "Enabled",
-        "field": "Field",
-        "greaterThan": "Strict lower bound",
-        "level": "Threshold level",
-        "medium": "Medium",
-        "meters": "Meters",
-        "name": "Capability",
-        "negative": "Negative",
-        "op": "Operation",
-        "read": "Read",
-        "reason": "Reason",
-        "register": "Register",
-        "specified": "Length specified",
-        "tx": "I²C transaction",
         "type": "Monitor type",
+        "op": "Operation",
+        "tx": "I²C transaction",
+        "read": "Read",
+        "ack": "Acknowledged",
+        "register": "Register",
+        "value": "Value",
+        "field": "Field",
+        "negative": "Negative",
         "valid": "Valid",
-        "value": "Value"
+        "reason": "Reason"
       }
     },
     "zh-CN": {
@@ -141,28 +280,38 @@
         "initial_table": "初始上部内存表"
       },
       "events": {
-        "auxiliary-type": "辅助监测类型",
         "begin": "地址",
-        "byte": "寄存器字节",
-        "capability": "模块能力",
-        "description": "物理接口",
-        "end": "结束",
-        "field": "解码字段",
-        "link": "支持的链路长度",
         "pointer": "寄存器指针",
-        "threshold": "告警/警告阈值"
+        "byte": "寄存器字节",
+        "field": "解码字段",
+        "temperature": "温度",
+        "current": "电流",
+        "power": "功率",
+        "voltage": "电压",
+        "bit-rate": "比特率",
+        "wavelength": "波长",
+        "manufacture-date": "生产日期",
+        "temperature-threshold": "温度阈值",
+        "bias-threshold": "偏置电流阈值",
+        "power-threshold": "光功率阈值",
+        "auxiliary-threshold": "辅助阈值",
+        "capability": "模块能力",
+        "link": "支持的链路长度",
+        "description": "物理接口",
+        "auxiliary-type": "辅助监测类型",
+        "end": "结束"
       },
       "eventFields": {
+        "op": "操作号",
+        "tx": "I²C 事务",
+        "read": "读取",
         "ack": "应答",
+        "register": "寄存器",
+        "value": "值",
         "field": "字段",
         "negative": "负数",
-        "op": "操作号",
-        "read": "读取",
-        "reason": "原因",
-        "register": "寄存器",
-        "tx": "I²C 事务",
         "valid": "有效",
-        "value": "值"
+        "reason": "原因"
       }
     }
   }

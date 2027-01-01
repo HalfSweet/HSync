@@ -477,10 +477,7 @@ fn radio_commands_and_control_subfields_use_chip_layouts() {
         &events,
         json!({"kind":"field","field":"power-on-reset","value":1}),
     );
-    contains(
-        &events,
-        json!({"kind":"field","field":"data-rate-bps","value":9578}),
-    );
+    contains(&events, json!({"kind":"data-rate","value":9578}));
     let block = wave(8, &[vec![(0xc0, 0)], vec![(0x0f, 0), (0x22, 0)]]);
     let events = decode!(
         a7105,
@@ -994,23 +991,30 @@ fn adxl345_threshold_timing_and_observed_format_scale_have_engineering_values() 
         }
     );
     for (field, value, negative) in [
-        ("tap-threshold-microg", 125000, false),
-        ("offset-x-microg", 15600, true),
-        ("tap-duration-micros", 2500, false),
-        ("tap-latency-micros", 3750, false),
-        ("tap-window-micros", 6250, false),
-        ("activity-threshold-microg", 375000, false),
-        ("inactivity-threshold-microg", 437500, false),
-        ("inactivity-time-seconds", 8, false),
-        ("freefall-threshold-microg", 562500, false),
-        ("freefall-time-millis", 50, false),
-        ("x-microg", 1000000, false),
-        ("y-microg", 1000000, true),
-        ("x-microg", 2000000, false),
+        ("tap-threshold", 125000, false),
+        ("offset-x", 15600, true),
+        ("activity-threshold", 375000, false),
+        ("inactivity-threshold", 437500, false),
+        ("freefall-threshold", 562500, false),
+        ("x", 1000000, false),
+        ("y", 1000000, true),
+        ("x", 2000000, false),
     ] {
         contains(
             &events,
-            json!({"kind":"field","field":field,"value":value,"negative":negative}),
+            json!({"kind":"acceleration","field":field,"value":value,"negative":negative}),
+        );
+    }
+    for (field, value) in [
+        ("tap-duration", 2500),
+        ("tap-latency", 3750),
+        ("tap-window", 6250),
+        ("inactivity-time", 8_000_000),
+        ("freefall-time", 50_000),
+    ] {
+        contains(
+            &events,
+            json!({"kind":"duration","field":field,"value":value}),
         );
     }
 }
@@ -1048,9 +1052,6 @@ fn rfm12_all_seventeen_commands_have_parameters_and_returned_status() {
     );
     for (field, value) in [
         ("band-code", 1),
-        ("crystal-load-femtofarads", 12000),
-        ("frequency-hz", 434000000),
-        ("data-rate-bps", 9578),
         ("pin16-vdi", 1),
         ("clock-auto-lock", 1),
         ("data-quality-threshold", 4),
@@ -1058,18 +1059,30 @@ fn rfm12_all_seventeen_commands_have_parameters_and_returned_status() {
         ("fifo-fill-enabled", 1),
         ("afc-mode", 3),
         ("afc-range-limit", 3),
-        ("tx-deviation-hz", 90000),
         ("clock-buffer-code", 3),
         ("dither-disabled", 1),
         ("wake-mantissa", 150),
-        ("duty-cycle-basis-points", 1000),
-        ("battery-threshold-microvolts", 2750000),
         ("fifo-byte", 0x5a),
         ("sync-byte", 0xd4),
     ] {
         contains(&events, json!({"kind":"field","field":field,"value":value}));
     }
     contains(&events, json!({"kind":"wake-period","microseconds":309500}));
+    for (field, value) in [("carrier", 434_000_000), ("tx-deviation", 90000)] {
+        contains(
+            &events,
+            json!({"kind":"frequency","field":field,"value":value}),
+        );
+    }
+    for (kind, value) in [
+        ("crystal-load", 12000),
+        ("data-rate", 9578),
+        ("tx-attenuation", 0),
+        ("duty-cycle", 1000),
+        ("battery-threshold", 2750000),
+    ] {
+        contains(&events, json!({"kind":kind,"value":value}));
+    }
 }
 #[test]
 fn sd_scr_requires_accepted_application_prefix_and_validates_its_eight_bytes() {

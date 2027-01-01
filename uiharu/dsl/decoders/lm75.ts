@@ -4,29 +4,60 @@
  * Register pointers persist across STOP, but unknown pointers never become fabricated zeroes.
  * Bytes stream immediately; at most one unfinished two-byte semantic value is retained.
  */
-import type { ItemOf, Provenance, Tick, Transaction, bool, u16, u32, u64, u8 } from 'uiharu'
+import type {
+  ItemOf,
+  Measure,
+  Provenance,
+  Tick,
+  Transaction,
+  bool,
+  u16,
+  u32,
+  u64,
+  u8,
+} from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
 type BusItem = ItemOf<typeof i2cEvents>
 export type OverlayEnd = 'complete' | 'incomplete' | 'aborted' | 'nack'
-export type Field =
-  | 'temperature-microcelsius'
-  | 'hysteresis-microcelsius'
-  | 'overtemperature-microcelsius'
-  | 'configuration'
-  | 'unknown'
+export type Temperature = 'temperature' | 'hysteresis' | 'overtemperature'
+export type Field = 'configuration' | 'unknown'
 export type DeviceEvent =
-  | { kind: 'begin'; op: u64; tx: u64; read: bool; ack: bool }
-  | { kind: 'pointer'; op: u64; register: u8; ack: bool }
-  | { kind: 'byte'; op: u64; register: u8 | undefined; value: u8; read: bool; ack: bool }
-  | { kind: 'field'; op: u64; register: u8; field: Field; value: u32; negative: bool; valid: bool }
-  | { kind: 'end'; op: u64; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('lm75.events', 1).roles({
+  | { kind: 'begin'; op: Measure<u64, 'id'>; tx: Measure<u64, 'id'>; read: bool; ack: bool }
+  | { kind: 'pointer'; op: Measure<u64, 'id'>; register: u8; ack: bool }
+  | {
+      kind: 'byte'
+      op: Measure<u64, 'id'>
+      register: u8 | undefined
+      value: u8
+      read: bool
+      ack: bool
+    }
+  | {
+      kind: 'field'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Field
+      value: u32
+      negative: bool
+      valid: bool
+    }
+  | {
+      kind: 'temperature'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Temperature
+      value: Measure<u32, '°C', -6>
+      negative: bool
+    }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
+export const deviceEvents = eventSchema<DeviceEvent>('lm75.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
   field: { role: 'data', errorWhen: { valid: false } },
+  temperature: 'data',
   end: 'framing',
 })
 export interface DeviceConfig {
@@ -104,10 +135,13 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     const sample: u16 = raw >> (16 - this.config.resolution)
     const counts: u32 = negative ? (1 << this.config.resolution) - sample : sample
     const magnitude: u32 = (counts * 1000000) / (1 << (this.config.resolution - 8))
-    let field: Field = 'temperature-microcelsius'
-    if (register === 2) field = 'hysteresis-microcelsius'
-    if (register === 3) field = 'overtemperature-microcelsius'
-    await this.field(op, register, field, magnitude, negative, true, at)
+    let field: Temperature = 'temperature'
+    if (register === 2) field = 'hysteresis'
+    if (register === 3) field = 'overtemperature'
+    await this.out.emit(
+      { kind: 'temperature', op, register, field, value: magnitude, negative },
+      at,
+    )
   }
   advance(_register: u8, _ack: bool): void {}
   override async transaction(tx: Transaction<BusItem>): Promise<void> {
@@ -188,6 +222,7 @@ export const device = defineBusDecoder({
         pointer: 'Register pointer',
         byte: 'Register byte',
         field: 'Decoded field',
+        temperature: 'Temperature',
         end: 'End',
       },
       eventFields: {
@@ -212,6 +247,7 @@ export const device = defineBusDecoder({
         pointer: '寄存器指针',
         byte: '寄存器字节',
         field: '解码字段',
+        temperature: '温度',
         end: '结束',
       },
       eventFields: {

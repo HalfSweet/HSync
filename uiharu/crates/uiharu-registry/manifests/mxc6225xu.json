@@ -25,37 +25,60 @@
     {
       "kind": "begin",
       "role": "address",
-      "fields": ["op", "tx", "read", "ack"],
-      "errorWhen": [
-        {
-          "ack": false
-        }
-      ]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "read",
+        "ack"
+      ],
+      "errorWhen": [{ "ack": false }]
     },
     {
       "kind": "pointer",
       "role": "address",
-      "fields": ["op", "register", "ack"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "register", "ack"]
     },
     {
       "kind": "byte",
       "role": "data",
-      "fields": ["op", "register", "value", "read", "ack"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "register", "value", "read", "ack"]
     },
     {
       "kind": "field",
       "role": "data",
-      "fields": ["op", "register", "field", "value", "negative", "valid"],
-      "errorWhen": [
-        {
-          "valid": false
-        }
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        "value",
+        "negative",
+        "valid"
+      ],
+      "errorWhen": [{ "valid": false }]
+    },
+    {
+      "kind": "shake-threshold",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        { "name": "value", "quantity": { "unit": { "symbol": "g" }, "exponent": -3 } }
+      ]
+    },
+    {
+      "kind": "count",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        { "name": "value", "quantity": { "unit": "count" } }
       ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["op", "reason"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
@@ -67,22 +90,24 @@
       },
       "events": {
         "begin": "Address",
+        "pointer": "Register pointer",
         "byte": "Register byte",
-        "end": "End",
         "field": "Decoded field",
-        "pointer": "Register pointer"
+        "shake-threshold": "Shake threshold",
+        "count": "Detection count",
+        "end": "End"
       },
       "eventFields": {
+        "op": "Operation",
+        "tx": "I²C transaction",
+        "read": "Read",
         "ack": "Acknowledged",
+        "register": "Register",
+        "value": "Value",
         "field": "Field",
         "negative": "Negative",
-        "op": "Operation",
-        "read": "Read",
-        "reason": "Reason",
-        "register": "Register",
-        "tx": "I²C transaction",
         "valid": "Valid",
-        "value": "Value"
+        "reason": "Reason"
       }
     },
     "zh-CN": {
@@ -93,22 +118,24 @@
       },
       "events": {
         "begin": "地址",
+        "pointer": "寄存器指针",
         "byte": "寄存器字节",
-        "end": "结束",
         "field": "解码字段",
-        "pointer": "寄存器指针"
+        "shake-threshold": "摇动阈值",
+        "count": "检测次数",
+        "end": "结束"
       },
       "eventFields": {
+        "op": "操作号",
+        "tx": "I²C 事务",
+        "read": "读取",
         "ack": "应答",
+        "register": "寄存器",
+        "value": "值",
         "field": "字段",
         "negative": "负数",
-        "op": "操作号",
-        "read": "读取",
-        "reason": "原因",
-        "register": "寄存器",
-        "tx": "I²C 事务",
         "valid": "有效",
-        "value": "值"
+        "reason": "原因"
       }
     }
   }

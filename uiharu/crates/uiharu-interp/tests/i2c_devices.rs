@@ -143,6 +143,17 @@ fn field(events: &[Value], name: &str, value: u32, negative: bool, valid: bool) 
     );
 }
 
+/// Some event carries every one of these keys with these values.
+fn has(events: &[Value], expected: Value) {
+    let keys = expected.as_object().expect("an object");
+    assert!(
+        events
+            .iter()
+            .any(|e| keys.iter().all(|(key, value)| &e[key] == value)),
+        "{expected}: {events:?}"
+    );
+}
+
 #[test]
 fn rtc_bcd_modes_flags_ranges_and_pointer_wrap() {
     let mut w = wave();
@@ -191,9 +202,18 @@ fn lm75_positive_negative_thresholds_and_incomplete_word() {
     write(&mut w, 0x48, &[1, 0x1f]);
     read(&mut w, 0x48, 0, &[0x19]);
     let e = events(&decode("lm75", &json!({}), &w.finish(), &[]));
-    field(&e, "temperature-microcelsius", 25000000, false, true);
-    field(&e, "temperature-microcelsius", 500000, true, true);
-    field(&e, "hysteresis-microcelsius", 80000000, false, true);
+    has(
+        &e,
+        json!({"kind": "temperature", "field": "temperature", "value": 25000000, "negative": false}),
+    );
+    has(
+        &e,
+        json!({"kind": "temperature", "field": "temperature", "value": 500000, "negative": true}),
+    );
+    has(
+        &e,
+        json!({"kind": "temperature", "field": "hysteresis", "value": 80000000, "negative": false}),
+    );
     field(&e, "configuration", 31, false, true);
     assert!(
         e.iter()
@@ -210,9 +230,18 @@ fn mlx90614_published_pec_vector_errors_and_negative_temperatures() {
     let e = events(&decode("mlx90614", &json!({}), &w.finish(), &[]));
     field(&e, "word", 0x3ad2, false, true);
     field(&e, "pec", 0x30, false, true);
-    field(&e, "object-1-centicelsius", 2801, false, true);
-    field(&e, "ambient-centicelsius", 27315, true, true);
-    field(&e, "object-1-centicelsius", 2801, false, false);
+    has(
+        &e,
+        json!({"kind": "temperature", "field": "object-1", "value": 2801, "negative": false, "valid": true}),
+    );
+    has(
+        &e,
+        json!({"kind": "temperature", "field": "ambient", "value": 27315, "negative": true, "valid": true}),
+    );
+    has(
+        &e,
+        json!({"kind": "temperature", "field": "object-1", "value": 2801, "negative": false, "valid": false}),
+    );
     assert!(e.iter().any(|e| e["field"] == "pec" && e["valid"] == false));
 }
 #[test]
@@ -375,19 +404,13 @@ fn lm75_all_resolution_profiles() {
             &w.finish(),
             &[],
         ));
-        field(
+        has(
             &e,
-            "temperature-microcelsius",
-            1_000_000u32 >> (resolution - 8),
-            false,
-            true,
+            json!({"kind": "temperature", "value": 1_000_000u32 >> (resolution - 8), "negative": false}),
         );
-        field(
+        has(
             &e,
-            "temperature-microcelsius",
-            1_000_000u32 >> (resolution - 8),
-            true,
-            true,
+            json!({"kind": "temperature", "value": 1_000_000u32 >> (resolution - 8), "negative": true}),
         );
     }
 }
@@ -436,6 +459,19 @@ fn ltc_model_widths_and_incomplete_command() {
             &[],
         ));
         field(&e, "dac-code", code, false, true);
+        // The default reference is 1.5 V, in microvolts.
+        let output = u64::from(code) * 1_500_000
+            / if model == "ltc2607" {
+                65536
+            } else if model == "ltc2617" {
+                16384
+            } else {
+                4096
+            };
+        has(
+            &e,
+            json!({"kind": "output", "value": output, "valid": true}),
+        );
         field(&e, "channel", 1, false, true);
         assert!(e.iter().any(|v| v["reason"] == "incomplete"));
     }
@@ -476,10 +512,32 @@ fn mxc_signed_axes_and_xfp_signed_diagnostics() {
     field(&e, "x-raw", 128, true, true);
     field(&e, "y-raw", 127, false, true);
     let mut w = wave();
+    read(&mut w, 0x15, 3, &[0x25]);
+    let e = events(&decode("mxc6225xu", &json!({}), &w.finish(), &[]));
+    has(&e, json!({"kind": "shake-threshold", "value": 1500}));
+    has(
+        &e,
+        json!({"kind": "count", "field": "shake-count", "value": 32}),
+    );
+    has(
+        &e,
+        json!({"kind": "count", "field": "orientation-count", "value": 32}),
+    );
+    let mut w = wave();
     read(&mut w, 0x50, 96, &[0xff, 0x80]);
+    read(&mut w, 0x50, 100, &[0x0b, 0xb8, 0x13, 0x88, 0x00, 0x0a]);
     read(&mut w, 0x50, 148, b"ACME");
     let e = events(&decode("xfp", &json!({}), &w.finish(), &[]));
-    field(&e, "temperature-256ths-celsius", 128, true, true);
+    has(
+        &e,
+        json!({"kind": "temperature", "field": "module", "value": 50_000_000u64, "negative": true}),
+    );
+    has(
+        &e,
+        json!({"kind": "current", "field": "tx-bias", "value": 6000}),
+    );
+    has(&e, json!({"kind": "power", "field": "tx", "value": 5000}));
+    has(&e, json!({"kind": "power", "field": "rx", "value": 10}));
     field(&e, "vendor-name-byte", 65, false, true);
 }
 #[test]
@@ -606,9 +664,18 @@ fn edid_standard_timings_and_streamed_monitor_name() {
     read(&mut w, 0x50, 72, &[0, 0, 0, 0xfb, 0, 2]);
     read(&mut w, 0x50, 90, &[0, 0, 0, 0xfa, 0, 3]);
     let e = events(&decode("edid", &json!({}), &w.finish(), &[]));
-    field(&e, "standard-horizontal", 1280, false, true);
-    field(&e, "standard-vertical", 1024, false, true);
-    field(&e, "standard-refresh-hz", 60, false, true);
+    has(
+        &e,
+        json!({"kind": "pixels", "field": "standard-horizontal", "value": 1280, "valid": true}),
+    );
+    has(
+        &e,
+        json!({"kind": "pixels", "field": "standard-vertical", "value": 1024, "valid": true}),
+    );
+    has(
+        &e,
+        json!({"kind": "frequency", "field": "standard-refresh", "value": 60, "valid": true}),
+    );
     field(&e, "monitor-name-byte", 65, false, true);
     field(&e, "additional-color-point-byte", 2, false, true);
     field(&e, "additional-standard-timing-byte", 3, false, true);
@@ -712,28 +779,31 @@ fn edid_chromaticity_established_full_dtd_and_range_limits() {
         && v["width"] == 1280
         && v["height"] == 1024
         && v["refresh"] == 75));
-    for (name, value) in [
-        ("pixel-clock-hz", 148_500_000),
-        ("horizontal-active", 1920),
-        ("horizontal-blanking", 280),
-        ("vertical-active", 1080),
-        ("vertical-blanking", 45),
-        ("horizontal-front-porch", 88),
-        ("horizontal-sync-width", 44),
-        ("vertical-front-porch", 4),
-        ("vertical-sync-width", 5),
-        ("horizontal-millimeters", 509),
-        ("vertical-millimeters", 286),
-        ("sync-format", 3),
-        ("sync-flags", 3),
-        ("minimum-vertical-hz", 305),
-        ("maximum-vertical-hz", 330),
-        ("minimum-horizontal-khz", 285),
-        ("maximum-horizontal-khz", 338),
-        ("maximum-pixel-clock-hz", 170_000_000),
+    for (kind, name, value) in [
+        ("frequency", "pixel-clock", 148_500_000),
+        ("pixels", "horizontal-active", 1920),
+        ("pixels", "horizontal-blanking", 280),
+        ("pixels", "vertical-active", 1080),
+        ("pixels", "vertical-blanking", 45),
+        ("pixels", "horizontal-front-porch", 88),
+        ("pixels", "horizontal-sync-width", 44),
+        ("pixels", "vertical-front-porch", 4),
+        ("pixels", "vertical-sync-width", 5),
+        ("size", "image-horizontal", 509),
+        ("size", "image-vertical", 286),
+        ("frequency", "minimum-vertical", 305),
+        ("frequency", "maximum-vertical", 330),
+        ("frequency", "minimum-horizontal", 285_000),
+        ("frequency", "maximum-horizontal", 338_000),
+        ("frequency", "maximum-pixel-clock", 170_000_000),
     ] {
-        field(&e, name, value, false, true)
+        has(
+            &e,
+            json!({"kind": kind, "field": name, "value": value, "block": 0}),
+        );
     }
+    field(&e, "sync-format", 3, false, true);
+    field(&e, "sync-flags", 3, false, true);
 }
 
 fn cta_block() -> [u8; 128] {
@@ -851,6 +921,10 @@ fn xfp_thresholds_control_and_complete_page_one_named_profile() {
     low[1] = 0x36;
     low[2..4].copy_from_slice(&[0xff, 0x80]);
     low[18..20].copy_from_slice(&[1, 0]);
+    low[26..28].copy_from_slice(&[1, 0]);
+    low[40..42].copy_from_slice(&[0x27, 0x10]);
+    low[42..44].copy_from_slice(&[0, 7]);
+    low[56..58].copy_from_slice(&[0, 9]);
     low[58] = 0x21;
     low[59] = 0x31;
     low[70] = 0x12;
@@ -878,41 +952,61 @@ fn xfp_thresholds_control_and_complete_page_one_named_profile() {
     read(&mut w, 0x50, 0, &low);
     read(&mut w, 0x50, 128, &high);
     let e = events(&decode("xfp", &json!({}), &w.finish(), &[]));
-    assert!(e.iter().any(|v| v["kind"] == "threshold"
-        && v["channel"] == "temperature-256ths-celsius"
-        && v["level"] == "high-alarm"
-        && v["value"] == 128
-        && v["negative"] == true));
-    assert!(e.iter().any(|v| v["kind"] == "threshold"
-        && v["channel"] == "tx-bias-2microamp"
-        && v["value"] == 256));
+    has(
+        &e,
+        json!({"kind": "temperature-threshold", "level": "high-alarm", "value": 50_000_000u64, "negative": true}),
+    );
+    has(
+        &e,
+        json!({"kind": "bias-threshold", "level": "high-alarm", "value": 512}),
+    );
+    has(
+        &e,
+        json!({"kind": "power-threshold", "field": "tx", "level": "high-alarm", "value": 256}),
+    );
+    has(
+        &e,
+        json!({"kind": "power-threshold", "field": "rx", "level": "low-warning", "value": 10_000}),
+    );
+    has(
+        &e,
+        json!({"kind": "auxiliary-threshold", "channel": 1, "level": "high-alarm", "value": 7}),
+    );
+    has(
+        &e,
+        json!({"kind": "auxiliary-threshold", "channel": 2, "level": "low-warning", "value": 9}),
+    );
+    for (kind, name, value) in [
+        ("bit-rate", "signal", 10100),
+        ("voltage", "vps-lowest", 1600),
+        ("voltage", "vps-supply", 1700),
+        ("voltage", "vps-bypassed", 1500),
+        ("bit-rate", "minimum", 10000),
+        ("bit-rate", "maximum", 11000),
+        ("wavelength", "nominal", 1534250),
+        ("wavelength", "tolerance", 235),
+        ("temperature", "maximum-case", 8_500_000_000u64),
+        ("power", "maximum", 20000000),
+        ("power", "power-down", 1000000),
+        ("current", "supply-5v", 150000),
+        ("current", "supply-33v", 400000),
+        ("current", "supply-18v", 500000),
+        ("current", "supply-negative-5v", 300000),
+        ("manufacture-date", "year", 2024),
+        ("manufacture-date", "month", 2),
+        ("manufacture-date", "day", 29),
+    ] {
+        has(&e, json!({"kind": kind, "field": name, "value": value}));
+    }
     for (name, value) in [
-        ("signal-data-rate-megabits", 10100),
         ("lineside-loopback", 1),
         ("xfi-loopback", 1),
-        ("vps-lowest-millivolts", 1600),
-        ("vps-supply-millivolts", 1700),
-        ("vps-bypassed-millivolts", 1500),
         ("ber-byte", 0x12),
         ("interrupt-mask", 128),
         ("power-class", 4),
         ("cdr-present", 1),
         ("refclk-required", 0),
         ("clei-present", 1),
-        ("minimum-bitrate-megabits", 10000),
-        ("maximum-bitrate-megabits", 11000),
-        ("wavelength-picometers", 1534250),
-        ("wavelength-tolerance-picometers", 235),
-        ("maximum-case-celsius", 85),
-        ("maximum-power-milliwatts", 2000),
-        ("power-down-milliwatts", 100),
-        ("current-5v-milliamps", 150),
-        ("current-33v-milliamps", 400),
-        ("current-18v-milliamps", 500),
-        ("current-negative-5v-milliamps", 300),
-        ("manufacture-year", 2024),
-        ("manufacture-month", 2),
-        ("manufacture-day", 29),
         ("rx-power-average", 1),
     ] {
         field(&e, name, value, false, true)
@@ -967,9 +1061,9 @@ fn xfp_split_threshold_wavelength_date_and_unknown_table_are_conservative() {
         w.stop();
         w.idle(8);
         let e = events(&decode("xfp", &json!({}), &w.finish(), &[]));
-        assert!(!e.iter().any(|v| v["kind"] == "threshold"
-            || v["field"] == "wavelength-picometers"
-            || v["field"] == "manufacture-year"));
+        for kind in ["temperature-threshold", "wavelength", "manufacture-date"] {
+            assert!(!e.iter().any(|v| v["kind"] == kind), "{kind}");
+        }
     }
     let mut w = wave();
     write(&mut w, 0x50, &[127, 2]);

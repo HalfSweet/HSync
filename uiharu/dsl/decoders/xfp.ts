@@ -4,7 +4,18 @@
  * Register pointers persist across STOP, but unknown pointers never become fabricated zeroes.
  * Bytes stream immediately; at most one unfinished two-byte semantic value is retained.
  */
-import type { ItemOf, Provenance, Tick, Transaction, bool, u16, u32, u64, u8 } from 'uiharu'
+import type {
+  ItemOf,
+  Measure,
+  Provenance,
+  Tick,
+  Transaction,
+  bool,
+  u16,
+  u32,
+  u64,
+  u8,
+} from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
@@ -12,10 +23,6 @@ type BusItem = ItemOf<typeof i2cEvents>
 export type OverlayEnd = 'complete' | 'incomplete' | 'aborted' | 'nack'
 export type Field =
   | 'table-select'
-  | 'temperature-256ths-celsius'
-  | 'tx-bias-2microamp'
-  | 'tx-power-tenth-microwatt'
-  | 'rx-power-tenth-microwatt'
   | 'auxiliary-raw'
   | 'identifier'
   | 'alarm-flags'
@@ -26,13 +33,9 @@ export type Field =
   | 'serial-number-byte'
   | 'date-code-byte'
   | 'unknown-table'
-  | 'signal-data-rate-megabits'
   | 'lineside-loopback'
   | 'xfi-loopback'
   | 'synchronous-refclk'
-  | 'vps-lowest-millivolts'
-  | 'vps-supply-millivolts'
-  | 'vps-bypassed-millivolts'
   | 'vps-bypass-enabled'
   | 'ber-byte'
   | 'wavelength-control-byte'
@@ -46,13 +49,6 @@ export type Field =
   | 'connector-code'
   | 'transceiver-byte'
   | 'encoding-mask'
-  | 'minimum-bitrate-megabits'
-  | 'maximum-bitrate-megabits'
-  | 'length-smf-meters'
-  | 'length-extended-50um-meters'
-  | 'length-50um-meters'
-  | 'length-625um-meters'
-  | 'length-copper-meters'
   | 'transmitter-technology-code'
   | 'wavelength-controlled'
   | 'cooled-transmitter'
@@ -60,18 +56,6 @@ export type Field =
   | 'tunable-transmitter'
   | 'cdr-support-mask'
   | 'vendor-revision-byte'
-  | 'wavelength-picometers'
-  | 'wavelength-tolerance-picometers'
-  | 'maximum-case-celsius'
-  | 'maximum-power-milliwatts'
-  | 'power-down-milliwatts'
-  | 'current-5v-milliamps'
-  | 'current-33v-milliamps'
-  | 'current-18v-milliamps'
-  | 'current-negative-5v-milliamps'
-  | 'manufacture-year'
-  | 'manufacture-month'
-  | 'manufacture-day'
   | 'diagnostics-ber-supported'
   | 'rx-power-average'
   | 'enhanced-options-mask'
@@ -79,6 +63,13 @@ export type Field =
   | 'auxiliary-2-type'
   | 'vendor-specific-byte'
   | 'register'
+export type Temperature = 'module' | 'maximum-case'
+export type Current = 'tx-bias' | 'supply-5v' | 'supply-33v' | 'supply-18v' | 'supply-negative-5v'
+export type Power = 'tx' | 'rx' | 'maximum' | 'power-down'
+export type Voltage = 'vps-lowest' | 'vps-supply' | 'vps-bypassed'
+export type BitRate = 'signal' | 'minimum' | 'maximum'
+export type Wavelength = 'nominal' | 'tolerance'
+export type DatePart = 'year' | 'month' | 'day'
 export type Capability =
   | '10gbase-sr'
   | '10gbase-lr'
@@ -140,13 +131,7 @@ export type Capability =
   | 'active-fec'
   | 'wavelength-tunable'
   | 'cmu-refclk'
-export type ThresholdChannel =
-  | 'temperature-256ths-celsius'
-  | 'tx-bias-2microamp'
-  | 'tx-power-tenth-microwatt'
-  | 'rx-power-tenth-microwatt'
-  | 'auxiliary-1-raw'
-  | 'auxiliary-2-raw'
+export type OpticalPower = 'tx' | 'rx'
 export type ThresholdLevel = 'high-alarm' | 'low-alarm' | 'high-warning' | 'low-warning'
 export type AuxiliaryType =
   | 'not-implemented'
@@ -190,39 +175,150 @@ export type Description =
   | '1550nm-eml'
   | 'copper-or-other'
 export type DeviceEvent =
-  | { kind: 'begin'; op: u64; tx: u64; read: bool; ack: bool }
-  | { kind: 'pointer'; op: u64; register: u8; ack: bool }
-  | { kind: 'byte'; op: u64; register: u8 | undefined; value: u8; read: bool; ack: bool }
-  | { kind: 'field'; op: u64; register: u8; field: Field; value: u32; negative: bool; valid: bool }
-  | { kind: 'auxiliary-type'; op: u64; channel: u8; code: u8; type: AuxiliaryType }
+  | { kind: 'begin'; op: Measure<u64, 'id'>; tx: Measure<u64, 'id'>; read: bool; ack: bool }
+  | { kind: 'pointer'; op: Measure<u64, 'id'>; register: u8; ack: bool }
+  | {
+      kind: 'byte'
+      op: Measure<u64, 'id'>
+      register: u8 | undefined
+      value: u8
+      read: bool
+      ack: bool
+    }
+  | {
+      kind: 'field'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Field
+      value: u32
+      negative: bool
+      valid: bool
+    }
+  | {
+      kind: 'auxiliary-type'
+      op: Measure<u64, 'id'>
+      channel: Measure<u8, 'count'>
+      code: u8
+      type: AuxiliaryType
+    }
   | {
       kind: 'link'
-      op: u64
+      op: Measure<u64, 'id'>
       register: u8
       medium: Medium
-      meters: u32 | undefined
+      meters: Measure<u32, { symbol: 'm' }> | undefined
       greaterThan: bool
       specified: bool
     }
-  | { kind: 'description'; op: u64; register: u8; code: u8; description: Description }
   | {
-      kind: 'threshold'
-      op: u64
+      kind: 'description'
+      op: Measure<u64, 'id'>
       register: u8
-      channel: ThresholdChannel
-      level: ThresholdLevel
-      value: u32
+      code: u8
+      description: Description
+    }
+  | {
+      kind: 'temperature'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Temperature
+      value: Measure<u64, '°C', -8>
       negative: bool
     }
-  | { kind: 'capability'; op: u64; register: u8; name: Capability; enabled: bool }
-  | { kind: 'end'; op: u64; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('xfp.events', 1).roles({
+  | {
+      kind: 'current'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Current
+      value: Measure<u32, 'A', -6>
+    }
+  | {
+      kind: 'power'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Power
+      value: Measure<u32, 'W', -7>
+    }
+  | {
+      kind: 'voltage'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Voltage
+      value: Measure<u32, 'V', -3>
+    }
+  | {
+      kind: 'bit-rate'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: BitRate
+      value: Measure<u32, { symbol: 'bit/s' }, 6>
+      valid: bool
+    }
+  | {
+      kind: 'wavelength'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Wavelength
+      value: Measure<u32, { symbol: 'm' }, -12>
+    }
+  | {
+      kind: 'manufacture-date'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: DatePart
+      value: Measure<u32, 'count'>
+      valid: bool
+    }
+  | {
+      kind: 'temperature-threshold'
+      op: Measure<u64, 'id'>
+      register: u8
+      level: ThresholdLevel
+      value: Measure<u64, '°C', -8>
+      negative: bool
+    }
+  | {
+      kind: 'bias-threshold'
+      op: Measure<u64, 'id'>
+      register: u8
+      level: ThresholdLevel
+      value: Measure<u32, 'A', -6>
+    }
+  | {
+      kind: 'power-threshold'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: OpticalPower
+      level: ThresholdLevel
+      value: Measure<u32, 'W', -7>
+    }
+  | {
+      kind: 'auxiliary-threshold'
+      op: Measure<u64, 'id'>
+      register: u8
+      channel: Measure<u8, 'count'>
+      level: ThresholdLevel
+      value: u16
+    }
+  | { kind: 'capability'; op: Measure<u64, 'id'>; register: u8; name: Capability; enabled: bool }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
+export const deviceEvents = eventSchema<DeviceEvent>('xfp.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
   field: { role: 'data', errorWhen: { valid: false } },
   end: 'framing',
-  threshold: 'data',
+  temperature: 'data',
+  current: 'data',
+  power: 'data',
+  voltage: 'data',
+  'bit-rate': { role: 'data', errorWhen: { valid: false } },
+  wavelength: 'data',
+  'manufacture-date': { role: 'data', errorWhen: { valid: false } },
+  'temperature-threshold': 'data',
+  'bias-threshold': 'data',
+  'power-threshold': 'data',
+  'auxiliary-threshold': 'data',
   capability: 'control',
   link: 'data',
   description: 'data',
@@ -398,6 +494,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     this.pointer = undefined
     await this.close(reason, where)
   }
+  /** 1/256 °C in units of 10⁻⁸ °C, which hold it exactly. */
+  celsius(raw: u32): u64 {
+    return (raw as u64) * 390625
+  }
   async field(
     op: u64,
     register: u8,
@@ -451,12 +551,6 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       this.half = undefined
       this.halfAt = undefined
       if (threshold) {
-        let channel: ThresholdChannel = 'temperature-256ths-celsius'
-        if (register >= 51) channel = 'auxiliary-2-raw'
-        else if (register >= 43) channel = 'auxiliary-1-raw'
-        else if (register >= 35) channel = 'rx-power-tenth-microwatt'
-        else if (register >= 27) channel = 'tx-power-tenth-microwatt'
-        else if (register >= 19) channel = 'tx-bias-2microamp'
         const position: u8 = ((register - 3) % 8) / 2
         const level: ThresholdLevel =
           position === 0
@@ -466,42 +560,72 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
               : position === 2
                 ? 'high-warning'
                 : 'low-warning'
-        const negative = register < 10 && (raw & 0x8000) !== 0
+        const at: u8 = register - 1
+        if (register < 10) {
+          const negative = (raw & 0x8000) !== 0
+          const value = this.celsius(negative ? 65536 - raw : raw)
+          await this.out.emit(
+            { kind: 'temperature-threshold', op, register: at, level, value, negative },
+            placed,
+          )
+        } else if (register < 27)
+          await this.out.emit(
+            { kind: 'bias-threshold', op, register: at, level, value: (raw as u32) * 2 },
+            placed,
+          )
+        else if (register < 43)
+          await this.out.emit(
+            {
+              kind: 'power-threshold',
+              op,
+              register: at,
+              field: register < 35 ? 'tx' : 'rx',
+              level,
+              value: raw,
+            },
+            placed,
+          )
+        else
+          await this.out.emit(
+            {
+              kind: 'auxiliary-threshold',
+              op,
+              register: at,
+              channel: register < 51 ? 1 : 2,
+              level,
+              value: raw,
+            },
+            placed,
+          )
+      } else if (register <= 189)
         await this.out.emit(
           {
-            kind: 'threshold',
+            kind: 'wavelength',
             op,
             register: register - 1,
-            channel,
-            level,
-            value: negative ? 65536 - raw : raw,
-            negative,
+            field: register === 187 ? 'nominal' : 'tolerance',
+            value: (raw as u32) * (register === 187 ? 50 : 5),
           },
-          placed,
-        )
-      } else if (register <= 189)
-        await this.field(
-          op,
-          register - 1,
-          register === 187 ? 'wavelength-picometers' : 'wavelength-tolerance-picometers',
-          (raw as u32) * (register === 187 ? 50 : 5),
-          false,
-          true,
           placed,
         )
       else {
         const valid = first >= 48 && first <= 57 && byte >= 48 && byte <= 57
         let value: u32 = valid ? ((first - 48) as u32) * 10 + (byte - 48) : 0
-        const field: Field =
-          register === 213
-            ? 'manufacture-year'
-            : register === 215
-              ? 'manufacture-month'
-              : 'manufacture-day'
+        const field: DatePart = register === 213 ? 'year' : register === 215 ? 'month' : 'day'
         let range = true
         if (register === 213) value += 2000
         else range = value >= 1 && value <= (register === 215 ? 12 : 31)
-        await this.field(op, register - 1, field, value, false, valid && range, placed)
+        await this.out.emit(
+          {
+            kind: 'manufacture-date',
+            op,
+            register: register - 1,
+            field,
+            value,
+            valid: valid && range,
+          },
+          placed,
+        )
       }
       return
     }
@@ -516,23 +640,43 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       const at = join(this.halfAt!, where)
       this.half = undefined
       this.halfAt = undefined
-      let field: Field = 'auxiliary-raw'
-      if (register === 97) field = 'temperature-256ths-celsius'
-      if (register === 101) field = 'tx-bias-2microamp'
-      if (register === 103) field = 'tx-power-tenth-microwatt'
-      if (register === 105) field = 'rx-power-tenth-microwatt'
-      const negative = register === 97 && (raw & 0x8000) !== 0
-      await this.field(op, register - 1, field, negative ? 65536 - raw : raw, negative, true, at)
+      const source: u8 = register - 1
+      if (register === 97) {
+        const negative = (raw & 0x8000) !== 0
+        const value = this.celsius(negative ? 65536 - raw : raw)
+        await this.out.emit(
+          { kind: 'temperature', op, register: source, field: 'module', value, negative },
+          at,
+        )
+      } else if (register === 101)
+        await this.out.emit(
+          { kind: 'current', op, register: source, field: 'tx-bias', value: (raw as u32) * 2 },
+          at,
+        )
+      else if (register === 103 || register === 105)
+        await this.out.emit(
+          {
+            kind: 'power',
+            op,
+            register: source,
+            field: register === 103 ? 'tx' : 'rx',
+            value: raw,
+          },
+          at,
+        )
+      else await this.field(op, source, 'auxiliary-raw', raw, false, true, at)
       return
     }
     if (register === 1) {
-      await this.field(
-        op,
-        register,
-        'signal-data-rate-megabits',
-        9500 + (byte >> 4) * 200,
-        false,
-        true,
+      await this.out.emit(
+        {
+          kind: 'bit-rate',
+          op,
+          register,
+          field: 'signal',
+          value: 9500 + (byte >> 4) * 200,
+          valid: true,
+        },
         where,
       )
       await this.field(op, register, 'lineside-loopback', (byte >> 2) & 1, false, true, where)
@@ -541,34 +685,19 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       return
     }
     if (register === 58) {
-      await this.field(
-        op,
-        register,
-        'vps-lowest-millivolts',
-        1800 - (byte >> 4) * 100,
-        false,
-        true,
+      await this.out.emit(
+        { kind: 'voltage', op, register, field: 'vps-lowest', value: 1800 - (byte >> 4) * 100 },
         where,
       )
-      await this.field(
-        op,
-        register,
-        'vps-supply-millivolts',
-        1800 - (byte & 15) * 100,
-        false,
-        true,
+      await this.out.emit(
+        { kind: 'voltage', op, register, field: 'vps-supply', value: 1800 - (byte & 15) * 100 },
         where,
       )
       return
     }
     if (register === 59) {
-      await this.field(
-        op,
-        register,
-        'vps-bypassed-millivolts',
-        1800 - (byte >> 4) * 100,
-        false,
-        true,
+      await this.out.emit(
+        { kind: 'voltage', op, register, field: 'vps-bypassed', value: 1800 - (byte >> 4) * 100 },
         where,
       )
       await this.field(op, register, 'vps-bypass-enabled', byte & 1, false, true, where)
@@ -596,28 +725,20 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
           where,
         )
       if (register === 140 || register === 141) {
-        await this.field(
-          op,
-          register,
-          register === 140 ? 'minimum-bitrate-megabits' : 'maximum-bitrate-megabits',
-          (byte as u32) * 100,
-          false,
-          byte !== 0,
+        await this.out.emit(
+          {
+            kind: 'bit-rate',
+            op,
+            register,
+            field: register === 140 ? 'minimum' : 'maximum',
+            value: (byte as u32) * 100,
+            valid: byte !== 0,
+          },
           where,
         )
         return
       }
       if (register >= 142 && register <= 146) {
-        const field: Field =
-          register === 142
-            ? 'length-smf-meters'
-            : register === 143
-              ? 'length-extended-50um-meters'
-              : register === 144
-                ? 'length-50um-meters'
-                : register === 145
-                  ? 'length-625um-meters'
-                  : 'length-copper-meters'
         const scale: u32 = register === 142 ? 1000 : register === 143 ? 2 : 1
         const medium: Medium =
           register === 142
@@ -643,8 +764,6 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
           },
           where,
         )
-        if (byte !== 0 && byte !== 255)
-          await this.field(op, register, field, (byte as u32) * scale, false, true, where)
         return
       }
       if (register === 147) {
@@ -673,48 +792,51 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         await this.field(op, register, 'tunable-transmitter', byte & 1, false, true, where)
         return
       }
+      if (register === 190) {
+        const value = this.celsius((byte as u32) * 256)
+        await this.out.emit(
+          { kind: 'temperature', op, register, field: 'maximum-case', value, negative: false },
+          where,
+        )
+        return
+      }
       if (register === 192 || register === 193) {
-        await this.field(
-          op,
-          register,
-          register === 192 ? 'maximum-power-milliwatts' : 'power-down-milliwatts',
-          (byte as u32) * (register === 192 ? 20 : 10),
-          false,
-          true,
+        await this.out.emit(
+          {
+            kind: 'power',
+            op,
+            register,
+            field: register === 192 ? 'maximum' : 'power-down',
+            value: (byte as u32) * (register === 192 ? 200000 : 100000),
+          },
           where,
         )
         return
       }
       if (register === 194) {
-        await this.field(op, register, 'current-5v-milliamps', (byte >> 4) * 50, false, true, where)
-        await this.field(
-          op,
-          register,
-          'current-33v-milliamps',
-          (byte & 15) * 100,
-          false,
-          true,
+        await this.out.emit(
+          { kind: 'current', op, register, field: 'supply-5v', value: (byte >> 4) * 50000 },
+          where,
+        )
+        await this.out.emit(
+          { kind: 'current', op, register, field: 'supply-33v', value: (byte & 15) * 100000 },
           where,
         )
         return
       }
       if (register === 195) {
-        await this.field(
-          op,
-          register,
-          'current-18v-milliamps',
-          (byte >> 4) * 100,
-          false,
-          true,
+        await this.out.emit(
+          { kind: 'current', op, register, field: 'supply-18v', value: (byte >> 4) * 100000 },
           where,
         )
-        await this.field(
-          op,
-          register,
-          'current-negative-5v-milliamps',
-          (byte & 15) * 50,
-          false,
-          true,
+        await this.out.emit(
+          {
+            kind: 'current',
+            op,
+            register,
+            field: 'supply-negative-5v',
+            value: (byte & 15) * 50000,
+          },
           where,
         )
         return
@@ -776,7 +898,6 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         if (register === 139) field = 'encoding-mask'
         if (register === 164) field = 'cdr-support-mask'
         if (register === 184 || register === 185) field = 'vendor-revision-byte'
-        if (register === 190) field = 'maximum-case-celsius'
         if (register === 221) field = 'enhanced-options-mask'
         if (register >= 224) field = 'vendor-specific-byte'
         if (register >= 148 && register <= 163) field = 'vendor-name-byte'
@@ -869,7 +990,17 @@ export const device = defineBusDecoder({
         pointer: 'Register pointer',
         byte: 'Register byte',
         field: 'Decoded field',
-        threshold: 'Alarm/warning threshold',
+        temperature: 'Temperature',
+        current: 'Current',
+        power: 'Power',
+        voltage: 'Voltage',
+        'bit-rate': 'Bit rate',
+        wavelength: 'Wavelength',
+        'manufacture-date': 'Manufacture date',
+        'temperature-threshold': 'Temperature threshold',
+        'bias-threshold': 'Bias current threshold',
+        'power-threshold': 'Optical power threshold',
+        'auxiliary-threshold': 'Auxiliary threshold',
         capability: 'Module capability',
         link: 'Supported link length',
         description: 'Physical interface',
@@ -877,12 +1008,12 @@ export const device = defineBusDecoder({
         end: 'End',
       },
       eventFields: {
-        channel: 'Threshold channel',
+        channel: 'Auxiliary channel',
         level: 'Threshold level',
         name: 'Capability',
         enabled: 'Enabled',
         medium: 'Medium',
-        meters: 'Meters',
+        meters: 'Length',
         greaterThan: 'Strict lower bound',
         specified: 'Length specified',
         code: 'Code',
@@ -909,7 +1040,17 @@ export const device = defineBusDecoder({
         pointer: '寄存器指针',
         byte: '寄存器字节',
         field: '解码字段',
-        threshold: '告警/警告阈值',
+        temperature: '温度',
+        current: '电流',
+        power: '功率',
+        voltage: '电压',
+        'bit-rate': '比特率',
+        wavelength: '波长',
+        'manufacture-date': '生产日期',
+        'temperature-threshold': '温度阈值',
+        'bias-threshold': '偏置电流阈值',
+        'power-threshold': '光功率阈值',
+        'auxiliary-threshold': '辅助阈值',
         capability: '模块能力',
         link: '支持的链路长度',
         description: '物理接口',
