@@ -1151,6 +1151,7 @@ useEventListener(scroller, 'gesturechange', (event: Event) => {
               :annotation="row.annotation"
               :selected="view.segment?.blockId ?? null"
               :time-of="capture.timeOf"
+              :samplerate="capture.samplerate"
               :format="entryFormat(decode.entries[row.group.decoder])"
               @pick="
                 (block) =>

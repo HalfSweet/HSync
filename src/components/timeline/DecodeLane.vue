@@ -3,8 +3,9 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useDecoderCopy } from '@/composables/useDecoderCopy'
+import { useEventReading } from '@/composables/useEventReading'
 import type { NumberFormat } from '@/decode/numberFormat'
-import { fieldTexts, primaryFields, valueText, type Wording } from '@/decode/present'
+import { fieldTexts, primaryFields, valueText } from '@/decode/present'
 import type { EventRole } from '@/ipc/bindings/EventRole'
 import type { EventRow } from '@/ipc/bindings/EventRow'
 import type { LaneBlock } from '@/ipc/bindings/LaneBlock'
@@ -32,6 +33,8 @@ const props = defineProps<{
   selected: string | null
   /** Converts a sample to seconds from the trigger, for tips. */
   timeOf: (sample: number) => number
+  /** Samples per second, for what an event measures in ticks. */
+  samplerate: number
   /** How numbers show. */
   format: NumberFormat
 }>()
@@ -48,12 +51,10 @@ const STATE_TEXT = 40
 const kindLabel = (kind: string) => copy.eventLabel(props.kind, kind)
 const fieldLabel = (field: string) => copy.eventFieldLabel(props.kind, field)
 
-const wording = computed<Wording>(() => ({
-  enumValue: (field, value) => copy.valueLabel(props.kind, field, value),
-  yes: t('decode.yes'),
-  no: t('decode.no'),
-  none: t('decode.none'),
-}))
+const reading = useEventReading(
+  () => props.kind,
+  () => props.samplerate,
+)
 
 const at = (sample: number) => formatTime(props.timeOf(sample), 4, 'ms')
 
@@ -92,7 +93,7 @@ function tipOf(event: EventRow): string {
       duration: formatTime(props.timeOf(event.end) - props.timeOf(event.start)),
     })
   }
-  const fields = fieldTexts(event.payload, props.format, wording.value).map(({ name, text }) =>
+  const fields = fieldTexts(event.payload, props.format, reading.value).map(({ name, text }) =>
     t('decode.field', { label: fieldLabel(name), value: text }),
   )
   return t('decode.blockTip', {
@@ -197,8 +198,14 @@ const pieces = computed<(DensePiece | EventPiece)[]>(() => {
       const state = props.annotation === 'states'
       const label = state ? '' : events.map((event) => kindLabel(event.kind)).join(' · ')
       const values = events.flatMap((event) =>
-        primaryFields(event.payload).map(([name, held]) =>
-          valueText(name, held, props.format, wording.value),
+        primaryFields(event.payload, reading.value.quantityOf).map(([name, held]) =>
+          valueText(
+            name,
+            held,
+            reading.value.quantityOf(event.kind, name),
+            props.format,
+            reading.value,
+          ),
         ),
       )
       // State names occupy their own row; show as much of the name as fits, with the

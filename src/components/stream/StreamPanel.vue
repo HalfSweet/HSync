@@ -7,9 +7,10 @@ import { useI18n } from 'vue-i18n'
 import AppIcon from '@/components/common/AppIcon.vue'
 import { defaultCaptureName, withExtension } from '@/composables/useFileActions'
 import { useDecoderCopy } from '@/composables/useDecoderCopy'
+import { useEventReading } from '@/composables/useEventReading'
 import { activeCatalog, typeOf } from '@/decode/catalog'
 import { entryFormat } from '@/decode/numberFormat'
-import { fieldTexts, isCounter, type Wording } from '@/decode/present'
+import { fieldTexts } from '@/decode/present'
 import { getBackend } from '@/ipc/backend'
 import { pickSavePath } from '@/ipc/dialogs'
 import type { EventRow } from '@/ipc/bindings/EventRow'
@@ -138,13 +139,10 @@ const format = computed(() =>
   entryFormat(stream.decoder === null ? undefined : decode.entries[stream.decoder]),
 )
 
-const wording = computed<Wording>(() => ({
-  enumValue: (field, value) =>
-    type.value === undefined ? value : labels.valueLabel(type.value, field, value),
-  yes: t('decode.yes'),
-  no: t('decode.no'),
-  none: t('decode.none'),
-}))
+const reading = useEventReading(
+  () => type.value,
+  () => capture.samplerate,
+)
 
 /** A sample's time in ms with `decimals` decimals, relative to the trigger point. */
 function ms(sample: number, decimals: number): string {
@@ -176,8 +174,8 @@ const kinds = computed(() => {
 // longest number seen in the listing, and never narrows while it lasts, so rows do not shift.
 const counter = computed(() => {
   for (const event of events.value) {
-    const name = event.fields.find(isCounter)
-    if (name !== undefined) return fieldLabel(name)
+    const id = event.fields.find((field) => field.quantity?.unit === 'id')
+    if (id !== undefined) return fieldLabel(id.name)
   }
   return null
 })
@@ -229,7 +227,7 @@ function fieldLabel(name: string): string {
 
 /** The fields of an event as copied and exported, "label: value" each, in the contract's order. */
 function cellsOf(row: EventRow): string[] {
-  return fieldTexts(row.payload, format.value, wording.value).map(({ name, text }) =>
+  return fieldTexts(row.payload, format.value, reading.value).map(({ name, text }) =>
     t('decode.field', { label: fieldLabel(name), value: text }),
   )
 }
@@ -247,7 +245,7 @@ const NO_PARTS: RowParts = { counter: null, cells: [] }
 
 /** An event's fields as its row shows them. */
 function partsOf(row: EventRow, kind: string): RowParts {
-  return rowParts(fieldTexts(row.payload, format.value, wording.value), kind, fieldLabel)
+  return rowParts(fieldTexts(row.payload, format.value, reading.value), kind, fieldLabel)
 }
 
 // Virtual list: only the rows in sight, and a few more.
@@ -394,7 +392,7 @@ const details = computed(() => {
     kind: kindText(row),
     time: time(row),
     length: length > 0 ? formatSpan(length) : null,
-    fields: fieldTexts(row.payload, format.value, wording.value).map(({ name, text }) => ({
+    fields: fieldTexts(row.payload, format.value, reading.value).map(({ name, text }) => ({
       name,
       label: fieldLabel(name),
       text,
