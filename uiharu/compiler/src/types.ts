@@ -8,7 +8,7 @@
 
 import ts from 'typescript'
 
-import type { Field, Type, TypeDef, UnionVariant } from './ir.ts'
+import type { Field, Quantity, Type, TypeDef, UnionVariant } from './ir.ts'
 import { CompileError } from './program.ts'
 
 /** The runtime's types, by the name of the DSL interface that declares them. */
@@ -19,6 +19,12 @@ const RUNTIME_TYPES: Record<string, string> = {
   ChannelMask: 'mask',
   Transaction: 'cursor',
 }
+
+/** The units that count, which have no scale. */
+const COUNTING: readonly string[] = ['tick', 'count', 'id']
+
+/** The largest exponent of a quantity, either way: what a `u64` can span. */
+const MAX_EXPONENT = 18
 
 /** Maps TypeScript types to IR types and collects type declarations. */
 export class Types {
@@ -205,6 +211,86 @@ export class Types {
     }
   }
 
+  /** The property by which `Measure` marks a type, if it is one. */
+  private quantityProperty(type: ts.Type): ts.Symbol | undefined {
+    return type
+      .getProperties()
+      .find((property) => String(property.escapedName).startsWith('__@quantity'))
+  }
+
+  /** What a field of this type measures: the unit and the scale of its `Measure`. */
+  quantityOf(type: ts.Type, at: ts.Node): Quantity | undefined {
+    const bare = this.checker.getNonNullableType(type)
+    const property = this.quantityProperty(bare)
+    if (!property) return undefined
+    const brand = this.checker.getNonNullableType(this.checker.getTypeOfSymbol(property))
+    const [unit, exponent] = this.checker.isTupleType(brand)
+      ? this.checker.getTypeArguments(brand as ts.TypeReference)
+      : []
+    if (!unit || !exponent) throw new CompileError(at, 'a field has one Measure, of one quantity')
+    if (!exponent.isNumberLiteral() || !Number.isInteger(exponent.value)) {
+      throw new CompileError(at, 'the exponent of a Measure is an integer literal')
+    }
+    const scale = exponent.value
+    if (Math.abs(scale) > MAX_EXPONENT) {
+      throw new CompileError(at, `the exponent of a Measure is within ±${MAX_EXPONENT}`)
+    }
+    const scaled = scale === 0 ? {} : { exponent: scale }
+    if (unit.isStringLiteral()) {
+      if (scale !== 0 && COUNTING.includes(unit.value)) {
+        throw new CompileError(at, `a Measure in ${unit.value} has no exponent`)
+      }
+      return { unit: unit.value, ...scaled }
+    }
+    const named = unit.getProperty('symbol')
+    const symbol = named && this.checker.getTypeOfSymbol(named)
+    if (!symbol?.isStringLiteral()) {
+      throw new CompileError(at, 'the unit of a Measure is one unit, or one symbol as a literal')
+    }
+    if (!/^[^\s\p{Cc}]{1,8}$/u.test(symbol.value)) {
+      throw new CompileError(at, 'the symbol of a unit is 1 to 8 characters without spaces')
+    }
+    if (this.isNamedUnit(symbol.value)) {
+      throw new CompileError(at, `write the unit ${symbol.value} by its name, not as a symbol`)
+    }
+    return { unit: { symbol: symbol.value }, ...scaled }
+  }
+
+  /** Whether the DSL's `Unit` names a unit. */
+  private isNamedUnit(name: string): boolean {
+    const declaration = this.lib.statements.find(
+      (statement): statement is ts.TypeAliasDeclaration =>
+        ts.isTypeAliasDeclaration(statement) && statement.name.text === 'Unit',
+    )
+    if (!declaration) return false
+    const units = this.checker.getTypeFromTypeNode(declaration.type)
+    return (
+      units.isUnion() && units.types.some((unit) => unit.isStringLiteral() && unit.value === name)
+    )
+  }
+
+  /** A quantity belongs to a direct integer field, optional or not, never to a nested type. */
+  checkMeasure(type: ts.Type, at: ts.Node, field: boolean): void {
+    const bare = this.checker.getNonNullableType(type)
+    if (field && this.quantityProperty(bare) && this.widthOf(bare) !== undefined) {
+      if (this.isHex(bare) || this.isChannel(bare)) {
+        throw new CompileError(at, 'a Channel or a HexU64 has no Measure')
+      }
+      return
+    }
+    const contains = (part: ts.Type): boolean => {
+      if (this.quantityProperty(part)) return true
+      if (part.isUnion()) return part.types.some(contains)
+      if (this.checker.isTupleType(part)) {
+        return this.checker.getTypeArguments(part as ts.TypeReference).some(contains)
+      }
+      return part.aliasTypeArguments?.some(contains) ?? false
+    }
+    if (contains(type)) {
+      throw new CompileError(at, 'Measure is only supported as the type of an integer field')
+    }
+  }
+
   /** Whether a type is object types tagged by `kind`, declared under a name or not (the items
    * a frame cursor hands out are such a union without a name). */
   isTaggedUnion(type: ts.Type): boolean {
@@ -326,6 +412,7 @@ export class Types {
   mapNode(node: ts.TypeNode, field = false): Type {
     const type = this.checker.getTypeFromTypeNode(node)
     this.checkHex(type, node, field)
+    this.checkMeasure(type, node, field)
     this.checkFixedArray(type, node)
     const mapped = this.map(type)
     if (mapped === undefined) {
@@ -444,6 +531,8 @@ export class Types {
           const field = this.fields((member as ts.TypeLiteralNode).members, member)[0] as Field
           if (field.json)
             throw new CompileError(member, 'an external enum payload cannot use HexU64')
+          if (field.quantity)
+            throw new CompileError(member, 'an external enum payload cannot use Measure')
           return { name: field.name, payload: field.type }
         })
         if (new Set(variants.map((variant) => variant.name)).size !== variants.length) {
@@ -511,6 +600,8 @@ export class Types {
       const field: Field = { name, type: this.mapNode(member.type, true) }
       if (this.isHex(this.checker.getTypeFromTypeNode(member.type))) field.json = 'hex-u64'
       if (this.isChannelNode(member.type)) field.channel = true
+      const quantity = this.quantityOf(this.checker.getTypeFromTypeNode(member.type), member.type)
+      if (quantity) field.quantity = quantity
       return field
     })
   }

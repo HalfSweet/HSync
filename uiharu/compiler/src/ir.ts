@@ -19,6 +19,13 @@ export interface Field {
   type: Type
   channel?: true
   json?: 'hex-u64'
+  quantity?: Quantity
+}
+
+/** What a field's number is: the integer × 10^`exponent` × `unit`. */
+export interface Quantity {
+  unit: string | { symbol: string }
+  exponent?: number
 }
 
 export interface UnionVariant {
@@ -161,7 +168,7 @@ export interface Decoder {
 }
 
 export interface Module {
-  ir: 1
+  ir: 2
   name: string
   types?: TypeDef[]
   contracts?: Contract[]

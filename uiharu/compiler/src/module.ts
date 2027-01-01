@@ -138,7 +138,7 @@ class ModuleLowerer {
     for (const method of decoder.methods) {
       this.markBorrows(method, decoder, functions, decoder.methods, mutable)
     }
-    const module: Module = { ir: 1, name: definition.name, decoder }
+    const module: Module = { ir: 2, name: definition.name, decoder }
     if (this.typeDefs.length) module.types = this.typeDefs
     if (this.contracts.length) module.contracts = this.contracts
     if (this.imports.length) module.imports = this.imports
@@ -158,7 +158,7 @@ class ModuleLowerer {
     }
     const functions = this.freeFunctions()
     this.mutableParams(functions, [])
-    const module: Module = { ir: 1, name: path.basename(this.file.fileName, '.ts') }
+    const module: Module = { ir: 2, name: path.basename(this.file.fileName, '.ts') }
     if (this.typeDefs.length) module.types = this.typeDefs
     module.contracts = this.contracts
     if (this.imports.length) module.imports = this.imports
