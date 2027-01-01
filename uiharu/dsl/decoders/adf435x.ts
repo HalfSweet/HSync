@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
+/* eslint-disable @typescript-eslint/no-empty-object-type -- DSL integer widths and empty configuration records carry IR meaning. */
 
 /** ADF4351 32-bit latch words and every nonreserved register field; RF frequency/state not inferred.
  * Public specification: https://www.analog.com/media/en/technical-documentation/data-sheets/adf4351.pdf .

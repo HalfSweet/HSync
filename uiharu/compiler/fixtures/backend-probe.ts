@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- These casts exercise DSL integer-width semantics that differ from TypeScript number semantics. */
 
 /** Backend acceptance source; kept outside the production decoder/catalog roots. */
 import type { Channel, bool, u8, u16, u64 } from 'uiharu'

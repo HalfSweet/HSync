@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
+
 /** Native SD SDR command, CID/CSD and read/write data transport from the SD Association
  * Physical Layer Simplified Specification v2.00 §§3.6,4.3–4.5,4.9,5:
  * https://chlazza.nfshost.com/docs/Simplified_Physical_Layer_Spec.pdf .

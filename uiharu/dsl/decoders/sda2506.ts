@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
+
 /** Siemens SDA2506-5/-6 serial EEPROM, original 1994 Semiconductor Group data sheet:
  * https://dtsheet.com/doc/196319/infineon-sda2506-5 . Input shifts LSB first
  * while CE is high; CE falling latches the last 8/16-bit instruction. CE-low

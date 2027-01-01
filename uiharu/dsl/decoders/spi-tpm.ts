@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Loop indices require an explicit IR width. */
+
 /** TPM PTP SPI register transfers and wait-state flow control, ST33TPHF2XSPI
  * datasheet SPI interface: https://www.st.com/resource/en/datasheet/st33tphf2xspi.pdf .
  * Four-byte header, read/write, 1..64 bytes, 24-bit address. Readiness is the last

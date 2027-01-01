@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation; TypeScript aliases alone do not encode these semantics. */
 
 /**
  * ITM/DWT packets from unformatted asynchronous SWO UART bytes. Arm DDI0553B.y,

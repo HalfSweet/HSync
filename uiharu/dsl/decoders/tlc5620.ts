@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Casts retain field widths in IR. */
+
 /** TI TLC5620 SLAS081E §§data interface, figs1–4, table2:
  * https://www.ti.com/lit/ds/symlink/tlc5620.pdf . DATA shifts on CLK falling.
  * LOAD falling latches the last eleven bits (leading byte padding is allowed).

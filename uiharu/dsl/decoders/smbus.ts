@@ -369,7 +369,7 @@ class Smbus extends BusDecoder<Config, BusItem, Event, End> {
           if (!item.ack) this.nack = true
           this.read = item.read
           active = true
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- The DSL IR requires an explicit u8 narrowing at this boundary.
+
           this.crc = crc8(this.crc, ((item.address << 1) | (item.read ? 1 : 0)) as u8)
           await this.out.emit(
             { kind: 'address', tx: this.tx, address: item.address, read: item.read, ack: item.ack },

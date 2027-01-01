@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** AVR signature observations from Microchip AT15007 §3.6. No GPL tables or
  * implementation copied. Additional part signatures remain numeric observations. */
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation. */
+
 import type { Measure, u8, u16, u32, u64, Range, Tick, Provenance } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, join } from 'uiharu'
 import { ispEvents, type IspEvent } from '../contracts/avr-isp'

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
+
 /** Sitronix st7735 four-wire serial write interface; D/C distinguishes command and data.
  * Original manufacturer specification: https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/908/ST7735S_5F00_v1.3.pdf .
  * Raw parameters, CASET/RASET windows and RGB565/RGB666 pixel values after observed
