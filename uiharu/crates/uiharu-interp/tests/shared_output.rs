@@ -89,7 +89,7 @@ fn an_independent_producer_emits_the_imported_contract_as_native_events() {
 #[test]
 fn the_output_import_must_match_the_schema_version() {
     let mut module = producer();
-    module.imports[0].contract.schema.version = 2;
+    module.imports[0].contract.schema.version += 1;
     let error = Program::load(&module).expect_err("the output version is unavailable");
     assert!(error.to_string().contains("decoder.output"), "{error}");
 }

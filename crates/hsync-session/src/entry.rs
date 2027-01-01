@@ -358,6 +358,39 @@ mod tests {
     }
 
     #[test]
+    fn the_catalog_says_what_the_numbers_of_events_are() {
+        let catalog = crate::catalog();
+        let pwm = catalog
+            .iter()
+            .find(|entry| entry.name == "pwm")
+            .expect("PWM");
+        let fields = serde_json::to_value(&pwm.events[0].fields).expect("serializes");
+        assert_eq!(
+            fields,
+            json!([
+                { "name": "periodTicks", "quantity": { "unit": "tick", "exponent": 0 } },
+                { "name": "activeTicks", "quantity": { "unit": "tick", "exponent": 0 } },
+                { "name": "duty", "quantity": { "unit": "ratio", "exponent": -6 } }
+            ])
+        );
+        let spi = catalog
+            .iter()
+            .find(|entry| entry.name == "spi")
+            .expect("SPI");
+        let word = spi
+            .events
+            .iter()
+            .find(|event| event.kind == "word")
+            .expect("a word");
+        let mosi = word
+            .fields
+            .iter()
+            .find(|field| field.name == "mosi")
+            .expect("MOSI");
+        assert_eq!(mosi.quantity, None, "a word the bus carried");
+    }
+
+    #[test]
     fn an_entry_describes_a_pipeline_over_the_capture() {
         let entry = DecoderEntry::parse(&json!({
             "nodes": {

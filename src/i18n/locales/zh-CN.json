@@ -1139,7 +1139,7 @@
     },
     "pwm": {
       "name": "PWM",
-      "summary": "测量 PWM 信号线的每个周期：周期与有效时长",
+      "summary": "测量 PWM 信号线的每个周期：周期、有效时长与占空比",
       "field": {
         "channel": "信号线",
         "polarity": "极性"
@@ -1154,8 +1154,9 @@
         "cycle": "周期"
       },
       "eventField": {
-        "periodTicks": "周期 (采样点)",
-        "activeTicks": "有效时长 (采样点)"
+        "periodTicks": "周期",
+        "activeTicks": "有效时长",
+        "duty": "占空比"
       }
     },
     "sdcard-spi": {

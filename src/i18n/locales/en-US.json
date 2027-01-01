@@ -1139,7 +1139,7 @@
     },
     "pwm": {
       "name": "PWM",
-      "summary": "Each cycle of a PWM line: its period and its active time",
+      "summary": "Each cycle of a PWM line: its period, active time and duty cycle",
       "field": {
         "channel": "Signal line",
         "polarity": "Polarity"
@@ -1154,8 +1154,9 @@
         "cycle": "Cycle"
       },
       "eventField": {
-        "periodTicks": "Period (ticks)",
-        "activeTicks": "Active time (ticks)"
+        "periodTicks": "Period",
+        "activeTicks": "Active time",
+        "duty": "Duty cycle"
       }
     },
     "sdcard-spi": {

@@ -38,10 +38,13 @@ fn lines(items: &[Item<PwmEvent>]) -> Vec<String> {
                 let PwmEvent::Cycle {
                     period_ticks,
                     active_ticks,
+                    duty,
                 } = event.payload;
                 // A cycle covers its own ticks and is decided by the leading edge after it.
                 assert_eq!(event.span.end, event.settled, "{event:?}");
                 assert_eq!(event.span.len(), period_ticks, "{event:?}");
+                let millionths = active_ticks * 1_000_000 / period_ticks;
+                assert_eq!(u64::from(duty), millionths, "{event:?}");
                 Some(cycle(
                     period_ticks,
                     active_ticks,

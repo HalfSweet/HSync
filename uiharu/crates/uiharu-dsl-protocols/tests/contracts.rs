@@ -55,9 +55,10 @@ fn pwm_and_uart_events_serialize_as_the_contracts_spell_them() {
     assert_eq!(
         json(&PwmEvent::Cycle {
             period_ticks: 1000,
-            active_ticks: 250
+            active_ticks: 250,
+            duty: 250_000,
         }),
-        r#"{"kind":"cycle","periodTicks":1000,"activeTicks":250}"#
+        r#"{"kind":"cycle","periodTicks":1000,"activeTicks":250,"duty":250000}"#
     );
     assert_eq!(
         json(&UartEvent::Frame {

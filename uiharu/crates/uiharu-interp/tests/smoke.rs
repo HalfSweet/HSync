@@ -147,7 +147,7 @@ fn an_interpreted_pwm_decoder_measures_the_cycles_the_generated_one_measures() {
     let events = interpreted.events();
     assert_eq!(
         events[0].payload.0,
-        serde_json::json!({ "kind": "cycle", "periodTicks": 100, "activeTicks": 25 })
+        serde_json::json!({ "kind": "cycle", "periodTicks": 100, "activeTicks": 25, "duty": 250_000 })
     );
     assert_eq!(interpreted.items, as_dyn(&compiled.items));
     assert!(matches!(interpreted.items.last(), Some(Item::End(_))));

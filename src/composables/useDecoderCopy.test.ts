@@ -41,11 +41,13 @@ describe('useDecoderCopy', () => {
     i18n.global.locale.value = 'en-US'
     const copy = words()
     expect(copy.typeName('pwm')).toBe('PWM')
-    expect(copy.typeSummary('pwm')).toBe('Each cycle of a PWM line: its period and its active time')
+    expect(copy.typeSummary('pwm')).toBe(
+      'Each cycle of a PWM line: its period, active time and duty cycle',
+    )
     expect(copy.fieldLabel('pwm', 'channel')).toBe('Signal line')
     expect(copy.valueLabel('pwm', 'polarity', 'active-low')).toBe('Active low')
     expect(copy.eventLabel('pwm', 'cycle')).toBe('Cycle')
-    expect(copy.eventFieldLabel('pwm', 'periodTicks')).toBe('Period (ticks)')
+    expect(copy.eventFieldLabel('pwm', 'periodTicks')).toBe('Period')
     expect(copy.categoryName('line')).toBe('Signal line')
     expect(copy.typeName('my-sensor')).toBe('my-sensor')
     expect(copy.typeSummary('my-sensor')).toBe('')
@@ -75,6 +77,6 @@ describe('useDecoderCopy', () => {
     expect(copy.fieldLabel('pwm', 'channel')).toBe('Line')
     // What the module's copy leaves out comes from the interface's copy for the name.
     expect(copy.fieldLabel('pwm', 'polarity')).toBe('极性')
-    expect(copy.typeSummary('pwm')).toBe('测量 PWM 信号线的每个周期：周期与有效时长')
+    expect(copy.typeSummary('pwm')).toBe('测量 PWM 信号线的每个周期：周期、有效时长与占空比')
   })
 })

@@ -744,7 +744,7 @@ mod tests {
             .iter()
             .map(|field| field.name.as_str())
             .collect();
-        assert_eq!(fields, ["periodTicks", "activeTicks"]);
+        assert_eq!(fields, ["periodTicks", "activeTicks", "duty"]);
     }
 
     #[test]

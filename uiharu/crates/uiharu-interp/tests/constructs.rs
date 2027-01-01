@@ -588,7 +588,8 @@ fn modules_the_backend_would_not_emit_are_refused() {
 fn tally() -> Json {
     let pwm_event = json!({ "name": "PwmEvent", "type": "union", "variants": [
         { "name": "cycle", "fields": [
-            { "name": "periodTicks", "type": "u64" }, { "name": "activeTicks", "type": "u64" }] }] });
+            { "name": "periodTicks", "type": "u64" }, { "name": "activeTicks", "type": "u64" },
+            { "name": "duty", "type": "u32" }] }] });
     json!({
         "ir": 1,
         "name": "tally",
@@ -602,12 +603,12 @@ fn tally() -> Json {
         ],
         "contracts": [{ "schema": { "name": "tally.events", "version": 1 }, "event": "TallyEvent" }],
         "imports": [{ "module": "pwm", "types": [pwm_event],
-            "contract": { "schema": { "name": "pwm.events", "version": 1 }, "event": "PwmEvent" } }],
+            "contract": { "schema": { "name": "pwm.events", "version": 2 }, "event": "PwmEvent" } }],
         "decoder": {
             "name": "tally",
             "category": "device",
             "config": { "type": "TallyConfig", "defaults": {} },
-            "input": { "kind": "stream", "schema": { "name": "pwm.events", "version": 1 } },
+            "input": { "kind": "stream", "schema": { "name": "pwm.events", "version": 2 } },
             "output": { "schema": { "name": "tally.events", "version": 1 } },
             "state": [
                 { "name": "cycles", "type": "u32", "init": lit(0) },
