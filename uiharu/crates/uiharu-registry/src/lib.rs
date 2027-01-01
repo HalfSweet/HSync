@@ -35,6 +35,6 @@ pub use description::{Connection, Description, NodeDescription, SourceDescriptio
 pub use dynamic::{DynItem, DynReader, TypedReader};
 pub use kinds::{Bridge, KINDS, Kind, kind};
 pub use manifest::{
-    Category, EventKind, EventRole, Field, FieldKind, LOGIC, Locale, Manifest, Port, Role,
-    manifests,
+    Category, EventField, EventKind, EventRole, Field, FieldKind, LOGIC, Locale, Manifest,
+    NamedUnit, Port, Quantity, Role, Unit, manifests,
 };

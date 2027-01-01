@@ -3,8 +3,9 @@
 
 use std::path::Path;
 
-use hsync_session::{CatalogEntry, CatalogFieldKind, Workspace};
+use hsync_session::{CatalogEntry, CatalogFieldKind, CatalogQuantity, Workspace};
 use serde::Serialize;
+use uiharu_registry::Unit;
 
 use crate::args::Args;
 use crate::error::CliError;
@@ -268,8 +269,13 @@ fn show_protocol(catalog: &[CatalogEntry], name: &str, json: bool) -> Result<(),
                 CatalogFieldKind::Text => "text".to_owned(),
             };
             let opt = if field.optional { ", optional" } else { "" };
+            let unit = field
+                .quantity
+                .as_ref()
+                .map(|quantity| format!(", unit={}", quantity_text(quantity)))
+                .unwrap_or_default();
             outln!(
-                "    {:<18} {:<26} default={}{opt}",
+                "    {:<18} {:<26} default={}{unit}{opt}",
                 field.name,
                 kind,
                 field.default
@@ -278,7 +284,15 @@ fn show_protocol(catalog: &[CatalogEntry], name: &str, json: bool) -> Result<(),
     }
     outln!("  events ({}):", out.entry.events.len());
     for ev in &out.entry.events {
-        outln!("    {:<18} fields=[{}]", ev.kind, ev.fields.join(", "));
+        let fields: Vec<String> = ev
+            .fields
+            .iter()
+            .map(|field| match &field.quantity {
+                Some(quantity) => format!("{} ({})", field.name, quantity_text(quantity)),
+                None => field.name.clone(),
+            })
+            .collect();
+        outln!("    {:<18} fields=[{}]", ev.kind, fields.join(", "));
     }
     if !out.upstream_providers.is_empty() {
         outln!("  stacks on: {}", out.upstream_providers.join(", "));
@@ -291,6 +305,18 @@ fn show_protocol(catalog: &[CatalogEntry], name: &str, json: bool) -> Result<(),
     }
     outln!("  example: {}", out.example);
     Ok(())
+}
+
+/// The unit of a raw number and its scale: `tick`, `V×10^-6`.
+fn quantity_text(quantity: &CatalogQuantity) -> String {
+    let unit = match &quantity.unit {
+        Unit::Named(unit) => unit.name(),
+        Unit::Symbol { symbol } => symbol,
+    };
+    match quantity.exponent {
+        0 => unit.to_owned(),
+        exponent => format!("{unit}×10^{exponent}"),
+    }
 }
 
 fn build_example(entry: &CatalogEntry, upstreams: &[String]) -> String {

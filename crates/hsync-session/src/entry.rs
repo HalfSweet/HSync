@@ -184,6 +184,10 @@ pub struct CatalogField {
     pub kind: CatalogFieldKind,
     /// Whether the field may be left unset (`null`).
     pub optional: bool,
+    /// What an integer measures, when it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quantity: Option<CatalogQuantity>,
     /// The value taken when the field is left out.
     #[ts(type = "unknown")]
     pub default: Value,
@@ -207,7 +211,40 @@ pub enum CatalogFieldKind {
 #[ts(export)]
 pub struct CatalogEvent {
     pub kind: String,
-    pub fields: Vec<String>,
+    pub fields: Vec<CatalogEventField>,
+}
+
+/// A field of an event.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct CatalogEventField {
+    pub name: String,
+    /// What the field's number measures or counts; none for a word the bus carried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quantity: Option<CatalogQuantity>,
+}
+
+/// What a number is: the integer × 10^`exponent` × `unit`. How it shows is the interface's
+/// choice.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct CatalogQuantity {
+    /// A unit by name, or any other by its symbol.
+    #[ts(
+        type = "'s' | 'Hz' | 'V' | 'A' | 'W' | '°C' | 'ratio' | 'tick' | 'count' | 'id' | { symbol: string }"
+    )]
+    pub unit: uiharu_registry::Unit,
+    pub exponent: i8,
+}
+
+impl From<&uiharu_registry::Quantity> for CatalogQuantity {
+    fn from(quantity: &uiharu_registry::Quantity) -> Self {
+        Self {
+            unit: quantity.unit.clone(),
+            exponent: quantity.exponent,
+        }
+    }
 }
 
 fn catalog_entry(kind: &KindRef<'_>, module: Option<&str>) -> CatalogEntry {
@@ -241,6 +278,7 @@ fn catalog_entry(kind: &KindRef<'_>, module: Option<&str>) -> CatalogEntry {
                     FieldKind::Text => CatalogFieldKind::Text,
                 },
                 optional: field.optional,
+                quantity: field.quantity.as_ref().map(CatalogQuantity::from),
                 default: defaults
                     .as_ref()
                     .and_then(|defaults| defaults.get(&field.name).cloned())
@@ -252,7 +290,14 @@ fn catalog_entry(kind: &KindRef<'_>, module: Option<&str>) -> CatalogEntry {
             .iter()
             .map(|event| CatalogEvent {
                 kind: event.kind.clone(),
-                fields: event.fields.clone(),
+                fields: event
+                    .fields
+                    .iter()
+                    .map(|field| CatalogEventField {
+                        name: field.name.clone(),
+                        quantity: field.quantity.as_ref().map(CatalogQuantity::from),
+                    })
+                    .collect(),
             })
             .collect(),
         module: module.map(ToOwned::to_owned),
@@ -301,6 +346,16 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// The interface's type lists the units by name; it must list every one.
+    #[test]
+    fn the_catalog_declares_every_unit_to_the_interface() {
+        let declared = CatalogQuantity::decl(&ts_rs::Config::default());
+        for unit in uiharu_registry::NamedUnit::ALL {
+            let name = format!("'{}'", unit.name());
+            assert!(declared.contains(&name), "{name} in {declared}");
+        }
+    }
 
     #[test]
     fn an_entry_describes_a_pipeline_over_the_capture() {
