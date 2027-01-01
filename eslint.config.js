@@ -50,6 +50,18 @@ export default withVueTs(
     },
   },
 
+  {
+    name: 'hsync/uiharu-dsl',
+    files: ['uiharu/dsl/**/*.ts', 'uiharu/compiler/fixtures/**/*.ts'],
+    rules: {
+      // A cast between integer types changes the value, which these rules cannot see:
+      // fixing them would delete it.
+      '@typescript-eslint/no-unnecessary-type-assertion': 'off',
+      // The DSL's integers are branded numbers; TypeScript itself checks the operand.
+      '@typescript-eslint/no-unsafe-unary-minus': 'off',
+    },
+  },
+
   // Formatting is owned by Prettier.
   prettierConfig,
 )
