@@ -27,7 +27,7 @@ export function formatNumber(value: number, format: NumberFormat): string {
       return String(value)
     case 'ascii':
       if (value >= 0x21 && value <= 0x7e) return String.fromCharCode(value)
-      return `[${padded(magnitude, 16)}]`
+      return `[${sign}${padded(magnitude, 16)}]`
   }
 }
 
