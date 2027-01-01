@@ -1,5 +1,5 @@
 /** How a data stream row shows an event's fields (DESIGN.md §9). */
-import { isCounter, type FieldText } from '@/decode/present'
+import type { FieldText } from '@/decode/present'
 
 /** A field in a row: its label, left out where it repeats the event's kind, and its value. */
 export interface RowCell {
@@ -22,7 +22,7 @@ export function rowParts(
   kind: string,
   labelOf: (name: string) => string,
 ): RowParts {
-  const counterAt = fields.findIndex(({ name }) => isCounter(name))
+  const counterAt = fields.findIndex(({ id }) => id)
   const sameAsKind = (label: string) => label.toLocaleLowerCase() === kind.toLocaleLowerCase()
   return {
     counter: fields[counterAt]?.text ?? null,

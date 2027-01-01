@@ -27,7 +27,8 @@
       "name": "tolerance",
       "kind": "integer",
       "min": 1,
-      "max": 50
+      "max": 50,
+      "quantity": { "unit": "ratio", "exponent": -2 }
     }
   ],
   "events": [
@@ -45,7 +46,7 @@
     {
       "kind": "error",
       "role": "error",
-      "fields": ["reason", "bits", "raw"]
+      "fields": ["reason", { "name": "bits", "quantity": { "unit": "count" } }, "raw"]
     }
   ]
 }

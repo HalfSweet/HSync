@@ -48,8 +48,8 @@
       "summary": "Raw SWO bytes or one CoreSight TPIU formatter trace source",
       "fields": {
         "format": "Trace transport format",
-        "start_aligned": "Assume a formatter frame boundary at the start",
-        "trace_id": "Trace source ID"
+        "trace_id": "Trace source ID",
+        "start_aligned": "Assume a formatter frame boundary at the start"
       },
       "values": {
         "format": {
@@ -62,8 +62,8 @@
         "error": "Transport error"
       },
       "eventFields": {
-        "reason": "Reason",
-        "value": "Value"
+        "value": "Value",
+        "reason": "Reason"
       }
     },
     "zh-CN": {
@@ -71,8 +71,8 @@
       "summary": "原始 SWO 字节或 CoreSight TPIU 格式器跟踪源",
       "fields": {
         "format": "跟踪传输格式",
-        "start_aligned": "假定起点位于格式帧边界",
-        "trace_id": "跟踪源 ID"
+        "trace_id": "跟踪源 ID",
+        "start_aligned": "假定起点位于格式帧边界"
       },
       "values": {
         "format": {
@@ -85,8 +85,8 @@
         "error": "传输错误"
       },
       "eventFields": {
-        "reason": "原因",
-        "value": "值"
+        "value": "值",
+        "reason": "原因"
       }
     }
   }

@@ -30,22 +30,36 @@
     {
       "kind": "instruction",
       "role": "command",
-      "fields": ["op", "tx", "command", "address"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "command",
+        "address"
+      ]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["op", "direction", "offset", "values"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "direction",
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "values"
+      ]
     },
     {
       "kind": "status",
       "role": "handshake",
-      "fields": ["op", "tx", "ready"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "ready"
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["op", "reason"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "reason"]
     }
   ]
 }

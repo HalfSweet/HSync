@@ -12,7 +12,19 @@
  * https://cdn.sparkfun.com/assets/5/b/2/a/6/W25Q128JV_Datasheet.pdf .
  * SFDP headers/basic density: Microchip SST26VF064B appendix table8-1:
  * https://onlinedocs.microchip.com/oxy/GUID-EF5727DA-42CC-4107-8984-4D8EAF42FF5D-en-US-1/GUID-0394DD94-818C-41EF-BD6C-0AB8FB863C2A.html . */
-import type { Channel, Levels, Range, Tick, Provenance, bool, u8, u16, u32, u64 } from 'uiharu'
+import type {
+  Channel,
+  Levels,
+  Measure,
+  Range,
+  Tick,
+  Provenance,
+  bool,
+  u8,
+  u16,
+  u32,
+  u64,
+} from 'uiharu'
 import {
   LogicDecoder,
   at,
@@ -43,46 +55,64 @@ export type StatusField =
   | 'hold-reset'
 export type FlashEnd = 'complete' | 'incomplete' | 'aborted' | 'unsupported'
 export type FlashEvent =
-  | { kind: 'begin'; tx: u64; partial: bool }
+  | { kind: 'begin'; tx: Measure<u64, 'id'>; partial: bool }
   | {
       kind: 'mode-request'
-      tx: u64
+      tx: Measure<u64, 'id'>
       from: CommandMode
       to: CommandMode
       quadEnable: bool | undefined
       followed: bool
     }
-  | { kind: 'address-mode'; tx: u64; bytes: u8; reset: bool }
-  | { kind: 'command'; tx: u64; opcode: u8; read: bool; lanes: u8 }
-  | { kind: 'address'; tx: u64; value: u32; bits: u8; lanes: u8 }
-  | { kind: 'mode'; tx: u64; value: u8 }
-  | { kind: 'dummy'; tx: u64; clocks: u8 }
-  | { kind: 'data'; tx: u64; offset: u32; value: u8; read: bool; lanes: u8 }
+  | { kind: 'address-mode'; tx: Measure<u64, 'id'>; bytes: Measure<u8, 'count'>; reset: bool }
+  | { kind: 'command'; tx: Measure<u64, 'id'>; opcode: u8; read: bool; lanes: Measure<u8, 'count'> }
+  | {
+      kind: 'address'
+      tx: Measure<u64, 'id'>
+      value: u32
+      bits: Measure<u8, 'count'>
+      lanes: Measure<u8, 'count'>
+    }
+  | { kind: 'mode'; tx: Measure<u64, 'id'>; value: u8 }
+  | { kind: 'dummy'; tx: Measure<u64, 'id'>; clocks: Measure<u8, 'count'> }
+  | {
+      kind: 'data'
+      tx: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
+      value: u8
+      read: bool
+      lanes: Measure<u8, 'count'>
+    }
   | {
       kind: 'sfdp-header'
-      tx: u64
+      tx: Measure<u64, 'id'>
       signature: u32
       valid: bool
-      minor: u8
-      major: u8
-      parameterHeaders: u16
+      minor: Measure<u8, 'count'>
+      major: Measure<u8, 'count'>
+      parameterHeaders: Measure<u16, 'count'>
     }
   | {
       kind: 'sfdp-parameter'
-      tx: u64
-      index: u16
+      tx: Measure<u64, 'id'>
+      index: Measure<u16, 'count'>
       id: u16
-      minor: u8
-      major: u8
-      dwords: u8
+      minor: Measure<u8, 'count'>
+      major: Measure<u8, 'count'>
+      dwords: Measure<u8, 'count'>
       pointer: u32
     }
-  | { kind: 'density'; tx: u64; raw: u32; bits: u64 | undefined }
-  | { kind: 'erase'; tx: u64; address: u32 | undefined; bytes: u32 | undefined }
-  | { kind: 'status'; tx: u64; register: u8; value: u8; written: bool }
-  | { kind: 'status-bit'; tx: u64; field: StatusField; value: u8 }
-  | { kind: 'unknown-command'; tx: u64; opcode: u8 }
-  | { kind: 'end'; tx: u64; reason: FlashEnd; droppedBits: u8 }
+  | { kind: 'density'; tx: Measure<u64, 'id'>; raw: u32; bits: Measure<u64, 'count'> | undefined }
+  | {
+      kind: 'erase'
+      tx: Measure<u64, 'id'>
+      address: u32 | undefined
+      bytes: Measure<u32, 'count'> | undefined
+    }
+  | { kind: 'status'; tx: Measure<u64, 'id'>; register: u8; value: u8; written: bool }
+  | { kind: 'status-bit'; tx: Measure<u64, 'id'>; field: StatusField; value: u8 }
+  | { kind: 'unknown-command'; tx: Measure<u64, 'id'>; opcode: u8 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: FlashEnd; droppedBits: Measure<u8, 'count'> }
 export const flashEvents = eventSchema<FlashEvent>('qspi-flash.events', 1).roles({
   begin: 'framing',
   'mode-request': 'control',

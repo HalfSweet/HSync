@@ -55,17 +55,25 @@
     {
       "kind": "nibble",
       "role": "data",
-      "fields": ["trace", "index", "value"]
+      "fields": [
+        { "name": "trace", "quantity": { "unit": "id" } },
+        { "name": "index", "quantity": { "unit": "count" } },
+        "value"
+      ]
     },
     {
       "kind": "address",
       "role": "address",
-      "fields": ["trace", "value", "bits"]
+      "fields": [
+        { "name": "trace", "quantity": { "unit": "id" } },
+        "value",
+        { "name": "bits", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["trace", "reason"]
+      "fields": [{ "name": "trace", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
@@ -74,27 +82,27 @@
       "summary": "Bounded branch destination nibbles; unknown high address context stays unknown",
       "fields": {
         "clock": "AUDCK",
+        "sync": "nAUDSYNC",
         "data0": "AUDATA0",
         "data1": "AUDATA1",
         "data2": "AUDATA2",
         "data3": "AUDATA3",
-        "initial_address": "Initial address (optional)",
-        "sync": "nAUDSYNC"
+        "initial_address": "Initial address (optional)"
       },
       "events": {
-        "address": "Destination",
         "command": "Command",
-        "end": "End",
-        "nibble": "Address nibble"
+        "nibble": "Address nibble",
+        "address": "Destination",
+        "end": "End"
       },
       "eventFields": {
-        "bits": "Changed bits",
         "code": "Command code",
-        "index": "Nibble index",
-        "reason": "End reason",
         "supported": "Supported",
         "trace": "Trace",
-        "value": "Value"
+        "index": "Nibble index",
+        "value": "Value",
+        "bits": "Changed bits",
+        "reason": "End reason"
       }
     },
     "zh-CN": {
@@ -102,27 +110,27 @@
       "summary": "解析有界分支目标地址；未知的高地址位保持未知",
       "fields": {
         "clock": "AUDCK",
+        "sync": "nAUDSYNC",
         "data0": "AUDATA0",
         "data1": "AUDATA1",
         "data2": "AUDATA2",
         "data3": "AUDATA3",
-        "initial_address": "初始地址（可选）",
-        "sync": "nAUDSYNC"
+        "initial_address": "初始地址（可选）"
       },
       "events": {
-        "address": "目标地址",
         "command": "命令",
-        "end": "结束",
-        "nibble": "地址半字节"
+        "nibble": "地址半字节",
+        "address": "目标地址",
+        "end": "结束"
       },
       "eventFields": {
-        "bits": "变化位数",
         "code": "命令编码",
-        "index": "半字节索引",
-        "reason": "结束原因",
         "supported": "已支持",
         "trace": "跟踪编号",
-        "value": "数值"
+        "index": "半字节索引",
+        "value": "数值",
+        "bits": "变化位数",
+        "reason": "结束原因"
       }
     }
   }

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
-pub use uiharu_ir::{EventRole, Locale, Role};
+pub use uiharu_ir::{EventRole, Locale, NamedUnit, Quantity, Role, Unit};
 
 use crate::kinds::KINDS;
 
@@ -78,6 +78,9 @@ pub struct Field {
     /// Whether the field may be left unset (`null`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub optional: bool,
+    /// What an integer field measures, when it does; its value stays the plain integer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<Quantity>,
 }
 
 /// What a configuration field holds.
@@ -121,10 +124,64 @@ pub struct EventKind {
     /// What an event of the kind is, whatever the protocol.
     pub role: Role,
     /// The fields, in the order the contract lists them.
-    pub fields: Vec<String>,
+    pub fields: Vec<EventField>,
     /// Field values that make an event of the kind an error (see [`EventRole`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub error_when: Vec<BTreeMap<String, serde_json::Value>>,
+}
+
+/// A field of an event: its name and, for a number that measures or counts, its quantity. A
+/// manifest writes a field without one as its name alone.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(from = "EventFieldForm", into = "EventFieldForm")]
+pub struct EventField {
+    /// The field's name, as the contract serializes it.
+    pub name: String,
+    /// What its number is; none for a word the bus carried, and for what is not a number.
+    pub quantity: Option<Quantity>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum EventFieldForm {
+    Name(String),
+    Measured { name: String, quantity: Quantity },
+}
+
+impl From<EventFieldForm> for EventField {
+    fn from(form: EventFieldForm) -> Self {
+        match form {
+            EventFieldForm::Name(name) => Self {
+                name,
+                quantity: None,
+            },
+            EventFieldForm::Measured { name, quantity } => Self {
+                name,
+                quantity: Some(quantity),
+            },
+        }
+    }
+}
+
+impl From<EventField> for EventFieldForm {
+    fn from(field: EventField) -> Self {
+        match field.quantity {
+            None => Self::Name(field.name),
+            Some(quantity) => Self::Measured {
+                name: field.name,
+                quantity,
+            },
+        }
+    }
+}
+
+impl From<&str> for EventField {
+    fn from(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            quantity: None,
+        }
+    }
 }
 
 impl EventKind {
@@ -247,6 +304,7 @@ mod tests {
                                 name: name.clone(),
                                 kind,
                                 optional,
+                                quantity: None,
                             }
                         })
                         .collect()
@@ -391,7 +449,7 @@ mod tests {
                     );
                     for field in condition.keys() {
                         assert!(
-                            event.fields.contains(field),
+                            event.fields.iter().any(|declared| declared.name == *field),
                             "{}.{}: no field {field}",
                             manifest.name,
                             event.kind
@@ -400,6 +458,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The IR checks the quantities of what the DSL declares; those of hand-written contracts
+    /// are in their manifests alone.
+    #[test]
+    fn quantities_make_sense() {
+        for manifest in manifests() {
+            let fields = manifest.events.iter().flat_map(|event| &event.fields);
+            let events = fields.map(|field| (&field.name, &field.quantity));
+            let config = manifest.config.iter().map(|field| {
+                assert!(
+                    field.quantity.is_none() || matches!(field.kind, FieldKind::Integer { .. }),
+                    "{}: {} is not an integer",
+                    manifest.name,
+                    field.name
+                );
+                (&field.name, &field.quantity)
+            });
+            for (field, quantity) in events.chain(config) {
+                let problem = quantity.as_ref().and_then(Quantity::problem);
+                assert_eq!(problem, None, "{}: {field}", manifest.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_field_without_a_quantity_is_its_name_alone() {
+        let kind: EventKind = serde_json::from_value(serde_json::json!({
+            "kind": "cycle", "role": "data",
+            "fields": ["raw", { "name": "duty", "quantity": { "unit": "ratio", "exponent": -6 } }]
+        }))
+        .expect("parses");
+        assert_eq!(kind.fields[0], EventField::from("raw"));
+        assert_eq!(
+            kind.fields[1].quantity,
+            Some(Quantity {
+                unit: Unit::Named(NamedUnit::Ratio),
+                exponent: -6
+            })
+        );
+        let back = serde_json::to_value(&kind).expect("serializes");
+        assert_eq!(back["fields"][0], "raw");
+        assert_eq!(back["fields"][1]["quantity"]["unit"], "ratio");
     }
 
     /// The conditions name the values as the contracts serialize them.

@@ -78,82 +78,138 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx", "partial"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "partial"]
     },
     {
       "kind": "mode-request",
       "role": "control",
-      "fields": ["tx", "from", "to", "quadEnable", "followed"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "from",
+        "to",
+        "quadEnable",
+        "followed"
+      ]
     },
     {
       "kind": "address-mode",
       "role": "control",
-      "fields": ["tx", "bytes", "reset"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "bytes", "quantity": { "unit": "count" } },
+        "reset"
+      ]
     },
     {
       "kind": "command",
       "role": "command",
-      "fields": ["tx", "opcode", "read", "lanes"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "opcode",
+        "read",
+        { "name": "lanes", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "address",
       "role": "address",
-      "fields": ["tx", "value", "bits", "lanes"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "value",
+        { "name": "bits", "quantity": { "unit": "count" } },
+        { "name": "lanes", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "mode",
       "role": "data",
-      "fields": ["tx", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "value"]
     },
     {
       "kind": "dummy",
       "role": "framing",
-      "fields": ["tx", "clocks"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "clocks", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["tx", "offset", "value", "read", "lanes"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "value",
+        "read",
+        { "name": "lanes", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "sfdp-header",
       "role": "data",
-      "fields": ["tx", "signature", "valid", "minor", "major", "parameterHeaders"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "signature",
+        "valid",
+        { "name": "minor", "quantity": { "unit": "count" } },
+        { "name": "major", "quantity": { "unit": "count" } },
+        { "name": "parameterHeaders", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "sfdp-parameter",
       "role": "data",
-      "fields": ["tx", "index", "id", "minor", "major", "dwords", "pointer"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "index", "quantity": { "unit": "count" } },
+        "id",
+        { "name": "minor", "quantity": { "unit": "count" } },
+        { "name": "major", "quantity": { "unit": "count" } },
+        { "name": "dwords", "quantity": { "unit": "count" } },
+        "pointer"
+      ]
     },
     {
       "kind": "density",
       "role": "data",
-      "fields": ["tx", "raw", "bits"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "raw",
+        { "name": "bits", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "erase",
       "role": "command",
-      "fields": ["tx", "address", "bytes"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "address",
+        { "name": "bytes", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "status",
       "role": "data",
-      "fields": ["tx", "register", "value", "written"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "register", "value", "written"]
     },
     {
       "kind": "status-bit",
       "role": "data",
-      "fields": ["tx", "field", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "field", "value"]
     },
     {
       "kind": "unknown-command",
       "role": "framing",
-      "fields": ["tx", "opcode"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "opcode"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason", "droppedBits"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "reason",
+        { "name": "droppedBits", "quantity": { "unit": "count" } }
+      ]
     }
   ],
   "locales": {
@@ -161,150 +217,150 @@
       "name": "SPI / QSPI NOR flash",
       "summary": "NOR SDR/QPI/DTR phases, erase/status fields and SFDP discovery",
       "fields": {
-        "address_bytes": "Address Bytes",
-        "clk": "Clock channel",
         "command_mode": "Command width",
-        "cs": "Chip-select channel",
+        "qpi_dummy_clocks": "QPI dummy clocks",
         "dtr_quad_dummy_clocks": "DTR quad dummy clocks",
+        "clk": "Clock channel",
+        "cs": "Chip-select channel",
         "io0": "IO0 channel",
         "io1": "IO1 channel",
         "io2": "IO2 channel",
         "io3": "IO3 channel",
+        "address_bytes": "Address Bytes",
+        "quad_dummy_clocks": "Quad Dummy Clocks",
+        "mode": "Mode"
+      },
+      "events": {
+        "begin": "Begin",
+        "mode-request": "Command mode request",
+        "address-mode": "Address mode request",
+        "command": "Command",
+        "address": "Address",
         "mode": "Mode",
-        "qpi_dummy_clocks": "QPI dummy clocks",
-        "quad_dummy_clocks": "Quad Dummy Clocks"
+        "dummy": "Dummy",
+        "data": "Data",
+        "sfdp-header": "Sfdp header",
+        "sfdp-parameter": "Sfdp parameter",
+        "density": "Density",
+        "erase": "Erase",
+        "status": "Status",
+        "status-bit": "Status bit",
+        "unknown-command": "Unknown command",
+        "end": "End"
+      },
+      "eventFields": {
+        "tx": "Transaction",
+        "partial": "Partial",
+        "opcode": "Opcode",
+        "from": "Previous command mode",
+        "to": "Requested command mode",
+        "quadEnable": "Observed quad enable",
+        "followed": "Parser followed request",
+        "reset": "Reset sequence",
+        "read": "Read",
+        "lanes": "Lanes",
+        "value": "Value",
+        "bits": "Bits",
+        "clocks": "Clocks",
+        "offset": "Offset",
+        "signature": "Signature",
+        "valid": "Valid",
+        "minor": "Minor",
+        "major": "Major",
+        "parameterHeaders": "Parameter Headers",
+        "index": "Index",
+        "id": "Id",
+        "dwords": "Dwords",
+        "pointer": "Pointer",
+        "raw": "Raw",
+        "address": "Address",
+        "bytes": "Bytes",
+        "register": "Register",
+        "written": "Written",
+        "field": "Field",
+        "reason": "Reason",
+        "droppedBits": "Dropped Bits"
       },
       "values": {
         "command_mode": {
-          "qpi": "QPI",
-          "spi": "SPI"
+          "spi": "SPI",
+          "qpi": "QPI"
         }
-      },
-      "events": {
-        "address": "Address",
-        "address-mode": "Address mode request",
-        "begin": "Begin",
-        "command": "Command",
-        "data": "Data",
-        "density": "Density",
-        "dummy": "Dummy",
-        "end": "End",
-        "erase": "Erase",
-        "mode": "Mode",
-        "mode-request": "Command mode request",
-        "sfdp-header": "Sfdp header",
-        "sfdp-parameter": "Sfdp parameter",
-        "status": "Status",
-        "status-bit": "Status bit",
-        "unknown-command": "Unknown command"
-      },
-      "eventFields": {
-        "address": "Address",
-        "bits": "Bits",
-        "bytes": "Bytes",
-        "clocks": "Clocks",
-        "droppedBits": "Dropped Bits",
-        "dwords": "Dwords",
-        "field": "Field",
-        "followed": "Parser followed request",
-        "from": "Previous command mode",
-        "id": "Id",
-        "index": "Index",
-        "lanes": "Lanes",
-        "major": "Major",
-        "minor": "Minor",
-        "offset": "Offset",
-        "opcode": "Opcode",
-        "parameterHeaders": "Parameter Headers",
-        "partial": "Partial",
-        "pointer": "Pointer",
-        "quadEnable": "Observed quad enable",
-        "raw": "Raw",
-        "read": "Read",
-        "reason": "Reason",
-        "register": "Register",
-        "reset": "Reset sequence",
-        "signature": "Signature",
-        "to": "Requested command mode",
-        "tx": "Transaction",
-        "valid": "Valid",
-        "value": "Value",
-        "written": "Written"
       }
     },
     "zh-CN": {
       "name": "SPI / QSPI NOR 闪存",
       "summary": "解析NOR SDR、QPI、DTR阶段、擦除和状态字段及SFDP发现信息",
       "fields": {
-        "address_bytes": "地址字节数",
-        "clk": "时钟通道",
         "command_mode": "命令宽度",
-        "cs": "片选通道",
+        "qpi_dummy_clocks": "QPI空时钟数",
         "dtr_quad_dummy_clocks": "DTR四线空时钟数",
+        "clk": "时钟通道",
+        "cs": "片选通道",
         "io0": "IO0通道",
         "io1": "IO1通道",
         "io2": "IO2通道",
         "io3": "IO3通道",
+        "address_bytes": "地址字节数",
+        "quad_dummy_clocks": "四线空时钟数",
+        "mode": "模式"
+      },
+      "events": {
+        "begin": "开始",
+        "mode-request": "命令模式请求",
+        "address-mode": "地址模式请求",
+        "command": "命令",
+        "address": "地址",
         "mode": "模式",
-        "qpi_dummy_clocks": "QPI空时钟数",
-        "quad_dummy_clocks": "四线空时钟数"
+        "dummy": "空位",
+        "data": "数据通道",
+        "sfdp-header": "SFDP头",
+        "sfdp-parameter": "SFDP参数头",
+        "density": "存储容量",
+        "erase": "擦除请求",
+        "status": "状态",
+        "status-bit": "状态位",
+        "unknown-command": "未知命令",
+        "end": "结束"
+      },
+      "eventFields": {
+        "tx": "事务号",
+        "partial": "不完整",
+        "opcode": "操作码",
+        "from": "原命令模式",
+        "to": "请求命令模式",
+        "quadEnable": "观测四线使能",
+        "followed": "解码器跟随请求",
+        "reset": "复位序列",
+        "read": "读取",
+        "lanes": "数据线数",
+        "value": "数值",
+        "bits": "位数",
+        "clocks": "时钟数",
+        "offset": "偏移",
+        "signature": "签名",
+        "valid": "有效",
+        "minor": "次版本",
+        "major": "主版本",
+        "parameterHeaders": "参数头数量",
+        "index": "序号",
+        "id": "标识符",
+        "dwords": "双字数量",
+        "pointer": "表地址",
+        "raw": "原始值",
+        "address": "地址",
+        "bytes": "字节数",
+        "register": "寄存器",
+        "written": "已写入",
+        "field": "字段",
+        "reason": "结束原因",
+        "droppedBits": "丢弃位数"
       },
       "values": {
         "command_mode": {
-          "qpi": "QPI",
-          "spi": "SPI"
+          "spi": "SPI",
+          "qpi": "QPI"
         }
-      },
-      "events": {
-        "address": "地址",
-        "address-mode": "地址模式请求",
-        "begin": "开始",
-        "command": "命令",
-        "data": "数据通道",
-        "density": "存储容量",
-        "dummy": "空位",
-        "end": "结束",
-        "erase": "擦除请求",
-        "mode": "模式",
-        "mode-request": "命令模式请求",
-        "sfdp-header": "SFDP头",
-        "sfdp-parameter": "SFDP参数头",
-        "status": "状态",
-        "status-bit": "状态位",
-        "unknown-command": "未知命令"
-      },
-      "eventFields": {
-        "address": "地址",
-        "bits": "位数",
-        "bytes": "字节数",
-        "clocks": "时钟数",
-        "droppedBits": "丢弃位数",
-        "dwords": "双字数量",
-        "field": "字段",
-        "followed": "解码器跟随请求",
-        "from": "原命令模式",
-        "id": "标识符",
-        "index": "序号",
-        "lanes": "数据线数",
-        "major": "主版本",
-        "minor": "次版本",
-        "offset": "偏移",
-        "opcode": "操作码",
-        "parameterHeaders": "参数头数量",
-        "partial": "不完整",
-        "pointer": "表地址",
-        "quadEnable": "观测四线使能",
-        "raw": "原始值",
-        "read": "读取",
-        "reason": "结束原因",
-        "register": "寄存器",
-        "reset": "复位序列",
-        "signature": "签名",
-        "to": "请求命令模式",
-        "tx": "事务号",
-        "valid": "有效",
-        "value": "数值",
-        "written": "已写入"
       }
     }
   }

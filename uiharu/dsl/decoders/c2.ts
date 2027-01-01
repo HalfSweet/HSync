@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Silicon Labs C2 transport, AN127 sections1.2–1.5. Independent implementation
  * from https://www.silabs.com/documents/public/application-notes/AN127.pdf . */
-import type { Channel, Range, Tick, Provenance, bool, u8, u16, u64 } from 'uiharu'
+import type { Channel, Measure, Range, Tick, Provenance, bool, u8, u16, u64 } from 'uiharu'
 import {
   LogicDecoder,
   defineLogicDecoder,
@@ -25,12 +25,19 @@ export type Command = 'read-data' | 'write-data' | 'read-address' | 'write-addre
 export type Phase = 'unsynced' | 'start' | 'instruction' | 'length' | 'wait' | 'data' | 'stop'
 export type End = 'complete' | 'aborted' | 'wait-limit'
 export type Event =
-  | { kind: 'reset'; ticks: u64 }
-  | { kind: 'instruction'; op: u64; command: Command }
-  | { kind: 'length'; op: u64; bytes: u8 }
-  | { kind: 'wait'; op: u64; cycles: u16; ready: bool }
-  | { kind: 'byte'; op: u64; index: u8; value: u8; address: bool; read: bool }
-  | { kind: 'end'; op: u64; reason: End }
+  | { kind: 'reset'; ticks: Measure<u64, 'tick'> }
+  | { kind: 'instruction'; op: Measure<u64, 'id'>; command: Command }
+  | { kind: 'length'; op: Measure<u64, 'id'>; bytes: Measure<u8, 'count'> }
+  | { kind: 'wait'; op: Measure<u64, 'id'>; cycles: Measure<u16, 'count'>; ready: bool }
+  | {
+      kind: 'byte'
+      op: Measure<u64, 'id'>
+      index: Measure<u8, 'count'>
+      value: u8
+      address: bool
+      read: bool
+    }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('c2.events', 1).roles({
   reset: 'control',
   instruction: 'command',

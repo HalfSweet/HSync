@@ -18,53 +18,57 @@
     {
       "kind": "begin",
       "role": "command",
-      "fields": ["tx", "opcode", "address"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "opcode", "address"]
     },
     {
       "kind": "word",
       "role": "data",
-      "fields": ["tx", "read", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "read", "value"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
     "en-US": {
       "name": "X2444M",
       "summary": "X2444 instruction, address and 16-bit NOVRAM transfers",
+      "fields": {},
       "events": {
         "begin": "Begin",
-        "end": "End",
-        "word": "Word"
+        "word": "Word",
+        "end": "End"
       },
       "eventFields": {
-        "address": "Address",
-        "opcode": "Opcode",
-        "read": "Read",
-        "reason": "Reason",
         "tx": "Transaction",
-        "value": "Value"
-      }
+        "opcode": "Opcode",
+        "address": "Address",
+        "read": "Read",
+        "value": "Value",
+        "reason": "Reason"
+      },
+      "values": {}
     },
     "zh-CN": {
       "name": "X2444M",
       "summary": "解析X2444指令、地址及16位NOVRAM传输",
+      "fields": {},
       "events": {
         "begin": "开始",
-        "end": "结束",
-        "word": "数据字"
+        "word": "数据字",
+        "end": "结束"
       },
       "eventFields": {
-        "address": "地址",
-        "opcode": "操作码",
-        "read": "读取",
-        "reason": "结束原因",
         "tx": "事务号",
-        "value": "数值"
-      }
+        "opcode": "操作码",
+        "address": "地址",
+        "read": "读取",
+        "value": "数值",
+        "reason": "结束原因"
+      },
+      "values": {}
     }
   }
 }

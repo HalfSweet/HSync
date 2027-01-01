@@ -5,7 +5,7 @@
  * Public specification: https://www.analog.com/media/en/technical-documentation/data-sheets/adf4351.pdf .
  * Exactly 32 clocks per selected frame are required. Partial frames are drained;
  * short, overlong and truncated frames never emit a completed semantic value. */
-import type { bool, Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'invalid-length'
@@ -47,14 +47,25 @@ export type Field =
   | 'rf-power'
   | 'lock-detect-pin-mode'
 export type DeviceEvent =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'register'; tx: u64; address: u8; value: u32 }
-  | { kind: 'divider'; tx: u64; integer: u16; fraction: u16 }
-  | { kind: 'modulus'; tx: u64; modulus: u16; phase: u16; prescaler89: bool }
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | { kind: 'register'; tx: Measure<u64, 'id'>; address: u8; value: u32 }
+  | {
+      kind: 'divider'
+      tx: Measure<u64, 'id'>
+      integer: Measure<u16, 'count'>
+      fraction: Measure<u16, 'count'>
+    }
+  | {
+      kind: 'modulus'
+      tx: Measure<u64, 'id'>
+      modulus: Measure<u16, 'count'>
+      phase: Measure<u16, 'count'>
+      prescaler89: bool
+    }
   | {
       kind: 'reference'
-      tx: u64
-      counter: u16
+      tx: Measure<u64, 'id'>
+      counter: Measure<u16, 'count'>
       doubler: bool
       divide2: bool
       chargePump: u8
@@ -62,15 +73,15 @@ export type DeviceEvent =
     }
   | {
       kind: 'output'
-      tx: u64
-      divider: u8
+      tx: Measure<u64, 'id'>
+      divider: Measure<u8, 'count'>
       feedbackFundamental: bool
       enabled: bool
       power: u8
-      bandSelectClock: u8
+      bandSelectClock: Measure<u8, 'count'>
     }
-  | { kind: 'field'; tx: u64; address: u8; field: Field; value: u32 }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'field'; tx: Measure<u64, 'id'>; address: u8; field: Field; value: u32 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const deviceEvents = eventSchema<DeviceEvent>('adf435x.events', 1).roles({
   begin: 'framing',
   register: 'data',

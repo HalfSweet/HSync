@@ -32,32 +32,45 @@
     {
       "kind": "begin",
       "role": "command",
-      "fields": ["op", "tx", "device", "command"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "device",
+        "command"
+      ]
     },
     {
       "kind": "address",
       "role": "address",
-      "fields": ["op", "wordAddress"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "wordAddress"]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["op", "offset", "bytes"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "bytes"
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["op", "reason", "length"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "reason",
+        { "name": "length", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "ack-poll",
       "role": "handshake",
-      "fields": ["tx", "device", "acked"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "device", "acked"]
     },
     {
       "kind": "unknown",
       "role": "error",
-      "fields": ["tx", "device"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "device"]
     }
   ]
 }

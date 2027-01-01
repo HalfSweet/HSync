@@ -4,7 +4,7 @@
  * datasheet SPI interface: https://www.st.com/resource/en/datasheet/st33tphf2xspi.pdf .
  * Four-byte header, read/write, 1..64 bytes, 24-bit address. Readiness is the last
  * bit of the last address byte or following wait bytes. No TPM packet/auth parsing. */
-import type { bool, Provenance, Tick, Transaction, u8, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Tick, Transaction, u8, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'invalid-header' | 'extra-data'
@@ -31,11 +31,23 @@ export type Register =
   | 'reserved'
   | 'unknown'
 export type Event =
-  | { kind: 'register'; tx: u64; address: u32; locality: u8 | undefined; name: Register }
-  | { kind: 'begin'; tx: u64; read: bool; address: u32; length: u8 }
-  | { kind: 'wait'; tx: u64; bytes: u32 }
-  | { kind: 'data'; tx: u64; offset: u8; value: u8 }
-  | { kind: 'end'; tx: u64; reason: End }
+  | {
+      kind: 'register'
+      tx: Measure<u64, 'id'>
+      address: u32
+      locality: u8 | undefined
+      name: Register
+    }
+  | {
+      kind: 'begin'
+      tx: Measure<u64, 'id'>
+      read: bool
+      address: u32
+      length: Measure<u8, 'count'>
+    }
+  | { kind: 'wait'; tx: Measure<u64, 'id'>; bytes: Measure<u32, 'count'> }
+  | { kind: 'data'; tx: Measure<u64, 'id'>; offset: Measure<u8, 'count'>; value: u8 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('spi-tpm.events', 1).roles({
   register: 'command',
   begin: 'command',

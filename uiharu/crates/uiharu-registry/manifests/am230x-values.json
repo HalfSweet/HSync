@@ -24,7 +24,12 @@
     {
       "kind": "reading",
       "role": "data",
-      "fields": ["humidityMilliPercent", "temperatureMilliCelsius", "negative", "valid"]
+      "fields": [
+        { "name": "humidityMilliPercent", "quantity": { "unit": "ratio", "exponent": -5 } },
+        { "name": "temperatureMilliCelsius", "quantity": { "unit": "°C", "exponent": -3 } },
+        "negative",
+        "valid"
+      ]
     },
     {
       "kind": "error",
@@ -46,15 +51,15 @@
         }
       },
       "events": {
-        "error": "Invalid reading",
-        "reading": "Sensor reading"
+        "reading": "Sensor reading",
+        "error": "Invalid reading"
       },
       "eventFields": {
-        "humidityMilliPercent": "Humidity (milli-percent)",
+        "humidityMilliPercent": "Humidity",
+        "temperatureMilliCelsius": "Temperature",
         "negative": "Negative temperature",
-        "reason": "Error reason",
-        "temperatureMilliCelsius": "Temperature (milli-Celsius)",
-        "valid": "In range"
+        "valid": "In range",
+        "reason": "Error reason"
       }
     },
     "zh-CN": {
@@ -70,15 +75,15 @@
         }
       },
       "events": {
-        "error": "无效读数",
-        "reading": "传感器读数"
+        "reading": "传感器读数",
+        "error": "无效读数"
       },
       "eventFields": {
-        "humidityMilliPercent": "湿度（千分之一百分比）",
+        "humidityMilliPercent": "湿度",
+        "temperatureMilliCelsius": "温度",
         "negative": "负温度",
-        "reason": "错误原因",
-        "temperatureMilliCelsius": "温度（毫摄氏度）",
-        "valid": "范围有效"
+        "valid": "范围有效",
+        "reason": "错误原因"
       }
     }
   }

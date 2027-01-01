@@ -18,116 +18,143 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "register",
       "role": "data",
-      "fields": ["tx", "address", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "address", "value"]
     },
     {
       "kind": "divider",
       "role": "data",
-      "fields": ["tx", "integer", "fraction"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "integer", "quantity": { "unit": "count" } },
+        { "name": "fraction", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "modulus",
       "role": "data",
-      "fields": ["tx", "modulus", "phase", "prescaler89"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "modulus", "quantity": { "unit": "count" } },
+        { "name": "phase", "quantity": { "unit": "count" } },
+        "prescaler89"
+      ]
     },
     {
       "kind": "reference",
       "role": "data",
-      "fields": ["tx", "counter", "doubler", "divide2", "chargePump", "powerDown"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "counter", "quantity": { "unit": "count" } },
+        "doubler",
+        "divide2",
+        "chargePump",
+        "powerDown"
+      ]
     },
     {
       "kind": "output",
       "role": "data",
-      "fields": ["tx", "divider", "feedbackFundamental", "enabled", "power", "bandSelectClock"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "divider", "quantity": { "unit": "count" } },
+        "feedbackFundamental",
+        "enabled",
+        "power",
+        { "name": "bandSelectClock", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "field",
       "role": "data",
-      "fields": ["tx", "address", "field", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "address", "field", "value"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
     "en-US": {
       "name": "ADF435X",
       "summary": "ADF4351 integer, fractional, reference and RF output register fields",
+      "fields": {},
       "events": {
         "begin": "Begin",
+        "register": "Register",
         "divider": "Divider",
-        "end": "End",
-        "field": "Field",
         "modulus": "Modulus",
-        "output": "Output",
         "reference": "Reference",
-        "register": "Register"
+        "output": "Output",
+        "end": "End",
+        "field": "Field"
       },
       "eventFields": {
+        "tx": "Transaction",
         "address": "Address",
-        "bandSelectClock": "Band Select Clock",
-        "chargePump": "Charge Pump",
-        "counter": "Counter",
-        "divide2": "Divide2",
-        "divider": "Divider",
-        "doubler": "Doubler",
-        "enabled": "Enabled",
-        "feedbackFundamental": "Feedback Fundamental",
-        "field": "Field",
-        "fraction": "Fraction",
+        "value": "Value",
         "integer": "Integer",
+        "fraction": "Fraction",
         "modulus": "Modulus",
         "phase": "Phase",
-        "power": "Power",
-        "powerDown": "Power Down",
         "prescaler89": "Prescaler89",
+        "counter": "Counter",
+        "doubler": "Doubler",
+        "divide2": "Divide2",
+        "chargePump": "Charge Pump",
+        "powerDown": "Power Down",
+        "divider": "Divider",
+        "feedbackFundamental": "Feedback Fundamental",
+        "enabled": "Enabled",
+        "power": "Power",
+        "bandSelectClock": "Band Select Clock",
         "reason": "Reason",
-        "tx": "Transaction",
-        "value": "Value"
-      }
+        "field": "Field"
+      },
+      "values": {}
     },
     "zh-CN": {
       "name": "ADF435X",
       "summary": "解析ADF4351整数、分数、参考及射频输出寄存器字段",
+      "fields": {},
       "events": {
         "begin": "开始",
+        "register": "寄存器",
         "divider": "分频器",
-        "end": "结束",
-        "field": "字段",
         "modulus": "模数",
-        "output": "输出",
         "reference": "参考配置",
-        "register": "寄存器"
+        "output": "输出",
+        "end": "结束",
+        "field": "字段"
       },
       "eventFields": {
+        "tx": "事务号",
         "address": "地址",
-        "bandSelectClock": "频段选择时钟",
-        "chargePump": "电荷泵",
-        "counter": "参考计数器",
-        "divide2": "二分频",
-        "divider": "分频器",
-        "doubler": "倍频",
-        "enabled": "启用",
-        "feedbackFundamental": "基波反馈",
-        "field": "字段",
-        "fraction": "分数分频",
+        "value": "数值",
         "integer": "整数分频",
+        "fraction": "分数分频",
         "modulus": "模数",
         "phase": "相位",
-        "power": "输出功率",
-        "powerDown": "掉电",
         "prescaler89": "8/9预分频",
+        "counter": "参考计数器",
+        "doubler": "倍频",
+        "divide2": "二分频",
+        "chargePump": "电荷泵",
+        "powerDown": "掉电",
+        "divider": "分频器",
+        "feedbackFundamental": "基波反馈",
+        "enabled": "启用",
+        "power": "输出功率",
+        "bandSelectClock": "频段选择时钟",
         "reason": "结束原因",
-        "tx": "事务号",
-        "value": "数值"
-      }
+        "field": "字段"
+      },
+      "values": {}
     }
   }
 }

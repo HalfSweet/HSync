@@ -3,13 +3,14 @@
 //! A module of contracts alone, for a decoder written by hand, passes the checks without a
 //! decoder; and the checks on a framing hold: a frame carries at least one kind of item, the
 //! item kinds are events naming the frame, the normal ends are reasons. Roles name every kind
-//! of event, and their error conditions name fields with values the fields can take.
+//! of event, and their error conditions name fields with values the fields can take. A quantity
+//! is an integer's, in a unit and at a scale that make sense together.
 
 use std::collections::BTreeMap;
 
 use uiharu_ir::{
-    Contract, EnumVariant, EventRole, Field, Framing, IR_VERSION, Module, Role, SchemaRef, Type,
-    TypeDef, TypeKind, UnionVariant, validate,
+    Contract, EnumVariant, EventRole, Field, Framing, IR_VERSION, Module, NamedUnit, Quantity,
+    Role, SchemaRef, Type, TypeDef, TypeKind, UnionVariant, Unit, validate,
 };
 
 fn field(name: &str, ty: &str) -> Field {
@@ -18,6 +19,7 @@ fn field(name: &str, ty: &str) -> Field {
         ty: Type::named(ty),
         channel: false,
         json: None,
+        quantity: None,
     }
 }
 
@@ -282,4 +284,122 @@ fn an_event_that_meets_a_condition_is_an_error() {
     let refused = serde_json::json!({ "kind": "address", "tx": 1, "address": 80, "ack": false });
     assert_eq!(address.of(&acked), Role::Address);
     assert_eq!(address.of(&refused), Role::Error);
+}
+
+/// The `tx` field of the contract's `data` events, and its `byte`.
+fn data_fields(module: &mut Module) -> &mut Vec<Field> {
+    let TypeKind::Union { variants } = &mut module.types[1].kind else {
+        panic!("the events are a union");
+    };
+    &mut variants[2].fields
+}
+
+fn quantity(unit: NamedUnit, exponent: i8) -> Option<Quantity> {
+    Some(Quantity {
+        unit: Unit::Named(unit),
+        exponent,
+    })
+}
+
+fn symbol(symbol: &str) -> Option<Quantity> {
+    Some(Quantity {
+        unit: Unit::Symbol {
+            symbol: symbol.into(),
+        },
+        exponent: 0,
+    })
+}
+
+#[test]
+fn quantities_are_written_by_unit_and_exponent() {
+    let mut module = i2c();
+    data_fields(&mut module)[0].quantity = quantity(NamedUnit::Id, 0);
+    data_fields(&mut module)[1].quantity = quantity(NamedUnit::Volt, -6);
+    assert_eq!(validate(&module), Vec::new());
+    let json = serde_json::to_value(&module).expect("serializes");
+    let fields = &json["types"][1]["variants"][2]["fields"];
+    assert_eq!(
+        fields[0]["quantity"],
+        serde_json::json!({ "unit": "id" }),
+        "an exponent of zero is left out"
+    );
+    assert_eq!(
+        fields[1]["quantity"],
+        serde_json::json!({ "unit": "V", "exponent": -6 })
+    );
+    let back: Module = serde_json::from_value(json).expect("reads back");
+    assert_eq!(back, module);
+
+    data_fields(&mut module)[1].quantity = symbol("NTU");
+    assert_eq!(validate(&module), Vec::new());
+    let json = serde_json::to_value(&module).expect("serializes");
+    assert_eq!(
+        json["types"][1]["variants"][2]["fields"][1]["quantity"],
+        serde_json::json!({ "unit": { "symbol": "NTU" } })
+    );
+    let back: Module = serde_json::from_value(json).expect("reads back");
+    assert_eq!(back, module);
+}
+
+#[test]
+fn every_named_unit_is_spelled_as_it_is_read() {
+    for unit in NamedUnit::ALL {
+        assert_eq!(
+            serde_json::to_value(unit).expect("serializes"),
+            serde_json::json!(unit.name())
+        );
+    }
+    let unknown = serde_json::json!({ "unit": "furlong" });
+    assert!(serde_json::from_value::<Quantity>(unknown).is_err());
+}
+
+#[test]
+fn a_quantity_belongs_to_an_integer() {
+    let mut module = i2c();
+    data_fields(&mut module)[1].ty = Type::option(Type::named("u8"));
+    data_fields(&mut module)[1].quantity = quantity(NamedUnit::Celsius, -3);
+    assert_eq!(validate(&module), Vec::new(), "an optional integer has one");
+    data_fields(&mut module)[1].ty = Type::named("bool");
+    assert_reports(&module, "a quantity is an integer's, optional or not");
+    data_fields(&mut module)[1].ty = Type::Array {
+        array: Box::new(Type::named("u8")),
+        bound: 4,
+    };
+    assert_reports(&module, "a quantity is an integer's, optional or not");
+    data_fields(&mut module)[1].ty = Type::named("u8");
+    data_fields(&mut module)[1].channel = true;
+    assert_reports(&module, "a channel or a hexadecimal field has no quantity");
+}
+
+#[test]
+fn a_quantity_has_a_sensible_scale_and_symbol() {
+    let mut module = i2c();
+    data_fields(&mut module)[1].quantity = quantity(NamedUnit::Volt, 19);
+    assert_reports(&module, "the exponent 19 is not within -18 to 18");
+    data_fields(&mut module)[1].quantity = quantity(NamedUnit::Volt, i8::MIN);
+    assert_reports(&module, "the exponent -128 is not within -18 to 18");
+    data_fields(&mut module)[1].quantity = quantity(NamedUnit::Tick, -3);
+    assert_reports(&module, "tick has no exponent");
+    data_fields(&mut module)[1].quantity = symbol("°C");
+    assert_reports(&module, "is a unit of its own, not a symbol");
+    for bad in ["", "two words", "ninechars"] {
+        data_fields(&mut module)[1].quantity = symbol(bad);
+        assert_reports(&module, "is not 1 to 8 characters without spaces");
+    }
+}
+
+#[test]
+fn version_1_is_read_without_quantities() {
+    let mut module = i2c();
+    module.ir = 1;
+    assert_eq!(validate(&module), Vec::new());
+    data_fields(&mut module)[0].quantity = quantity(NamedUnit::Id, 0);
+    assert_reports(&module, "a quantity requires IR version 2");
+    for version in [0, IR_VERSION + 1] {
+        module.ir = version;
+        assert_reports(
+            &module,
+            &format!("IR version {version} is not within 1 to 2"),
+        );
+    }
 }

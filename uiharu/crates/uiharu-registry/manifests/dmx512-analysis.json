@@ -18,31 +18,36 @@
       "name": "min_break_us",
       "kind": "integer",
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "quantity": { "unit": "s", "exponent": -6 }
     },
     {
       "name": "min_mab_us",
       "kind": "integer",
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "quantity": { "unit": "s", "exponent": -6 }
     },
     {
       "name": "max_mark_us",
       "kind": "integer",
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "quantity": { "unit": "s", "exponent": -6 }
     },
     {
       "name": "min_break_interval_us",
       "kind": "integer",
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "quantity": { "unit": "s", "exponent": -6 }
     },
     {
       "name": "max_reset_interval_us",
       "kind": "integer",
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "quantity": { "unit": "s", "exponent": -6 }
     },
     {
       "name": "show_zero",
@@ -53,32 +58,54 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["packet", "breakTicks"]
+      "fields": [
+        { "name": "packet", "quantity": { "unit": "id" } },
+        { "name": "breakTicks", "quantity": { "unit": "tick" } }
+      ]
     },
     {
       "kind": "start-code",
       "role": "command",
-      "fields": ["packet", "code", "profile"]
+      "fields": [{ "name": "packet", "quantity": { "unit": "id" } }, "code", "profile"]
     },
     {
       "kind": "slot",
       "role": "data",
-      "fields": ["packet", "slot", "code", "value", "channel"]
+      "fields": [
+        { "name": "packet", "quantity": { "unit": "id" } },
+        { "name": "slot", "quantity": { "unit": "count" } },
+        "code",
+        "value",
+        "channel"
+      ]
     },
     {
       "kind": "timing",
       "role": "control",
-      "fields": ["packet", "interval", "ticks"]
+      "fields": [
+        { "name": "packet", "quantity": { "unit": "id" } },
+        "interval",
+        { "name": "ticks", "quantity": { "unit": "tick" } }
+      ]
     },
     {
       "kind": "error",
       "role": "error",
-      "fields": ["packet", "reason", "slot", "ticks"]
+      "fields": [
+        { "name": "packet", "quantity": { "unit": "id" } },
+        "reason",
+        { "name": "slot", "quantity": { "unit": "count" } },
+        { "name": "ticks", "quantity": { "unit": "tick" } }
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["packet", "slots", "reason"]
+      "fields": [
+        { "name": "packet", "quantity": { "unit": "id" } },
+        { "name": "slots", "quantity": { "unit": "count" } },
+        "reason"
+      ]
     }
   ],
   "locales": {
@@ -86,66 +113,66 @@
       "name": "DMX512 timing and slots",
       "summary": "Receiver timing checks, zero-channel filtering and alternate start-code identification",
       "fields": {
-        "max_mark_us": "Maximum MARK (µs)",
-        "max_reset_interval_us": "Maximum RESET interval (µs)",
-        "min_break_interval_us": "Minimum BREAK interval (µs)",
-        "min_break_us": "Minimum BREAK (µs)",
-        "min_mab_us": "Minimum MAB (µs)",
+        "min_break_us": "Minimum BREAK",
+        "min_mab_us": "Minimum MAB",
+        "max_mark_us": "Maximum MARK",
+        "min_break_interval_us": "Minimum BREAK interval",
+        "max_reset_interval_us": "Maximum RESET interval",
         "show_zero": "Show zero dimmer values"
       },
       "events": {
         "begin": "Begin",
-        "end": "End",
-        "error": "Protocol error",
-        "slot": "Slot",
         "start-code": "Start code",
-        "timing": "Timing"
+        "slot": "Slot",
+        "timing": "Timing",
+        "error": "Protocol error",
+        "end": "End"
       },
       "eventFields": {
-        "breakTicks": "BREAK ticks",
-        "channel": "Dimmer channel",
-        "code": "Start code",
-        "interval": "Interval",
         "packet": "Packet",
+        "breakTicks": "BREAK ticks",
+        "code": "Start code",
         "profile": "Start-code profile",
-        "reason": "Reason",
         "slot": "Slot",
-        "slots": "Data slots",
+        "value": "Value",
+        "channel": "Dimmer channel",
+        "interval": "Interval",
         "ticks": "Ticks",
-        "value": "Value"
+        "reason": "Reason",
+        "slots": "Data slots"
       }
     },
     "zh-CN": {
       "name": "DMX512时序和槽位",
       "summary": "接收端时序检查、零值通道过滤和备用起始码识别",
       "fields": {
-        "max_mark_us": "最长MARK（µs）",
-        "max_reset_interval_us": "最长RESET间隔（µs）",
-        "min_break_interval_us": "最短BREAK间隔（µs）",
-        "min_break_us": "最短BREAK（µs）",
-        "min_mab_us": "最短MAB（µs）",
+        "min_break_us": "最短BREAK",
+        "min_mab_us": "最短MAB",
+        "max_mark_us": "最长MARK",
+        "min_break_interval_us": "最短BREAK间隔",
+        "max_reset_interval_us": "最长RESET间隔",
         "show_zero": "显示零值调光通道"
       },
       "events": {
         "begin": "开始",
-        "end": "结束",
-        "error": "协议错误",
-        "slot": "槽位",
         "start-code": "起始码",
-        "timing": "时序"
+        "slot": "槽位",
+        "timing": "时序",
+        "error": "协议错误",
+        "end": "结束"
       },
       "eventFields": {
-        "breakTicks": "BREAK采样数",
-        "channel": "调光通道",
-        "code": "起始码",
-        "interval": "间隔",
         "packet": "包",
+        "breakTicks": "BREAK采样数",
+        "code": "起始码",
         "profile": "起始码格式",
-        "reason": "原因",
         "slot": "槽位",
-        "slots": "数据槽位",
+        "value": "值",
+        "channel": "调光通道",
+        "interval": "间隔",
         "ticks": "采样数",
-        "value": "值"
+        "reason": "原因",
+        "slots": "数据槽位"
       }
     }
   }

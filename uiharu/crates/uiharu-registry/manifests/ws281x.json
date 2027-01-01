@@ -27,34 +27,48 @@
     {
       "name": "threshold_ns",
       "kind": "integer",
-      "min": 1
+      "min": 1,
+      "quantity": { "unit": "s", "exponent": -9 }
     },
     {
       "name": "reset_us",
       "kind": "integer",
-      "min": 1
+      "min": 1,
+      "quantity": { "unit": "s", "exponent": -6 }
     }
   ],
   "events": [
     {
       "kind": "frame-begin",
       "role": "framing",
-      "fields": ["frame"]
+      "fields": [{ "name": "frame", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "led",
       "role": "data",
-      "fields": ["frame", "index", "bytes"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        { "name": "index", "quantity": { "unit": "count" } },
+        "bytes"
+      ]
     },
     {
       "kind": "frame-end",
       "role": "framing",
-      "fields": ["frame", "leds", "reason"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        { "name": "leds", "quantity": { "unit": "count" } },
+        "reason"
+      ]
     },
     {
       "kind": "error",
       "role": "error",
-      "fields": ["frame", "reason", "bits"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        "reason",
+        { "name": "bits", "quantity": { "unit": "count" } }
+      ]
     }
   ]
 }

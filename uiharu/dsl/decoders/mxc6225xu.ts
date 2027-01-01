@@ -4,12 +4,24 @@
  * Register pointers persist across STOP, but unknown pointers never become fabricated zeroes.
  * Bytes stream immediately; at most one unfinished two-byte semantic value is retained.
  */
-import type { ItemOf, Provenance, Tick, Transaction, bool, u16, u32, u64, u8 } from 'uiharu'
+import type {
+  ItemOf,
+  Measure,
+  Provenance,
+  Tick,
+  Transaction,
+  bool,
+  u16,
+  u32,
+  u64,
+  u8,
+} from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
 type BusItem = ItemOf<typeof i2cEvents>
 export type OverlayEnd = 'complete' | 'incomplete' | 'aborted' | 'nack'
+export type Count = 'shake-count' | 'orientation-count'
 export type Field =
   | 'x-raw'
   | 'y-raw'
@@ -20,21 +32,48 @@ export type Field =
   | 'orientation'
   | 'power-down'
   | 'shake-mode'
-  | 'shake-threshold-millig'
-  | 'shake-count'
-  | 'orientation-count'
   | 'unknown'
 export type DeviceEvent =
-  | { kind: 'begin'; op: u64; tx: u64; read: bool; ack: bool }
-  | { kind: 'pointer'; op: u64; register: u8; ack: bool }
-  | { kind: 'byte'; op: u64; register: u8 | undefined; value: u8; read: bool; ack: bool }
-  | { kind: 'field'; op: u64; register: u8; field: Field; value: u32; negative: bool; valid: bool }
-  | { kind: 'end'; op: u64; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('mxc6225xu.events', 1).roles({
+  | { kind: 'begin'; op: Measure<u64, 'id'>; tx: Measure<u64, 'id'>; read: bool; ack: bool }
+  | { kind: 'pointer'; op: Measure<u64, 'id'>; register: u8; ack: bool }
+  | {
+      kind: 'byte'
+      op: Measure<u64, 'id'>
+      register: u8 | undefined
+      value: u8
+      read: bool
+      ack: bool
+    }
+  | {
+      kind: 'field'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Field
+      value: u32
+      negative: bool
+      valid: bool
+    }
+  | {
+      kind: 'shake-threshold'
+      op: Measure<u64, 'id'>
+      register: u8
+      value: Measure<u32, { symbol: 'g' }, -3>
+    }
+  | {
+      kind: 'count'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Count
+      value: Measure<u32, 'count'>
+    }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
+export const deviceEvents = eventSchema<DeviceEvent>('mxc6225xu.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
   field: { role: 'data', errorWhen: { valid: false } },
+  'shake-threshold': 'data',
+  count: 'data',
   end: 'framing',
 })
 export interface DeviceConfig {
@@ -128,17 +167,18 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     if (register === 3) {
       await this.field(op, register, 'power-down', (byte >> 7) & 1, false, true, where)
       await this.field(op, register, 'shake-mode', (byte >> 6) & 1, false, true, where)
-      await this.field(
-        op,
-        register,
-        'shake-threshold-millig',
-        (((byte >> 4) & 3) + 1) * 500,
-        false,
-        true,
+      await this.out.emit(
+        { kind: 'shake-threshold', op, register, value: (((byte >> 4) & 3) + 1) * 500 },
         where,
       )
-      await this.field(op, register, 'shake-count', 16 << ((byte >> 2) & 3), false, true, where)
-      await this.field(op, register, 'orientation-count', 16 << (byte & 3), false, true, where)
+      await this.out.emit(
+        { kind: 'count', op, register, field: 'shake-count', value: 16 << ((byte >> 2) & 3) },
+        where,
+      )
+      await this.out.emit(
+        { kind: 'count', op, register, field: 'orientation-count', value: 16 << (byte & 3) },
+        where,
+      )
       return
     }
     await this.field(op, register, 'unknown', byte, false, true, where)
@@ -224,6 +264,8 @@ export const device = defineBusDecoder({
         pointer: 'Register pointer',
         byte: 'Register byte',
         field: 'Decoded field',
+        'shake-threshold': 'Shake threshold',
+        count: 'Detection count',
         end: 'End',
       },
       eventFields: {
@@ -248,6 +290,8 @@ export const device = defineBusDecoder({
         pointer: '寄存器指针',
         byte: '寄存器字节',
         field: '解码字段',
+        'shake-threshold': '摇动阈值',
+        count: '检测次数',
         end: '结束',
       },
       eventFields: {

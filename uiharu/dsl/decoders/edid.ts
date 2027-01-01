@@ -4,7 +4,18 @@
  * EDID offset pointers persist across STOP; E-DDC segments reset on NACK/STOP.
  * Fixed scalar descriptor/CTA state and at most a 128-byte checksum provenance hold; no payload array.
  */
-import type { ItemOf, Provenance, Tick, Transaction, bool, u16, u32, u64, u8 } from 'uiharu'
+import type {
+  ItemOf,
+  Measure,
+  Provenance,
+  Tick,
+  Transaction,
+  bool,
+  u16,
+  u32,
+  u64,
+  u8,
+} from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
@@ -19,28 +30,14 @@ export type Field =
   | 'blue-y-1024'
   | 'white-x-1024'
   | 'white-y-1024'
-  | 'horizontal-front-porch'
-  | 'horizontal-sync-width'
-  | 'vertical-front-porch'
-  | 'vertical-sync-width'
-  | 'horizontal-millimeters'
-  | 'vertical-millimeters'
-  | 'horizontal-border'
-  | 'vertical-border'
   | 'interlaced'
   | 'stereo-code'
   | 'sync-format'
   | 'sync-flags'
-  | 'minimum-vertical-hz'
-  | 'maximum-vertical-hz'
-  | 'minimum-horizontal-khz'
-  | 'maximum-horizontal-khz'
-  | 'maximum-pixel-clock-hz'
   | 'range-timing-support'
   | 'extension-revision'
   | 'cta-dtd-offset'
   | 'cta-flags'
-  | 'cta-native-dtd-count'
   | 'cta-vendor-oui'
   | 'cta-speaker-mask'
   | 'cta-extended-tag'
@@ -49,27 +46,14 @@ export type Field =
   | 'manufacturer-code'
   | 'product-code'
   | 'serial-number'
-  | 'manufacture-week'
-  | 'manufacture-year'
   | 'version'
   | 'revision'
   | 'video-input'
-  | 'horizontal-centimeters'
-  | 'vertical-centimeters'
   | 'gamma-code'
   | 'features'
-  | 'extension-count'
   | 'extension-tag'
-  | 'pixel-clock-hz'
-  | 'horizontal-active'
-  | 'horizontal-blanking'
-  | 'vertical-active'
-  | 'vertical-blanking'
   | 'descriptor-tag'
   | 'descriptor-byte'
-  | 'standard-horizontal'
-  | 'standard-vertical'
-  | 'standard-refresh-hz'
   | 'standard-aspect-code'
   | 'standard-unused'
   | 'monitor-name-byte'
@@ -78,19 +62,42 @@ export type Field =
   | 'additional-color-point-byte'
   | 'additional-standard-timing-byte'
   | 'register'
+export type Pixels =
+  | 'horizontal-active'
+  | 'horizontal-blanking'
+  | 'vertical-active'
+  | 'vertical-blanking'
+  | 'horizontal-front-porch'
+  | 'horizontal-sync-width'
+  | 'vertical-front-porch'
+  | 'vertical-sync-width'
+  | 'horizontal-border'
+  | 'vertical-border'
+  | 'standard-horizontal'
+  | 'standard-vertical'
+export type Frequency =
+  | 'pixel-clock'
+  | 'maximum-pixel-clock'
+  | 'standard-refresh'
+  | 'minimum-vertical'
+  | 'maximum-vertical'
+  | 'minimum-horizontal'
+  | 'maximum-horizontal'
+export type Size = 'screen-horizontal' | 'screen-vertical' | 'image-horizontal' | 'image-vertical'
+export type Count = 'manufacture-week' | 'manufacture-year' | 'extensions' | 'cta-native-dtds'
 export type DeviceEvent =
   | {
       kind: 'begin'
-      op: u64
-      tx: u64
+      op: Measure<u64, 'id'>
+      tx: Measure<u64, 'id'>
       read: bool
       ack: bool
       segment: u8 | undefined
     }
-  | { kind: 'pointer'; op: u64; register: u8; ack: bool }
+  | { kind: 'pointer'; op: Measure<u64, 'id'>; register: u8; ack: bool }
   | {
       kind: 'byte'
-      op: u64
+      op: Measure<u64, 'id'>
       register: u8 | undefined
       absolute: u32 | undefined
       value: u8
@@ -99,49 +106,87 @@ export type DeviceEvent =
     }
   | {
       kind: 'field'
-      op: u64
+      op: Measure<u64, 'id'>
       register: u8
       field: Field
       value: u32
       negative: bool
       valid: bool
-      block: u16 | undefined
+      block: Measure<u16, 'count'> | undefined
     }
   | {
       kind: 'timing'
-      op: u64
+      op: Measure<u64, 'id'>
       register: u8
-      width: u16
-      height: u16
-      refresh: u8
+      width: Measure<u16, 'count'>
+      height: Measure<u16, 'count'>
+      refresh: Measure<u8, 'Hz'>
       interlaced: bool
     }
-  | { kind: 'segment'; tx: u64; value: u8; ack: bool; valid: bool }
+  | { kind: 'segment'; tx: Measure<u64, 'id'>; value: u8; ack: bool; valid: bool }
   | {
       kind: 'cta-block'
-      op: u64
+      op: Measure<u64, 'id'>
       register: u8
       tag: u8
-      length: u8
+      length: Measure<u8, 'count'>
       valid: bool
     }
-  | { kind: 'cta-video'; op: u64; register: u8; code: u8; native: bool }
+  | { kind: 'cta-video'; op: Measure<u64, 'id'>; register: u8; code: u8; native: bool }
   | {
       kind: 'cta-audio'
-      op: u64
+      op: Measure<u64, 'id'>
       register: u8
       format: u8
-      channels: u8
+      channels: Measure<u8, 'count'>
       rates: u8
       detail: u8
       valid: bool
     }
-  | { kind: 'end'; op: u64; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('edid.events', 1).roles({
+  | {
+      kind: 'pixels'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Pixels
+      value: Measure<u32, 'count'>
+      valid: bool
+      block: Measure<u16, 'count'> | undefined
+    }
+  | {
+      kind: 'frequency'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Frequency
+      value: Measure<u32, 'Hz'>
+      valid: bool
+      block: Measure<u16, 'count'> | undefined
+    }
+  | {
+      kind: 'size'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Size
+      value: Measure<u32, { symbol: 'm' }, -3>
+      block: Measure<u16, 'count'> | undefined
+    }
+  | {
+      kind: 'count'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Count
+      value: Measure<u32, 'count'>
+      block: Measure<u16, 'count'> | undefined
+    }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
+export const deviceEvents = eventSchema<DeviceEvent>('edid.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
   field: { role: 'data', errorWhen: { valid: false } },
+  pixels: { role: 'data', errorWhen: { valid: false } },
+  frequency: { role: 'data', errorWhen: { valid: false } },
+  size: 'data',
+  count: 'data',
   end: 'framing',
   timing: 'data',
   segment: { role: 'address', errorWhen: { valid: false } },
@@ -281,6 +326,11 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     this.pointer = undefined
     await this.close(reason, where)
   }
+  block(register: u8): u16 | undefined {
+    const segment = this.segment
+    if (segment === undefined) return undefined
+    return (segment as u16) * 2 + (register >= 128 ? 1 : 0)
+  }
   async field(
     op: u64,
     register: u8,
@@ -290,11 +340,46 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    const segment = this.segment
-    let block: u16 | undefined = undefined
-    if (segment !== undefined) block = (segment as u16) * 2 + (register >= 128 ? 1 : 0)
     await this.out.emit(
-      { kind: 'field', op, register, field, value, negative, valid, block },
+      { kind: 'field', op, register, field, value, negative, valid, block: this.block(register) },
+      where,
+    )
+  }
+  async pixels(
+    op: u64,
+    register: u8,
+    field: Pixels,
+    value: u32,
+    valid: bool,
+    where: Provenance,
+  ): Promise<void> {
+    await this.out.emit(
+      { kind: 'pixels', op, register, field, value, valid, block: this.block(register) },
+      where,
+    )
+  }
+  async frequency(
+    op: u64,
+    register: u8,
+    field: Frequency,
+    value: u32,
+    valid: bool,
+    where: Provenance,
+  ): Promise<void> {
+    await this.out.emit(
+      { kind: 'frequency', op, register, field, value, valid, block: this.block(register) },
+      where,
+    )
+  }
+  async size(op: u64, register: u8, field: Size, value: u32, where: Provenance): Promise<void> {
+    await this.out.emit(
+      { kind: 'size', op, register, field, value, block: this.block(register) },
+      where,
+    )
+  }
+  async count(op: u64, register: u8, field: Count, value: u32, where: Provenance): Promise<void> {
+    await this.out.emit(
+      { kind: 'count', op, register, field, value, block: this.block(register) },
       where,
     )
   }
@@ -379,10 +464,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     let field: Field = 'register'
     switch (register) {
       case 16:
-        field = 'manufacture-week'
-        break
+        await this.count(op, register, 'manufacture-week', byte, where)
+        return
       case 17:
-        await this.field(op, register, 'manufacture-year', byte + 1990, false, true, where)
+        await this.count(op, register, 'manufacture-year', byte + 1990, where)
         return
       case 18:
         field = 'version'
@@ -394,11 +479,11 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         field = 'video-input'
         break
       case 21:
-        field = 'horizontal-centimeters'
-        break
+        await this.size(op, register, 'screen-horizontal', (byte as u32) * 10, where)
+        return
       case 22:
-        field = 'vertical-centimeters'
-        break
+        await this.size(op, register, 'screen-vertical', (byte as u32) * 10, where)
+        return
       case 23:
         field = 'gamma-code'
         break
@@ -406,8 +491,8 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         field = 'features'
         break
       case 126:
-        field = 'extension-count'
-        break
+        await this.count(op, register, 'extensions', byte, where)
+        return
       default:
         break
     }
@@ -537,17 +622,9 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       } else if (aspect === 1) vertical = (horizontal * 3) / 4
       else if (aspect === 2) vertical = (horizontal * 4) / 5
       else vertical = (horizontal * 9) / 16
-      await this.field(op, register - 1, 'standard-horizontal', horizontal, false, true, placed)
-      await this.field(op, register - 1, 'standard-vertical', vertical, false, known, placed)
-      await this.field(
-        op,
-        register - 1,
-        'standard-refresh-hz',
-        (byte & 63) + 60,
-        false,
-        true,
-        placed,
-      )
+      await this.pixels(op, register - 1, 'standard-horizontal', horizontal, true, placed)
+      await this.pixels(op, register - 1, 'standard-vertical', vertical, known, placed)
+      await this.frequency(op, register - 1, 'standard-refresh', (byte & 63) + 60, true, placed)
       await this.field(op, register - 1, 'standard-aspect-code', aspect, false, true, placed)
       return
     }
@@ -600,7 +677,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     }
     if (offset === 3) {
       await this.field(op, register, 'cta-flags', byte >> 4, false, true, where)
-      await this.field(op, register, 'cta-native-dtd-count', byte & 15, false, true, where)
+      await this.count(op, register, 'cta-native-dtds', byte & 15, where)
       return
     }
     const start = this.dtdStart
@@ -710,7 +787,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       this.halfAt = undefined
       this.detailed = clock !== 0
       this.descriptorKnown = clock === 0
-      await this.field(op, register - 1, 'pixel-clock-hz', clock * 10000, false, true, at)
+      await this.frequency(op, register - 1, 'pixel-clock', clock * 10000, true, at)
       return
     }
     if (this.detailed) {
@@ -727,21 +804,19 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         if (this.halfAt !== undefined) {
           const at = join(this.halfAt, where)
           this.halfAt = undefined
-          await this.field(
+          await this.pixels(
             op,
             register,
             index === 4 ? 'horizontal-active' : 'vertical-active',
             this.lowA | ((byte & 0xf0) << 4),
-            false,
             true,
             at,
           )
-          await this.field(
+          await this.pixels(
             op,
             register,
             index === 4 ? 'horizontal-blanking' : 'vertical-blanking',
             this.lowB | ((byte & 15) << 8),
-            false,
             true,
             at,
           )
@@ -766,69 +841,64 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         if (first !== undefined) {
           const placed = join(first, where)
           if (index === 11) {
-            await this.field(
+            await this.pixels(
               op,
               register,
               'horizontal-front-porch',
               this.lowA | ((byte & 192) << 2),
-              false,
               true,
               placed,
             )
-            await this.field(
+            await this.pixels(
               op,
               register,
               'horizontal-sync-width',
               this.lowB | ((byte & 48) << 4),
-              false,
               true,
               placed,
             )
-            await this.field(
+            await this.pixels(
               op,
               register,
               'vertical-front-porch',
               (this.lowC >> 4) | ((byte & 12) << 2),
-              false,
               true,
               placed,
             )
-            await this.field(
+            await this.pixels(
               op,
               register,
               'vertical-sync-width',
               (this.lowC & 15) | ((byte & 3) << 4),
-              false,
               true,
               placed,
             )
           } else {
-            await this.field(
+            await this.size(
               op,
               register,
-              'horizontal-millimeters',
+              'image-horizontal',
               this.lowA | ((byte & 240) << 4),
-              false,
-              true,
               placed,
             )
-            await this.field(
-              op,
-              register,
-              'vertical-millimeters',
-              this.lowB | ((byte & 15) << 8),
-              false,
-              true,
-              placed,
-            )
+            await this.size(op, register, 'image-vertical', this.lowB | ((byte & 15) << 8), placed)
           }
         }
         this.halfAt = undefined
         return
       }
-      if (index === 15) field = 'horizontal-border'
-      else if (index === 16) field = 'vertical-border'
-      else if (index === 17) {
+      if (index === 15 || index === 16) {
+        await this.pixels(
+          op,
+          register,
+          index === 15 ? 'horizontal-border' : 'vertical-border',
+          byte,
+          true,
+          where,
+        )
+        return
+      }
+      if (index === 17) {
         await this.field(op, register, 'interlaced', byte >> 7, false, true, where)
         const stereo: u8 = (byte >> 5) & 3
         await this.field(
@@ -865,22 +935,22 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
             else if (index === 7 && (offsets & 8) !== 0) extra = (offsets & 4) !== 0 ? 255 : 0
             else if (index === 8 && (offsets & 8) !== 0) extra = 255
           }
-          field =
+          const limit: Frequency =
             index === 5
-              ? 'minimum-vertical-hz'
+              ? 'minimum-vertical'
               : index === 6
-                ? 'maximum-vertical-hz'
+                ? 'maximum-vertical'
                 : index === 7
-                  ? 'minimum-horizontal-khz'
-                  : 'maximum-horizontal-khz'
+                  ? 'minimum-horizontal'
+                  : 'maximum-horizontal'
+          const scale: u32 = index <= 6 ? 1 : 1000
           const rangeAt = this.rangeAt
           if (rangeAt !== undefined)
-            await this.field(
+            await this.frequency(
               op,
               register,
-              field,
-              (byte as u32) + extra,
-              false,
+              limit,
+              ((byte as u32) + extra) * scale,
               byte !== 0 && (revision !== undefined || offsets === 0),
               join(rangeAt, where),
             )
@@ -888,12 +958,11 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
           return
         }
         if (index === 9) {
-          await this.field(
+          await this.frequency(
             op,
             register,
-            'maximum-pixel-clock-hz',
+            'maximum-pixel-clock',
             (byte as u32) * 10000000,
-            false,
             true,
             where,
           )
@@ -1079,6 +1148,10 @@ export const device = defineBusDecoder({
         pointer: 'Register pointer',
         byte: 'Register byte',
         field: 'Decoded field',
+        pixels: 'Pixels or lines',
+        frequency: 'Frequency',
+        size: 'Physical size',
+        count: 'Number',
         end: 'End',
         timing: 'Established timing',
         segment: 'E-DDC segment',
@@ -1127,6 +1200,10 @@ export const device = defineBusDecoder({
         pointer: '寄存器指针',
         byte: '寄存器字节',
         field: '解码字段',
+        pixels: '像素或行数',
+        frequency: '频率',
+        size: '物理尺寸',
+        count: '数值',
         end: '结束',
         timing: '已定义时序',
         segment: 'E-DDC段',

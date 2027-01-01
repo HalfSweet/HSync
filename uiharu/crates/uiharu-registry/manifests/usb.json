@@ -32,51 +32,71 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["pkt"]
+      "fields": [{ "name": "pkt", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "pid",
       "role": "command",
-      "fields": ["pkt", "pid", "ok"],
+      "fields": [{ "name": "pkt", "quantity": { "unit": "id" } }, "pid", "ok"],
       "errorWhen": [{ "ok": false }]
     },
     {
       "kind": "token",
       "role": "address",
-      "fields": ["pkt", "address", "endpoint", "crc5", "ok"],
+      "fields": [
+        { "name": "pkt", "quantity": { "unit": "id" } },
+        "address",
+        { "name": "endpoint", "quantity": { "unit": "count" } },
+        "crc5",
+        "ok"
+      ],
       "errorWhen": [{ "ok": false }]
     },
     {
       "kind": "sof",
       "role": "control",
-      "fields": ["pkt", "frame", "crc5", "ok"],
+      "fields": [
+        { "name": "pkt", "quantity": { "unit": "id" } },
+        { "name": "frame", "quantity": { "unit": "id" } },
+        "crc5",
+        "ok"
+      ],
       "errorWhen": [{ "ok": false }]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["pkt", "offset", "bytes"]
+      "fields": [
+        { "name": "pkt", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "bytes"
+      ]
     },
     {
       "kind": "data-end",
       "role": "check",
-      "fields": ["pkt", "crc16", "ok", "length"],
+      "fields": [
+        { "name": "pkt", "quantity": { "unit": "id" } },
+        "crc16",
+        "ok",
+        { "name": "length", "quantity": { "unit": "count" } }
+      ],
       "errorWhen": [{ "ok": false }]
     },
     {
       "kind": "split",
       "role": "control",
-      "fields": ["pkt", "raw"]
+      "fields": [{ "name": "pkt", "quantity": { "unit": "id" } }, "raw"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["pkt", "reason"]
+      "fields": [{ "name": "pkt", "quantity": { "unit": "id" } }, "reason"]
     },
     {
       "kind": "reset",
       "role": "line",
-      "fields": ["ticks"]
+      "fields": [{ "name": "ticks", "quantity": { "unit": "tick" } }]
     },
     {
       "kind": "suspend",

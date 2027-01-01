@@ -2,7 +2,7 @@
 /** EEPROM memory addresses from Microchip 24LC04B DS20001708, 24LC256 DS20001203,
  * and 34AA04 DS20005271C. Observed writes are provisional until a normal STOP.
  * State is a counter, one address accumulator and bounded scalar bookkeeping. */
-import type { ItemOf, Transaction, Provenance, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { ItemOf, Measure, Transaction, Provenance, bool, u8, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 type BusItem = ItemOf<typeof i2cEvents>
@@ -30,19 +30,26 @@ export interface Config {
 }
 export type End = 'complete' | 'incomplete' | 'aborted' | 'nack'
 export type Event =
-  | { kind: 'begin'; op: u64; tx: u64; read: bool; ack: bool; device: u16 }
-  | { kind: 'address'; op: u64; value: u32 | undefined; ack: bool }
+  | {
+      kind: 'begin'
+      op: Measure<u64, 'id'>
+      tx: Measure<u64, 'id'>
+      read: bool
+      ack: bool
+      device: u16
+    }
+  | { kind: 'address'; op: Measure<u64, 'id'>; value: u32 | undefined; ack: bool }
   | {
       kind: 'data'
-      op: u64
+      op: Measure<u64, 'id'>
       address: u32 | undefined
       value: u8
       read: bool
       ack: bool
       valid: bool
     }
-  | { kind: 'bank'; op: u64; bank: u8; readback: bool; valid: bool }
-  | { kind: 'end'; op: u64; reason: End; writeRequested: bool }
+  | { kind: 'bank'; op: Measure<u64, 'id'>; bank: u8; readback: bool; valid: bool }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: End; writeRequested: bool }
 export const events = eventSchema<Event>('eeprom24xx-memory.events', 1).roles({
   begin: 'command',
   address: 'address',

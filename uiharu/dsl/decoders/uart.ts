@@ -48,7 +48,7 @@
  * line itself.
  */
 
-import type { Channel, Levels, Provenance, Tick, bool, u16, u32, u64, u8 } from 'uiharu'
+import type { Channel, Levels, Measure, Provenance, Tick, bool, u16, u32, u64, u8 } from 'uiharu'
 import {
   LogicDecoder,
   MAX_CHANNELS,
@@ -76,7 +76,7 @@ export type UartEvent =
   /** The line was held at space through a whole character and then returned to mark;
    * `ticks` is how long, from the edge that looked like a start bit to the first tick back at
    * mark. */
-  | { kind: 'break'; ticks: u64 }
+  | { kind: 'break'; ticks: Measure<u64, 'tick'> }
 
 /** The schema of UART event streams. */
 export const uartEvents = eventSchema<UartEvent>('uart.events', 1).roles({
@@ -110,7 +110,7 @@ export interface UartConfig {
   /** Whether the line idles low: mark is low and space high. */
   inverted: bool
   /** Where in each bit the line is read, in percent of the bit time, 1 to 99. */
-  samplePoint: u8
+  samplePoint: Measure<u8, 'ratio', -2>
 }
 
 /** The parity bit the data bits `value` call for; `undefined` without a parity bit. */
@@ -339,7 +339,7 @@ export const uart = defineLogicDecoder({
         stopBits: 'Stop bits',
         bitOrder: 'Bit order',
         inverted: 'Inverted',
-        samplePoint: 'Sample point (%)',
+        samplePoint: 'Sample point',
       },
       values: {
         parity: {
@@ -357,7 +357,7 @@ export const uart = defineLogicDecoder({
         value: 'Value',
         parity: 'Parity',
         framingOk: 'Framing OK',
-        ticks: 'Duration (ticks)',
+        ticks: 'Duration',
       },
     },
     'zh-CN': {
@@ -371,7 +371,7 @@ export const uart = defineLogicDecoder({
         stopBits: '停止位',
         bitOrder: '位序',
         inverted: '电平反相',
-        samplePoint: '采样点 (%)',
+        samplePoint: '采样点',
       },
       values: {
         parity: {
@@ -389,7 +389,7 @@ export const uart = defineLogicDecoder({
         value: '值',
         parity: '校验结果',
         framingOk: '帧格式正确',
-        ticks: '时长 (采样点)',
+        ticks: '时长',
       },
     },
   },

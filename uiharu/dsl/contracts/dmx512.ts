@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Exact native DMX transport contract, without interpreting alternate start codes. */
-import type { Bounded, u8, u32, u64 } from 'uiharu'
+import type { Bounded, Measure, u8, u32, u64 } from 'uiharu'
 import { eventSchema } from 'uiharu'
 export type EndReason = 'break' | 'aborted'
 export type Dmx512Event =
-  | { kind: 'packet-begin'; packet: u64; breakTicks: u64 }
-  | { kind: 'start-code'; packet: u64; code: u8 }
-  | { kind: 'slots'; packet: u64; offset: u32; values: Bounded<u8, 32> }
-  | { kind: 'packet-end'; packet: u64; slots: u32; reason: EndReason }
-  | { kind: 'error'; packet: u64; slot: u32 }
+  | { kind: 'packet-begin'; packet: Measure<u64, 'id'>; breakTicks: Measure<u64, 'tick'> }
+  | { kind: 'start-code'; packet: Measure<u64, 'id'>; code: u8 }
+  | {
+      kind: 'slots'
+      packet: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
+      values: Bounded<u8, 32>
+    }
+  | {
+      kind: 'packet-end'
+      packet: Measure<u64, 'id'>
+      slots: Measure<u32, 'count'>
+      reason: EndReason
+    }
+  | { kind: 'error'; packet: Measure<u64, 'id'>; slot: Measure<u32, 'count'> }
 export const dmx512Events = eventSchema<Dmx512Event>('dmx512.events', 1).roles({
   'packet-begin': 'framing',
   'start-code': 'command',

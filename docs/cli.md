@@ -91,7 +91,9 @@ hsync-cli catalog [--category bus|line|device] [--search <kw>] [--input <schema>
 hsync-cli catalog show <protocol> [--ir <file>] [--json]
 ```
 
-Lists available protocol decoders or displays a protocol's full port schema, configuration fields (types, defaults, bounds, enums), event kinds, compatible upstream/downstream decoders and a shorthand usage example.
+Lists available protocol decoders or displays a protocol's full port schema, configuration fields (types, defaults, bounds, enums), event kinds with their fields, compatible upstream/downstream decoders and a shorthand usage example.
+
+Decoded events carry integers. A field or an option that measures something names its unit and scale: `duty (ratio×10^-6)` is a duty cycle in millionths, `value (V×10^-3)` millivolts, `periodTicks (tick)` ticks of the sample clock. With `--json` it is the field's `quantity`, `{ "unit": "V", "exponent": -3 }`; a field without one is a word from the bus.
 
 ### `capture`
 

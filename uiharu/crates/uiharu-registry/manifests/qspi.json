@@ -53,17 +53,21 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx", "partial"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "partial"]
     },
     {
       "kind": "word",
       "role": "data",
-      "fields": ["tx", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "value"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason", "droppedBits"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "reason",
+        { "name": "droppedBits", "quantity": { "unit": "count" } }
+      ]
     }
   ]
 }

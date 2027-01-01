@@ -2,7 +2,18 @@
 /** SMBus3.2 transaction profiles, SMIF specification2022-01-12 §§6.4–6.5.
  * Independent I2C consumer; one PEC lookbehind byte and one <=8-byte scalar.
  * No clock-low timeout/electrical conformance is inferred from byte events. */
-import type { ItemOf, Transaction, Provenance, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
+import type {
+  ItemOf,
+  Measure,
+  Transaction,
+  Provenance,
+  Tick,
+  bool,
+  u8,
+  u16,
+  u32,
+  u64,
+} from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join, over } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 type BusItem = ItemOf<typeof i2cEvents>
@@ -33,15 +44,29 @@ export interface Config {
 }
 export type End = 'complete' | 'incomplete' | 'aborted' | 'bad-pec' | 'invalid' | 'nack' | 'limit'
 export type Event =
-  | { kind: 'begin'; tx: u64; address: u16; mode: Mode; pec: bool }
-  | { kind: 'address'; tx: u64; address: u16; read: bool; ack: bool }
-  | { kind: 'byte'; tx: u64; read: bool; index: u16; value: u8; ack: bool }
-  | { kind: 'command'; tx: u64; value: u8 }
-  | { kind: 'count'; tx: u64; read: bool; value: u8; valid: bool }
-  | { kind: 'value'; tx: u64; read: bool; bytes: u8; low: u32; high: u32 }
-  | { kind: 'notify'; tx: u64; device: u8 }
-  | { kind: 'pec'; tx: u64; value: u8; expected: u8; ok: bool }
-  | { kind: 'end'; tx: u64; mode: Mode; reason: End; lengthOk: bool; valid: bool }
+  | { kind: 'begin'; tx: Measure<u64, 'id'>; address: u16; mode: Mode; pec: bool }
+  | { kind: 'address'; tx: Measure<u64, 'id'>; address: u16; read: bool; ack: bool }
+  | {
+      kind: 'byte'
+      tx: Measure<u64, 'id'>
+      read: bool
+      index: Measure<u16, 'count'>
+      value: u8
+      ack: bool
+    }
+  | { kind: 'command'; tx: Measure<u64, 'id'>; value: u8 }
+  | { kind: 'count'; tx: Measure<u64, 'id'>; read: bool; value: u8; valid: bool }
+  | {
+      kind: 'value'
+      tx: Measure<u64, 'id'>
+      read: bool
+      bytes: Measure<u8, 'count'>
+      low: u32
+      high: u32
+    }
+  | { kind: 'notify'; tx: Measure<u64, 'id'>; device: u8 }
+  | { kind: 'pec'; tx: Measure<u64, 'id'>; value: u8; expected: u8; ok: bool }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; mode: Mode; reason: End; lengthOk: bool; valid: bool }
 export const events = eventSchema<Event>('smbus.events', 1).roles({
   begin: 'framing',
   address: 'address',

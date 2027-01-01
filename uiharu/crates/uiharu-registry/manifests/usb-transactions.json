@@ -18,28 +18,46 @@
     {
       "kind": "begin",
       "role": "address",
-      "fields": ["xact", "token", "address", "endpoint", "frame"]
+      "fields": [
+        { "name": "xact", "quantity": { "unit": "id" } },
+        "token",
+        "address",
+        { "name": "endpoint", "quantity": { "unit": "count" } },
+        { "name": "frame", "quantity": { "unit": "id" } }
+      ]
     },
     {
       "kind": "setup",
       "role": "command",
-      "fields": ["xact", "bmRequestType", "bRequest", "wValue", "wIndex", "wLength"]
+      "fields": [
+        { "name": "xact", "quantity": { "unit": "id" } },
+        "bmRequestType",
+        "bRequest",
+        "wValue",
+        "wIndex",
+        "wLength"
+      ]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["xact", "pid", "offset", "bytes"]
+      "fields": [
+        { "name": "xact", "quantity": { "unit": "id" } },
+        "pid",
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "bytes"
+      ]
     },
     {
       "kind": "handshake",
       "role": "handshake",
-      "fields": ["xact", "pid"],
+      "fields": [{ "name": "xact", "quantity": { "unit": "id" } }, "pid"],
       "errorWhen": [{ "pid": "stall" }]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["xact", "reason"]
+      "fields": [{ "name": "xact", "quantity": { "unit": "id" } }, "reason"]
     }
   ]
 }

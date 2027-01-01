@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation. */
 /** ADIv5 SW-DP register observations and posted AP reads, Arm IHI0031A §§5,6,8.
  * ACK admits an AP request; it does not prove the later memory operation succeeded. */
-import type { bool, u8, u32, u64, Tick, Range, Provenance } from 'uiharu'
+import type { Measure, bool, u8, u32, u64, Tick, Range, Provenance } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, join } from 'uiharu'
 import { swdEvents, type SwdEvent, type Ack, type EndReason } from '../contracts/swd'
 export interface SwdDpConfig {
@@ -25,7 +25,7 @@ export type Register =
 export type Event =
   | {
       kind: 'access'
-      tx: u64
+      tx: Measure<u64, 'id'>
       ap: bool
       apIndex: u8 | undefined
       address: u8 | undefined
@@ -35,32 +35,38 @@ export type Event =
       ack: Ack
       reason: EndReason
     }
-  | { kind: 'posted-result'; tx: u64; responseTx: u64; register: Register; value: u32 }
+  | {
+      kind: 'posted-result'
+      tx: Measure<u64, 'id'>
+      responseTx: Measure<u64, 'id'>
+      register: Register
+      value: u32
+    }
   | {
       kind: 'resend-result'
-      tx: u64
-      originalTx: u64 | undefined
+      tx: Measure<u64, 'id'>
+      originalTx: Measure<u64, 'id'> | undefined
       value: u32
       matchesPrevious: bool | undefined
     }
   | {
       kind: 'memory-request'
-      tx: u64
+      tx: Measure<u64, 'id'>
       apIndex: u8
       plannedAddress: u32 | undefined
-      sizeBits: u8 | undefined
+      sizeBits: Measure<u8, 'count'> | undefined
       packed: bool
       read: bool
       rawData: u32 | undefined
     }
   | {
       kind: 'memory-result'
-      tx: u64
-      responseTx: u64
+      tx: Measure<u64, 'id'>
+      responseTx: Measure<u64, 'id'>
       plannedAddress: u32 | undefined
       rawData: u32
     }
-  | { kind: 'status'; tx: u64; value: u32; stickyFault: bool }
+  | { kind: 'status'; tx: Measure<u64, 'id'>; value: u32; stickyFault: bool }
   | { kind: 'context-lost' }
 export const events = eventSchema<Event>('swd-dp.events', 1).roles({
   access: 'command',

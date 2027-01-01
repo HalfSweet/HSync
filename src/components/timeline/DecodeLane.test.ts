@@ -6,17 +6,18 @@ import type { LaneBlock } from '@/ipc/bindings/LaneBlock'
 
 import DecodeLane from './DecodeLane.vue'
 
-function lane(blocks: LaneBlock[]) {
+function lane(blocks: LaneBlock[], kind = 'jtag') {
   return mount(DecodeLane, {
     global: { plugins: [i18n] },
     props: {
-      kind: 'jtag',
+      kind,
       view: { blocks, truncated: false },
       viewport: { start: 0, samplesPerPixel: 3, width: 1000 },
       decoder: 0,
       stream: 0,
       selected: null,
       timeOf: (sample) => sample / 50_000_000,
+      samplerate: 50_000_000,
       format: 'hex',
     },
   })
@@ -39,6 +40,28 @@ describe('decode lane', () => {
     ])
     expect(wrapper.find('.val').text()).toBe('A5 · 3C')
     expect(wrapper.find('button').attributes('title')).toContain('Scan: 2')
+  })
+
+  it('shows what an event measures, with its unit', () => {
+    const wrapper = lane(
+      [
+        {
+          type: 'event',
+          index: 0,
+          start: 600,
+          end: 800,
+          kind: 'cycle',
+          role: 'data',
+          payload: { kind: 'cycle', periodTicks: 200, activeTicks: 50, duty: 250_000 },
+        },
+      ],
+      'pwm',
+    )
+    expect(wrapper.find('.val').text()).toBe('25%')
+    const tip = wrapper.find('button').attributes('title')
+    expect(tip).toContain('Period: 4.00 µs')
+    expect(tip).toContain('Active time: 1.00 µs')
+    expect(tip).toContain('Duty cycle: 25%')
   })
 
   it('keeps single-sample and zero-duration events visible with accessible details', () => {

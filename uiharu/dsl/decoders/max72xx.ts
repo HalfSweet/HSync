@@ -5,21 +5,44 @@
  * Each 16-bit shifted word contains address bits11:8 and eight data bits.
  * Slots are wire order, not physical chip number. A word reports shifted content;
  * only a complete end confirms LOAD/CS release. No display image is inferred. */
-import type { bool, Provenance, Transaction, u8, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Transaction, u8, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted'
 export type Event =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'register'; tx: u64; slot: u32; address: u8; value: u8 }
-  | { kind: 'digit'; tx: u64; slot: u32; digit: u8; segments: u8; decimalPoint: bool }
-  | { kind: 'decode-mode'; tx: u64; slot: u32; mask: u8 }
-  | { kind: 'intensity'; tx: u64; slot: u32; level: u8 }
-  | { kind: 'scan-limit'; tx: u64; slot: u32; lastDigit: u8 }
-  | { kind: 'shutdown'; tx: u64; slot: u32; enabled: bool }
-  | { kind: 'display-test'; tx: u64; slot: u32; enabled: bool }
-  | { kind: 'warning'; tx: u64; slot: u32; address: u8; value: u8 }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | {
+      kind: 'register'
+      tx: Measure<u64, 'id'>
+      slot: Measure<u32, 'count'>
+      address: u8
+      value: u8
+    }
+  | {
+      kind: 'digit'
+      tx: Measure<u64, 'id'>
+      slot: Measure<u32, 'count'>
+      digit: Measure<u8, 'count'>
+      segments: u8
+      decimalPoint: bool
+    }
+  | { kind: 'decode-mode'; tx: Measure<u64, 'id'>; slot: Measure<u32, 'count'>; mask: u8 }
+  | {
+      kind: 'intensity'
+      tx: Measure<u64, 'id'>
+      slot: Measure<u32, 'count'>
+      level: Measure<u8, 'count'>
+    }
+  | {
+      kind: 'scan-limit'
+      tx: Measure<u64, 'id'>
+      slot: Measure<u32, 'count'>
+      lastDigit: Measure<u8, 'count'>
+    }
+  | { kind: 'shutdown'; tx: Measure<u64, 'id'>; slot: Measure<u32, 'count'>; enabled: bool }
+  | { kind: 'display-test'; tx: Measure<u64, 'id'>; slot: Measure<u32, 'count'>; enabled: bool }
+  | { kind: 'warning'; tx: Measure<u64, 'id'>; slot: Measure<u32, 'count'>; address: u8; value: u8 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('max72xx.events', 1).roles({
   begin: 'framing',
   register: 'data',

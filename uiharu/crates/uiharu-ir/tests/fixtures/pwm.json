@@ -1,5 +1,5 @@
 {
-  "ir": 1,
+  "ir": 2,
   "name": "pwm",
   "types": [
     {
@@ -9,8 +9,13 @@
         {
           "name": "cycle",
           "fields": [
-            { "name": "periodTicks", "type": "u64" },
-            { "name": "activeTicks", "type": "u64" }
+            { "name": "periodTicks", "type": "u64", "quantity": { "unit": "tick" } },
+            { "name": "activeTicks", "type": "u64", "quantity": { "unit": "tick" } },
+            {
+              "name": "duty",
+              "type": "u32",
+              "quantity": { "unit": "ratio", "exponent": -6 }
+            }
           ]
         }
       ]
@@ -27,7 +32,7 @@
   ],
   "contracts": [
     {
-      "schema": { "name": "pwm.events", "version": 1 },
+      "schema": { "name": "pwm.events", "version": 2 },
       "event": "PwmEvent",
       "roles": { "cycle": { "role": "data" } }
     }
@@ -123,7 +128,7 @@
         ]
       }
     ],
-    "output": { "schema": { "name": "pwm.events", "version": 1 } },
+    "output": { "schema": { "name": "pwm.events", "version": 2 } },
     "props": [
       {
         "key": "polarity",
@@ -137,7 +142,7 @@
     "locales": {
       "en-US": {
         "name": "PWM",
-        "summary": "Each cycle of a PWM line: its period and its active time",
+        "summary": "Each cycle of a PWM line: its period, active time and duty cycle",
         "fields": {
           "channel": "Signal line",
           "polarity": "Polarity"
@@ -152,13 +157,14 @@
           "cycle": "Cycle"
         },
         "eventFields": {
-          "periodTicks": "Period (ticks)",
-          "activeTicks": "Active time (ticks)"
+          "periodTicks": "Period",
+          "activeTicks": "Active time",
+          "duty": "Duty cycle"
         }
       },
       "zh-CN": {
         "name": "PWM",
-        "summary": "测量 PWM 信号线的每个周期：周期与有效时长",
+        "summary": "测量 PWM 信号线的每个周期：周期、有效时长与占空比",
         "fields": {
           "channel": "信号线",
           "polarity": "极性"
@@ -173,8 +179,9 @@
           "cycle": "周期"
         },
         "eventFields": {
-          "periodTicks": "周期 (采样点)",
-          "activeTicks": "有效时长 (采样点)"
+          "periodTicks": "周期",
+          "activeTicks": "有效时长",
+          "duty": "占空比"
         }
       }
     },
@@ -295,6 +302,30 @@
                     "bind": "trailing",
                     "then": [
                       {
+                        "stmt": "let",
+                        "name": "periodTicks",
+                        "value": {
+                          "expr": "binary",
+                          "op": "sub",
+                          "left": {
+                            "expr": "field",
+                            "of": { "expr": "local", "name": "edge" },
+                            "name": "tick"
+                          },
+                          "right": { "expr": "local", "name": "leading" }
+                        }
+                      },
+                      {
+                        "stmt": "let",
+                        "name": "activeTicks",
+                        "value": {
+                          "expr": "binary",
+                          "op": "sub",
+                          "left": { "expr": "local", "name": "trailing" },
+                          "right": { "expr": "local", "name": "leading" }
+                        }
+                      },
+                      {
                         "stmt": "expr",
                         "expr": {
                           "expr": "await",
@@ -305,21 +336,20 @@
                               "type": "PwmEvent",
                               "kind": "cycle",
                               "fields": {
-                                "periodTicks": {
-                                  "expr": "binary",
-                                  "op": "sub",
-                                  "left": {
-                                    "expr": "field",
-                                    "of": { "expr": "local", "name": "edge" },
-                                    "name": "tick"
+                                "periodTicks": { "expr": "local", "name": "periodTicks" },
+                                "activeTicks": { "expr": "local", "name": "activeTicks" },
+                                "duty": {
+                                  "expr": "cast",
+                                  "value": {
+                                    "expr": "intrinsic",
+                                    "name": "mul-div",
+                                    "args": [
+                                      { "expr": "local", "name": "activeTicks" },
+                                      { "expr": "lit", "value": 1000000 },
+                                      { "expr": "local", "name": "periodTicks" }
+                                    ]
                                   },
-                                  "right": { "expr": "local", "name": "leading" }
-                                },
-                                "activeTicks": {
-                                  "expr": "binary",
-                                  "op": "sub",
-                                  "left": { "expr": "local", "name": "trailing" },
-                                  "right": { "expr": "local", "name": "leading" }
+                                  "to": "u32"
                                 }
                               }
                             },

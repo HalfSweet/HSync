@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation; TypeScript aliases alone do not encode these semantics. */
 /** Independently authored from Arm IHI0014Q Chapter7, packet/atom/branch diagrams.
  * https://documentation-service.arm.com/static/5f90158b4966cd7c95fd5b5e */
-import type { bool, u8, u16, u32, u64, Provenance, Tick, Range } from 'uiharu'
+import type { Measure, bool, u8, u16, u32, u64, Provenance, Tick, Range } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
 import { traceByteEvents, type TraceByteEvent } from './arm-trace-transport'
 export type BranchEncoding = 'original' | 'alternative'
@@ -23,7 +23,7 @@ export interface ArmEtmv3Config {
 }
 export type ArmEtmv3Event =
   | { kind: 'sync' }
-  | { kind: 'atom'; atom: Atom; index: u8; header: u8 }
+  | { kind: 'atom'; atom: Atom; index: Measure<u8, 'count'>; header: u8 }
   | { kind: 'marker'; marker: Marker }
   | { kind: 'cycle-count'; value: u32; overflow: bool }
   | {
@@ -41,7 +41,7 @@ export type ArmEtmv3Event =
       kind: 'branch'
       address: u32 | undefined
       fragment: u32
-      significantBits: u8
+      significantBits: Measure<u8, 'count'>
       isa: Isa | undefined
       exception: u16
       legacyException: u8 | undefined
@@ -59,11 +59,11 @@ export type ArmEtmv3Event =
       placeholder: bool
       valueTraced: bool
       value: u32 | undefined
-      bytes: u8
+      bytes: Measure<u8, 'count'>
       address: u32 | undefined
       bigEndian: bool | undefined
     }
-  | { kind: 'timestamp'; fragment: u64; significantBits: u8; clockChange: bool }
+  | { kind: 'timestamp'; fragment: u64; significantBits: Measure<u8, 'count'>; clockChange: bool }
   | { kind: 'error'; header: u8 | undefined; reason: ErrorReason }
 export const armEtmv3Events = eventSchema<ArmEtmv3Event>('arm-etmv3.events', 1).roles({
   sync: 'framing',

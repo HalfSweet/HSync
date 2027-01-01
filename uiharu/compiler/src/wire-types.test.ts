@@ -216,3 +216,91 @@ export function optionalText(text: string | undefined): string { return \`text \
     ).toContain(message)
   })
 })
+
+describe('quantities', () => {
+  /** A contract whose one event has `field`, with `extra` declarations. */
+  const measured = (field: string, extra = '') => {
+    const text = `
+export type Event = { kind: 'reading'; ${field} }
+export const events = eventSchema<Event>('probe.events', 1).roles({ reading: 'data' })
+${extra}
+`
+    const names = ['Bounded', 'Channel', 'HexU64', 'Measure', 'u16', 'u32', 'u64', 'u8']
+    const used = names.filter((name) => new RegExp(`\\b${name}\\b`).test(text))
+    return `import type { ${used.join(', ')} } from 'uiharu'
+import { eventSchema } from 'uiharu'
+${text}`
+  }
+  const fieldsOf = (source: string) => {
+    const result = lower(source)
+    expect(result.diagnostics).toEqual([])
+    const event = result.module?.types?.find((type) => type.name === 'Event')
+    return event?.type === 'union' ? event.variants[0]?.fields : undefined
+  }
+
+  test('a field carries the unit and the scale of its Measure', () => {
+    expect(
+      fieldsOf(
+        measured(`tx: Measure<u64, 'id'>
+        voltage: Measure<u32, 'V', -6>
+        low: Measure<u16, 'V', -3> | undefined
+        power: Measure<u32, 'W', 3>
+        turbidity: Measure<u16, { symbol: 'NTU' }, -1>
+        raw: u16`),
+      ),
+    ).toEqual([
+      { name: 'tx', type: 'u64', quantity: { unit: 'id' } },
+      { name: 'voltage', type: 'u32', quantity: { unit: 'V', exponent: -6 } },
+      { name: 'low', type: { option: 'u16' }, quantity: { unit: 'V', exponent: -3 } },
+      { name: 'power', type: 'u32', quantity: { unit: 'W', exponent: 3 } },
+      { name: 'turbidity', type: 'u16', quantity: { unit: { symbol: 'NTU' }, exponent: -1 } },
+      { name: 'raw', type: 'u16' },
+    ])
+  })
+
+  test('a field of a record carries one too', () => {
+    const result = lower(
+      measured('raw: u16', "export interface Limits { low: Measure<u32, 's', -6> }"),
+    )
+    expect(result.diagnostics).toEqual([])
+    expect(result.module?.types?.find((type) => type.name === 'Limits')).toEqual({
+      name: 'Limits',
+      type: 'record',
+      fields: [{ name: 'low', type: 'u32', quantity: { unit: 's', exponent: -6 } }],
+    })
+  })
+
+  test.each([
+    ['a list', "value: Bounded<Measure<u8, 'V'>, 4>", 'the type of an integer field'],
+    ['a tuple', "value: readonly [Measure<u8, 'V'>, Measure<u8, 'V'>]", 'the type of an integer'],
+    ['a channel', "value: Measure<Channel, 'count'>", 'a Channel or a HexU64 has no Measure'],
+    ['a hexadecimal field', "value: Measure<HexU64, 'id'>", 'a Channel or a HexU64 has no Measure'],
+    ['a scaled count', "value: Measure<u8, 'count', -3>", 'a Measure in count has no exponent'],
+    ['a fractional exponent', "value: Measure<u8, 'V', 0.5>", 'an integer literal'],
+    ['an exponent out of range', "value: Measure<u8, 'V', -19>", 'within ±18'],
+    ['a unit as a symbol', "value: Measure<u8, { symbol: '°C' }>", 'by its name, not as a symbol'],
+    ['a long symbol', "value: Measure<u8, { symbol: 'ninechars' }>", '1 to 8 characters'],
+    ['a choice of units', "value: Measure<u8, 'V' | 'A'>", 'one unit'],
+    ['an unknown unit', "value: Measure<u8, 'furlong'>", 'furlong'],
+  ])('refuses %s', (_name, field, message) => {
+    const result = lower(measured(field))
+    expect(result.module).toBeUndefined()
+    expect(result.diagnostics.map((diagnostic) => diagnostic.message).join('\n')).toContain(message)
+  })
+
+  test('refuses a value of another unit or scale', () => {
+    const assigned = (from: string) =>
+      lower(
+        measured(
+          'raw: u16',
+          `export interface A { value: Measure<u32, 'V', -6> }
+           export interface B { value: ${from} }
+           export function copy(a: A, b: B): void { a.value = b.value }`,
+        ),
+      ).diagnostics.length
+    expect(assigned("Measure<u32, 'V', -6>")).toBe(0)
+    expect(assigned('u32')).toBe(0)
+    expect(assigned("Measure<u32, 'V', -3>")).toBeGreaterThan(0)
+    expect(assigned("Measure<u32, 'A', -6>")).toBeGreaterThan(0)
+  })
+})

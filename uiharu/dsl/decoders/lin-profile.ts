@@ -4,7 +4,7 @@
  * https://community.nxp.com/pwmxy87654/attachments/pwmxy87654/16-bit/18786/3/LIN_Specification_Package_2.2A.pdf
  * Idle completion is an explicit analysis threshold, not an inferred LDF length.
  */
-import type { Provenance, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, Provenance, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, mulDiv, mulDivCeil, over } from 'uiharu'
 import { uartEvents, type UartEvent } from './uart'
 export type Version = '1' | '2'
@@ -18,11 +18,18 @@ export interface Config {
 export type Reason = 'sync' | 'parity' | 'framing' | 'checksum' | 'too-short' | 'too-long'
 export type EndReason = 'complete' | 'no-response' | 'error' | 'aborted'
 export type Event =
-  | { kind: 'header'; frame: u64; pid: u8; id: u8; pidOk: bool }
-  | { kind: 'data'; frame: u64; offset: u8; value: u8 }
-  | { kind: 'checksum'; frame: u64; value: u8; classicOk: bool; enhancedOk: bool; selectedOk: bool }
-  | { kind: 'error'; frame: u64; reason: Reason }
-  | { kind: 'end'; frame: u64; reason: EndReason; idle: bool }
+  | { kind: 'header'; frame: Measure<u64, 'id'>; pid: u8; id: u8; pidOk: bool }
+  | { kind: 'data'; frame: Measure<u64, 'id'>; offset: Measure<u8, 'count'>; value: u8 }
+  | {
+      kind: 'checksum'
+      frame: Measure<u64, 'id'>
+      value: u8
+      classicOk: bool
+      enhancedOk: bool
+      selectedOk: bool
+    }
+  | { kind: 'error'; frame: Measure<u64, 'id'>; reason: Reason }
+  | { kind: 'end'; frame: Measure<u64, 'id'>; reason: EndReason; idle: bool }
 export const events = eventSchema<Event>('lin-profile.events', 1).roles({
   header: 'address',
   data: 'data',

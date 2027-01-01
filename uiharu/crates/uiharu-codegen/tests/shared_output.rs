@@ -39,6 +39,6 @@ fn an_independent_producer_reuses_the_contract_owners_rust_payload() {
 #[test]
 fn an_import_of_another_version_does_not_satisfy_the_output_contract() {
     let mut module = producer();
-    module.imports[0].contract.schema.version = 2;
+    module.imports[0].contract.schema.version += 1;
     assert!(generate(&module).is_err());
 }

@@ -28,7 +28,11 @@
     {
       "kind": "cycle",
       "role": "data",
-      "fields": ["periodTicks", "activeTicks"]
+      "fields": [
+        { "name": "periodTicks", "quantity": { "unit": "tick" } },
+        { "name": "activeTicks", "quantity": { "unit": "tick" } },
+        { "name": "duty", "quantity": { "unit": "ratio", "exponent": -6 } }
+      ]
     }
   ]
 }

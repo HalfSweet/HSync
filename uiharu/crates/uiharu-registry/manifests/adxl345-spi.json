@@ -18,75 +18,133 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "command",
       "role": "command",
-      "fields": ["tx", "opcode", "address", "read", "status"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "opcode",
+        "address",
+        "read",
+        "status"
+      ]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["tx", "offset", "address", "value", "read"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "address",
+        "value",
+        "read"
+      ]
     },
     {
       "kind": "field",
       "role": "data",
-      "fields": ["tx", "address", "field", "value", "negative"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "address",
+        "field",
+        "value",
+        "negative"
+      ]
+    },
+    {
+      "kind": "acceleration",
+      "role": "data",
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "address",
+        "field",
+        { "name": "value", "quantity": { "unit": { "symbol": "g" }, "exponent": -6 } },
+        "negative"
+      ]
+    },
+    {
+      "kind": "duration",
+      "role": "data",
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "address",
+        "field",
+        { "name": "value", "quantity": { "unit": "s", "exponent": -6 } }
+      ]
+    },
+    {
+      "kind": "data-rate",
+      "role": "data",
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "address",
+        { "name": "value", "quantity": { "unit": "Hz", "exponent": -3 } }
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
     "en-US": {
       "name": "ADXL345-SPI",
       "summary": "ADXL345 signed raw XYZ samples, power/range and FIFO controls",
+      "fields": {},
       "events": {
         "begin": "Begin",
         "command": "Command",
         "data": "Data",
-        "end": "End",
-        "field": "Field"
+        "field": "Field",
+        "acceleration": "Acceleration",
+        "duration": "Duration",
+        "data-rate": "Output data rate",
+        "end": "End"
       },
       "eventFields": {
+        "tx": "Transaction",
+        "opcode": "Opcode",
         "address": "Address",
+        "read": "Read",
+        "status": "Status",
+        "offset": "Offset",
+        "value": "Value",
         "field": "Field",
         "negative": "Negative",
-        "offset": "Offset",
-        "opcode": "Opcode",
-        "read": "Read",
-        "reason": "Reason",
-        "status": "Status",
-        "tx": "Transaction",
-        "value": "Value"
-      }
+        "reason": "Reason"
+      },
+      "values": {}
     },
     "zh-CN": {
       "name": "ADXL345-SPI",
       "summary": "解析ADXL345有符号XYZ原始采样、电源、量程及FIFO控制",
+      "fields": {},
       "events": {
         "begin": "开始",
         "command": "命令",
         "data": "数据通道",
-        "end": "结束",
-        "field": "字段"
+        "field": "字段",
+        "acceleration": "加速度",
+        "duration": "时长",
+        "data-rate": "输出数据速率",
+        "end": "结束"
       },
       "eventFields": {
+        "tx": "事务号",
+        "opcode": "操作码",
         "address": "地址",
+        "read": "读取",
+        "status": "状态",
+        "offset": "偏移",
+        "value": "数值",
         "field": "字段",
         "negative": "负数",
-        "offset": "偏移",
-        "opcode": "操作码",
-        "read": "读取",
-        "reason": "结束原因",
-        "status": "状态",
-        "tx": "事务号",
-        "value": "数值"
-      }
+        "reason": "结束原因"
+      },
+      "values": {}
     }
   }
 }

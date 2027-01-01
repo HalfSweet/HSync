@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Module {
-    /// The IR version, [`crate::IR_VERSION`].
+    /// The IR version: [`crate::IR_VERSION`], or an older one still read.
     pub ir: u32,
     /// The module's name: the decoder's, as the registry names it.
     pub name: String,
@@ -118,6 +118,139 @@ pub struct Field {
     /// A wire representation for this field, independent of its in-memory type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json: Option<FieldJson>,
+    /// What the field's number measures or counts; none for a word the bus carried, and in a
+    /// module of IR version 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<Quantity>,
+}
+
+/// What a number is: the integer × 10^`exponent` × `unit`. It says what the number means,
+/// never how it looks: a prefix, a percent sign and the digits are the interface's choice.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Quantity {
+    pub unit: Unit,
+    /// The power of ten of one step of the integer, −18 to 18.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub exponent: i8,
+}
+
+fn is_zero(exponent: &i8) -> bool {
+    *exponent == 0
+}
+
+impl Quantity {
+    /// The largest exponent, either way: what a `u64` can span.
+    pub const MAX_EXPONENT: i8 = 18;
+
+    /// What is wrong with the quantity, if anything is.
+    pub fn problem(&self) -> Option<String> {
+        if self.exponent.unsigned_abs() > Self::MAX_EXPONENT.unsigned_abs() {
+            return Some(format!(
+                "the exponent {} is not within -{max} to {max}",
+                self.exponent,
+                max = Self::MAX_EXPONENT
+            ));
+        }
+        match &self.unit {
+            Unit::Named(unit @ (NamedUnit::Tick | NamedUnit::Count | NamedUnit::Id))
+                if self.exponent != 0 =>
+            {
+                Some(format!("{} has no exponent", unit.name()))
+            }
+            Unit::Symbol { symbol } => {
+                if NamedUnit::ALL.iter().any(|unit| unit.name() == symbol) {
+                    Some(format!("{symbol:?} is a unit of its own, not a symbol"))
+                } else if !(1..=8).contains(&symbol.chars().count())
+                    || symbol.chars().any(|c| c.is_whitespace() || c.is_control())
+                {
+                    Some(format!(
+                        "the symbol {symbol:?} is not 1 to 8 characters without spaces"
+                    ))
+                } else {
+                    None
+                }
+            }
+            Unit::Named(_) => None,
+        }
+    }
+}
+
+/// The unit of a quantity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Unit {
+    /// A unit an interface knows how to show.
+    Named(NamedUnit),
+    /// Any other unit, by the symbol it is written with.
+    Symbol { symbol: String },
+}
+
+/// The units with a name of their own. A new one is a new version of the IR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum NamedUnit {
+    /// Time.
+    #[serde(rename = "s")]
+    Second,
+    /// Frequency.
+    #[serde(rename = "Hz")]
+    Hertz,
+    /// Voltage.
+    #[serde(rename = "V")]
+    Volt,
+    /// Current.
+    #[serde(rename = "A")]
+    Ampere,
+    /// Power.
+    #[serde(rename = "W")]
+    Watt,
+    /// Temperature.
+    #[serde(rename = "°C")]
+    Celsius,
+    /// A share of a whole or a quotient of like quantities, which has no unit.
+    #[serde(rename = "ratio")]
+    Ratio,
+    /// A length of time in ticks of the source's clock.
+    #[serde(rename = "tick")]
+    Tick,
+    /// How many, or how far along.
+    #[serde(rename = "count")]
+    Count,
+    /// A number the decoder gives to what belongs together.
+    #[serde(rename = "id")]
+    Id,
+}
+
+impl NamedUnit {
+    /// Every named unit.
+    pub const ALL: [Self; 10] = [
+        Self::Second,
+        Self::Hertz,
+        Self::Volt,
+        Self::Ampere,
+        Self::Watt,
+        Self::Celsius,
+        Self::Ratio,
+        Self::Tick,
+        Self::Count,
+        Self::Id,
+    ];
+
+    /// The unit as the IR spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Second => "s",
+            Self::Hertz => "Hz",
+            Self::Volt => "V",
+            Self::Ampere => "A",
+            Self::Watt => "W",
+            Self::Celsius => "°C",
+            Self::Ratio => "ratio",
+            Self::Tick => "tick",
+            Self::Count => "count",
+            Self::Id => "id",
+        }
+    }
 }
 
 /// A field's non-default JSON representation.

@@ -9,18 +9,19 @@ The `pwm` decoder measures the cycles of a pulse-width modulated line and writes
 | `channel`  | The line's channel            | 0             |
 | `polarity` | `active-high` or `active-low` | `active-high` |
 
-## Events (`pwm.events` v1)
+## Events (`pwm.events` v2)
 
-| Kind    | Fields                       | Meaning                                                             |
-| ------- | ---------------------------- | ------------------------------------------------------------------- |
-| `cycle` | `periodTicks`, `activeTicks` | One cycle, from a leading edge (inactive to active) to the next one |
+| Kind    | Fields                               | Meaning                                                             |
+| ------- | ------------------------------------ | ------------------------------------------------------------------- |
+| `cycle` | `periodTicks`, `activeTicks`, `duty` | One cycle, from a leading edge (inactive to active) to the next one |
 
 | Field         | Meaning                                                                          |
 | ------------- | -------------------------------------------------------------------------------- |
 | `periodTicks` | Ticks from the leading edge to the next one                                      |
 | `activeTicks` | Ticks the line was active: from the leading edge to the trailing edge in between |
+| `duty`        | `activeTicks / periodTicks` in millionths, rounded down: `250000` is a quarter   |
 
-Duty cycle (`activeTicks / periodTicks`) and frequency (the source's `rateHz / periodTicks`) are the reader's to compute. A cycle covers its ticks, from its leading edge up to the next one, and is settled at that next leading edge, where it became certain.
+Version 1 had no `duty`. Frequency (the source's `rateHz / periodTicks`) is the reader's to compute. A cycle covers its ticks, from its leading edge up to the next one, and is settled at that next leading edge, where it became certain.
 
 ## Props
 

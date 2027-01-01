@@ -59,17 +59,17 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx", "partial"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "partial"]
     },
     {
       "kind": "word",
       "role": "data",
-      "fields": ["tx", "mosi", "miso"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "mosi", "miso"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ]
 }

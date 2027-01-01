@@ -4,23 +4,10 @@
  * Public manufacturer specification: https://www.analog.com/media/en/technical-documentation/data-sheets/ADXL345.pdf .
  * Each transfer is bounded state and streaming data. Partial CS frames are skipped;
  * missing required data closes incomplete/aborted rather than inventing bytes. */
-import type { bool, Provenance, Tick, Transaction, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Tick, Transaction, u8, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type Field =
-  | 'rate-millihz'
-  | 'tap-threshold-microg'
-  | 'offset-x-microg'
-  | 'offset-y-microg'
-  | 'offset-z-microg'
-  | 'tap-duration-micros'
-  | 'tap-latency-micros'
-  | 'tap-window-micros'
-  | 'activity-threshold-microg'
-  | 'inactivity-threshold-microg'
-  | 'inactivity-time-seconds'
-  | 'freefall-threshold-microg'
-  | 'freefall-time-millis'
   | 'tap-suppress'
   | 'activity-ac'
   | 'activity-x'
@@ -43,9 +30,6 @@ export type Field =
   | 'wakeup-code'
   | 'interrupt-invert'
   | 'fifo-triggered'
-  | 'x-microg'
-  | 'y-microg'
-  | 'z-microg'
   | 'x-raw'
   | 'y-raw'
   | 'z-raw'
@@ -68,18 +52,71 @@ export type Field =
   | 'fifo-trigger'
   | 'fifo-samples'
   | 'fifo-entries'
+export type Acceleration =
+  | 'tap-threshold'
+  | 'offset-x'
+  | 'offset-y'
+  | 'offset-z'
+  | 'activity-threshold'
+  | 'inactivity-threshold'
+  | 'freefall-threshold'
+  | 'x'
+  | 'y'
+  | 'z'
+export type Duration =
+  'tap-duration' | 'tap-latency' | 'tap-window' | 'inactivity-time' | 'freefall-time'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'unsupported'
 export type Event =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'command'; tx: u64; opcode: u8; address: u16; read: bool; status: u8 | undefined }
-  | { kind: 'data'; tx: u64; offset: u32; address: u16; value: u8; read: bool }
-  | { kind: 'field'; tx: u64; address: u16; field: Field; value: u32; negative: bool }
-  | { kind: 'end'; tx: u64; reason: End }
-export const events = eventSchema<Event>('adxl345-spi.events', 1).roles({
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | {
+      kind: 'command'
+      tx: Measure<u64, 'id'>
+      opcode: u8
+      address: u16
+      read: bool
+      status: u8 | undefined
+    }
+  | {
+      kind: 'data'
+      tx: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
+      address: u16
+      value: u8
+      read: bool
+    }
+  | {
+      kind: 'field'
+      tx: Measure<u64, 'id'>
+      address: u16
+      field: Field
+      value: u32
+      negative: bool
+    }
+  | {
+      kind: 'acceleration'
+      tx: Measure<u64, 'id'>
+      address: u16
+      field: Acceleration
+      value: Measure<u32, { symbol: 'g' }, -6>
+      negative: bool
+    }
+  | {
+      kind: 'duration'
+      tx: Measure<u64, 'id'>
+      address: u16
+      field: Duration
+      value: Measure<u32, 's', -6>
+    }
+  | { kind: 'data-rate'; tx: Measure<u64, 'id'>; address: u16; value: Measure<u32, 'Hz', -3> }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
+export const events = eventSchema<Event>('adxl345-spi.events', 2).roles({
   begin: 'framing',
   command: 'command',
   data: 'data',
   field: 'data',
+  acceleration: 'data',
+  duration: 'data',
+  'data-rate': 'data',
   end: 'framing',
 })
 export interface Config {}
@@ -114,6 +151,25 @@ class Device extends BusDecoder<Config, SpiWord, Event, End> {
     where: Provenance,
   ): Promise<void> {
     await this.out.emit({ kind: 'field', tx, address, field, value, negative }, where)
+  }
+  async acceleration(
+    tx: u64,
+    address: u16,
+    field: Acceleration,
+    value: u32,
+    negative: bool,
+    where: Provenance,
+  ): Promise<void> {
+    await this.out.emit({ kind: 'acceleration', tx, address, field, value, negative }, where)
+  }
+  async duration(
+    tx: u64,
+    address: u16,
+    field: Duration,
+    value: u32,
+    where: Provenance,
+  ): Promise<void> {
+    await this.out.emit({ kind: 'duration', tx, address, field, value }, where)
   }
   dataRate(code: u8): u32 {
     if (code === 0) return 100
@@ -167,67 +223,66 @@ class Device extends BusDecoder<Config, SpiWord, Event, End> {
           let sensitivity: u32 = 256
           if (!full) sensitivity = sensitivity >> range
           const microg: u32 = (((units as u64) * 1000000) / (sensitivity as u64)) as u32
-          let axis: Field = 'x-microg'
-          if (address === 0x35) axis = 'y-microg'
-          if (address === 0x37) axis = 'z-microg'
-          await this.field(tx, address - 1, axis, microg, negative, span)
+          let axis: Acceleration = 'x'
+          if (address === 0x35) axis = 'y'
+          if (address === 0x37) axis = 'z'
+          await this.acceleration(tx, address - 1, axis, microg, negative, span)
         }
       }
       return
     }
     if (address === 29)
-      await this.field(tx, address, 'tap-threshold-microg', (value as u32) * 62500, false, where)
+      await this.acceleration(tx, address, 'tap-threshold', (value as u32) * 62500, false, where)
     if (address === 33)
-      await this.field(tx, address, 'tap-duration-micros', (value as u32) * 625, false, where)
+      await this.duration(tx, address, 'tap-duration', (value as u32) * 625, where)
     if (address === 34)
-      await this.field(tx, address, 'tap-latency-micros', (value as u32) * 1250, false, where)
-    if (address === 35)
-      await this.field(tx, address, 'tap-window-micros', (value as u32) * 1250, false, where)
+      await this.duration(tx, address, 'tap-latency', (value as u32) * 1250, where)
+    if (address === 35) await this.duration(tx, address, 'tap-window', (value as u32) * 1250, where)
     if (address === 36)
-      await this.field(
+      await this.acceleration(
         tx,
         address,
-        'activity-threshold-microg',
+        'activity-threshold',
         (value as u32) * 62500,
         false,
         where,
       )
     if (address === 37)
-      await this.field(
+      await this.acceleration(
         tx,
         address,
-        'inactivity-threshold-microg',
+        'inactivity-threshold',
         (value as u32) * 62500,
         false,
         where,
       )
     if (address === 38)
-      await this.field(tx, address, 'inactivity-time-seconds', (value as u32) * 1, false, where)
+      await this.duration(tx, address, 'inactivity-time', (value as u32) * 1000000, where)
     if (address === 40)
-      await this.field(
+      await this.acceleration(
         tx,
         address,
-        'freefall-threshold-microg',
+        'freefall-threshold',
         (value as u32) * 62500,
         false,
         where,
       )
     if (address === 41)
-      await this.field(tx, address, 'freefall-time-millis', (value as u32) * 5, false, where)
+      await this.duration(tx, address, 'freefall-time', (value as u32) * 5000, where)
     if (address === 30) {
       const negative = value >= 128
       const magnitude: u32 = negative ? 256 - value : value
-      await this.field(tx, address, 'offset-x-microg', magnitude * 15600, negative, where)
+      await this.acceleration(tx, address, 'offset-x', magnitude * 15600, negative, where)
     }
     if (address === 31) {
       const negative = value >= 128
       const magnitude: u32 = negative ? 256 - value : value
-      await this.field(tx, address, 'offset-y-microg', magnitude * 15600, negative, where)
+      await this.acceleration(tx, address, 'offset-y', magnitude * 15600, negative, where)
     }
     if (address === 32) {
       const negative = value >= 128
       const magnitude: u32 = negative ? 256 - value : value
-      await this.field(tx, address, 'offset-z-microg', magnitude * 15600, negative, where)
+      await this.acceleration(tx, address, 'offset-z', magnitude * 15600, negative, where)
     }
     if (address === 39) {
       await this.field(tx, address, 'activity-ac', (value >> 7) & 1, false, where)
@@ -257,7 +312,10 @@ class Device extends BusDecoder<Config, SpiWord, Event, End> {
     if (address === 0) await this.field(tx, address, 'device-id', value, false, where)
     else if (address === 0x2c) {
       await this.field(tx, address, 'rate', value & 15, false, where)
-      await this.field(tx, address, 'rate-millihz', this.dataRate(value & 15), false, where)
+      await this.out.emit(
+        { kind: 'data-rate', tx, address, value: this.dataRate(value & 15) },
+        where,
+      )
       await this.field(tx, address, 'low-power', (value >> 4) & 1, false, where)
     } else if (address === 0x2d) {
       await this.field(tx, address, 'wakeup-code', value & 3, false, where)
@@ -385,7 +443,16 @@ export const device = defineBusDecoder({
       name: 'ADXL345-SPI',
       summary: 'ADXL345 signed raw XYZ samples, power/range and FIFO controls',
       fields: {},
-      events: { begin: 'Begin', command: 'Command', data: 'Data', field: 'Field', end: 'End' },
+      events: {
+        begin: 'Begin',
+        command: 'Command',
+        data: 'Data',
+        field: 'Field',
+        acceleration: 'Acceleration',
+        duration: 'Duration',
+        'data-rate': 'Output data rate',
+        end: 'End',
+      },
       eventFields: {
         tx: 'Transaction',
         opcode: 'Opcode',
@@ -404,7 +471,16 @@ export const device = defineBusDecoder({
       name: 'ADXL345-SPI',
       summary: '解析ADXL345有符号XYZ原始采样、电源、量程及FIFO控制',
       fields: {},
-      events: { begin: '开始', command: '命令', data: '数据通道', field: '字段', end: '结束' },
+      events: {
+        begin: '开始',
+        command: '命令',
+        data: '数据通道',
+        field: '字段',
+        acceleration: '加速度',
+        duration: '时长',
+        'data-rate': '输出数据速率',
+        end: '结束',
+      },
       eventFields: {
         tx: '事务号',
         opcode: '操作码',

@@ -9,7 +9,7 @@
  * Fields remain observations until the transport end validates CRC and completeness.
  * No frame buffering: one two-byte word and fixed scalar counters are retained.
  */
-import type { Provenance, Range, Tick, bool, u16, u32, u64, u8 } from 'uiharu'
+import type { Measure, Provenance, Range, Tick, bool, u16, u32, u64, u8 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
 import { modbusEvents, type EndReason, type ModbusEvent } from '../contracts/modbus'
 
@@ -53,17 +53,24 @@ export type FieldName =
 export type ModbusPduEvent =
   | {
       kind: 'begin'
-      frame: u64
+      frame: Measure<u64, 'id'>
       address: u8
       function: u8 | undefined
       direction: Direction
       partial: bool
     }
-  | { kind: 'field'; frame: u64; field: FieldName; value: u32 }
-  | { kind: 'register'; frame: u64; index: u32; value: u16 }
-  | { kind: 'bits'; frame: u64; offset: u32; value: u8 }
-  | { kind: 'data'; frame: u64; offset: u32; value: u8 }
-  | { kind: 'end'; frame: u64; reason: EndReason; lengthOk: bool; supported: bool; valid: bool }
+  | { kind: 'field'; frame: Measure<u64, 'id'>; field: FieldName; value: u32 }
+  | { kind: 'register'; frame: Measure<u64, 'id'>; index: Measure<u32, 'count'>; value: u16 }
+  | { kind: 'bits'; frame: Measure<u64, 'id'>; offset: Measure<u32, 'count'>; value: u8 }
+  | { kind: 'data'; frame: Measure<u64, 'id'>; offset: Measure<u32, 'count'>; value: u8 }
+  | {
+      kind: 'end'
+      frame: Measure<u64, 'id'>
+      reason: EndReason
+      lengthOk: bool
+      supported: bool
+      valid: bool
+    }
 export const modbusPduEvents = eventSchema<ModbusPduEvent>('modbus-pdu.events', 1).roles({
   begin: 'command',
   field: 'control',

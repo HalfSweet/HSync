@@ -4,7 +4,7 @@
  * Public manufacturer specification: https://www.mantech.co.za/Datasheets/Products/a7105-amiccom.pdf .
  * Each transfer is bounded state and streaming data. Partial CS frames are skipped;
  * missing required data closes incomplete/aborted rather than inventing bytes. */
-import type { bool, Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type Operation =
@@ -122,13 +122,34 @@ export type Field =
   | 'frequency-deviation-code'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'unsupported'
 export type Event =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'command'; tx: u64; opcode: u8; address: u16; read: bool; status: u8 | undefined }
-  | { kind: 'data'; tx: u64; offset: u32; address: u16; value: u8; read: bool }
-  | { kind: 'operation'; tx: u64; operation: Operation }
-  | { kind: 'field'; tx: u64; address: u16; field: Field; value: u32 }
-  | { kind: 'register'; tx: u64; address: u16; name: Register; read: bool; value: u8 }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | {
+      kind: 'command'
+      tx: Measure<u64, 'id'>
+      opcode: u8
+      address: u16
+      read: bool
+      status: u8 | undefined
+    }
+  | {
+      kind: 'data'
+      tx: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
+      address: u16
+      value: u8
+      read: bool
+    }
+  | { kind: 'operation'; tx: Measure<u64, 'id'>; operation: Operation }
+  | { kind: 'field'; tx: Measure<u64, 'id'>; address: u16; field: Field; value: u32 }
+  | {
+      kind: 'register'
+      tx: Measure<u64, 'id'>
+      address: u16
+      name: Register
+      read: bool
+      value: u8
+    }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('a7105.events', 1).roles({
   begin: 'framing',
   command: 'command',

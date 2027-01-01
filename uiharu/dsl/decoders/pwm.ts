@@ -11,8 +11,8 @@
  * - a cycle runs from one leading edge to the next: its period is the ticks between them, its
  *   active time the ticks from the leading edge to the trailing edge in between;
  * - a cycle is reported once the next leading edge is seen; it covers the ticks from its own
- *   leading edge up to that one and is settled there; duty cycle and frequency are the
- *   reader's business, the stream carries ticks;
+ *   leading edge up to that one and is settled there; its duty cycle is its active time over
+ *   its period, rounded down to a millionth;
  * - progress is passed on, held back to the leading edge of the cycle under way, whose period
  *   is not known yet;
  * - the first sample of the stream and the first after a gap are never edges, so the first
@@ -24,7 +24,7 @@
  * makes cycles of its own.
  */
 
-import type { Channel, Tick, bool, u64 } from 'uiharu'
+import type { Channel, Measure, Tick, bool, u32, u64 } from 'uiharu'
 import {
   LogicDecoder,
   MAX_CHANNELS,
@@ -32,6 +32,7 @@ import {
   defineLogicDecoder,
   eventSchema,
   mask,
+  mulDiv,
   over,
 } from 'uiharu'
 
@@ -40,14 +41,16 @@ export type PwmEvent = {
   /** One cycle, from a leading edge, where the line turned active, to the next one. */
   kind: 'cycle'
   /** Ticks from the leading edge to the next one. */
-  periodTicks: u64
+  periodTicks: Measure<u64, 'tick'>
   /** Ticks the line was active: from the leading edge to the trailing edge, where it turned
    * inactive again. */
-  activeTicks: u64
+  activeTicks: Measure<u64, 'tick'>
+  /** The duty cycle: `activeTicks / periodTicks`, in millionths, rounded down. */
+  duty: Measure<u32, 'ratio', -6>
 }
 
 /** The schema of PWM event streams. */
-export const pwmEvents = eventSchema<PwmEvent>('pwm.events', 1).roles({ cycle: 'data' })
+export const pwmEvents = eventSchema<PwmEvent>('pwm.events', 2).roles({ cycle: 'data' })
 
 /** Which level of the line is active. */
 export type Polarity = 'active-high' | 'active-low'
@@ -89,11 +92,14 @@ class Pwm extends LogicDecoder<PwmConfig, PwmEvent> {
         continue
       }
       if (this.leading !== undefined && this.trailing !== undefined) {
+        const periodTicks = edge.tick - this.leading
+        const activeTicks = this.trailing - this.leading
         await this.out.emit(
           {
             kind: 'cycle',
-            periodTicks: edge.tick - this.leading,
-            activeTicks: this.trailing - this.leading,
+            periodTicks,
+            activeTicks,
+            duty: mulDiv(activeTicks, 1_000_000, periodTicks) as u32,
           },
           over(this.leading, edge.tick, edge.tick),
         )
@@ -121,19 +127,19 @@ export const pwm = defineLogicDecoder({
   locales: {
     'en-US': {
       name: 'PWM',
-      summary: 'Each cycle of a PWM line: its period and its active time',
+      summary: 'Each cycle of a PWM line: its period, active time and duty cycle',
       fields: { channel: 'Signal line', polarity: 'Polarity' },
       values: { polarity: { 'active-high': 'Active high', 'active-low': 'Active low' } },
       events: { cycle: 'Cycle' },
-      eventFields: { periodTicks: 'Period (ticks)', activeTicks: 'Active time (ticks)' },
+      eventFields: { periodTicks: 'Period', activeTicks: 'Active time', duty: 'Duty cycle' },
     },
     'zh-CN': {
       name: 'PWM',
-      summary: '测量 PWM 信号线的每个周期：周期与有效时长',
+      summary: '测量 PWM 信号线的每个周期：周期、有效时长与占空比',
       fields: { channel: '信号线', polarity: '极性' },
       values: { polarity: { 'active-high': '高电平有效', 'active-low': '低电平有效' } },
       events: { cycle: '周期' },
-      eventFields: { periodTicks: '周期 (采样点)', activeTicks: '有效时长 (采样点)' },
+      eventFields: { periodTicks: '周期', activeTicks: '有效时长', duty: '占空比' },
     },
   },
   decoder: Pwm,

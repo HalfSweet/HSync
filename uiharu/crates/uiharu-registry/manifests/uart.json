@@ -52,7 +52,8 @@
       "name": "sample_point",
       "kind": "integer",
       "min": 1,
-      "max": 99
+      "max": 99,
+      "quantity": { "unit": "ratio", "exponent": -2 }
     }
   ],
   "events": [
@@ -65,7 +66,7 @@
     {
       "kind": "break",
       "role": "line",
-      "fields": ["ticks"]
+      "fields": [{ "name": "ticks", "quantity": { "unit": "tick" } }]
     }
   ]
 }

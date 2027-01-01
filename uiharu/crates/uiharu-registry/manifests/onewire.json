@@ -18,40 +18,50 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx", "presence"],
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "presence"],
       "errorWhen": [{ "presence": false }]
     },
     {
       "kind": "rom-command",
       "role": "command",
-      "fields": ["tx", "code"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "code"]
     },
     {
       "kind": "rom",
       "role": "address",
-      "fields": ["tx", "id", "family", "crcOk"],
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "id", "family", "crcOk"],
       "errorWhen": [{ "crcOk": false }]
     },
     {
       "kind": "search",
       "role": "address",
-      "fields": ["tx", "id", "crcOk", "conflicts", "unanswered"],
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "id",
+        "crcOk",
+        { "name": "conflicts", "quantity": { "unit": "count" } },
+        { "name": "unanswered", "quantity": { "unit": "count" } }
+      ],
       "errorWhen": [{ "crcOk": false }]
     },
     {
       "kind": "byte",
       "role": "data",
-      "fields": ["tx", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "value"]
     },
     {
       "kind": "bits",
       "role": "data",
-      "fields": ["tx", "value", "count"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "value",
+        { "name": "count", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ]
 }

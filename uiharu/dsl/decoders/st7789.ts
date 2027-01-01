@@ -4,7 +4,7 @@
  * Original manufacturer specification: https://www.waveshare.com/w/upload/a/ae/ST7789_Datasheet.pdf .
  * Raw parameters, CASET/RASET windows and RGB565/RGB666 pixel values after observed
  * COLMOD. No framebuffer, readback, tearing/reset signal or parallel-bus inference. */
-import type { Channel, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { Channel, Measure, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
 import {
   LogicDecoder,
   at,
@@ -18,12 +18,24 @@ import {
   over,
 } from 'uiharu'
 export type Event =
-  | { kind: 'begin'; tx: u64; partial: bool }
-  | { kind: 'command'; tx: u64; value: u8 }
-  | { kind: 'parameter'; tx: u64; command: u8 | undefined; offset: u32; value: u8 }
-  | { kind: 'window'; tx: u64; column: bool; first: u16; last: u16 }
-  | { kind: 'pixel'; tx: u64; offset: u32; value: u32; bits: u8 }
-  | { kind: 'end'; tx: u64; aborted: bool; droppedBits: u8 }
+  | { kind: 'begin'; tx: Measure<u64, 'id'>; partial: bool }
+  | { kind: 'command'; tx: Measure<u64, 'id'>; value: u8 }
+  | {
+      kind: 'parameter'
+      tx: Measure<u64, 'id'>
+      command: u8 | undefined
+      offset: Measure<u32, 'count'>
+      value: u8
+    }
+  | { kind: 'window'; tx: Measure<u64, 'id'>; column: bool; first: u16; last: u16 }
+  | {
+      kind: 'pixel'
+      tx: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
+      value: u32
+      bits: Measure<u8, 'count'>
+    }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; aborted: bool; droppedBits: Measure<u8, 'count'> }
 export const events = eventSchema<Event>('st7789.events', 1).roles({
   begin: 'framing',
   command: 'command',

@@ -19,11 +19,7 @@
       "kind": "rom",
       "role": "address",
       "fields": ["id", "crcOk"],
-      "errorWhen": [
-        {
-          "crcOk": false
-        }
-      ]
+      "errorWhen": [{ "crcOk": false }]
     },
     {
       "kind": "command",
@@ -33,52 +29,42 @@
     {
       "kind": "data",
       "role": "data",
-      "fields": ["index", "value"]
+      "fields": [{ "name": "index", "quantity": { "unit": "count" } }, "value"]
     },
     {
       "kind": "temperature",
       "role": "data",
-      "fields": ["raw", "microCelsius", "negative", "resolution", "crcOk"],
-      "errorWhen": [
-        {
-          "crcOk": false
-        }
-      ]
+      "fields": [
+        "raw",
+        { "name": "microCelsius", "quantity": { "unit": "°C", "exponent": -6 } },
+        "negative",
+        { "name": "resolution", "quantity": { "unit": "count" } },
+        "crcOk"
+      ],
+      "errorWhen": [{ "crcOk": false }]
     },
     {
       "kind": "pio",
       "role": "data",
       "fields": ["a", "b", "latchA", "latchB", "valid"],
-      "errorWhen": [
-        {
-          "valid": false
-        }
-      ]
+      "errorWhen": [{ "valid": false }]
     },
     {
       "kind": "chain",
       "role": "control",
       "fields": ["state", "inverseOk"],
-      "errorWhen": [
-        {
-          "inverseOk": false
-        }
-      ]
+      "errorWhen": [{ "inverseOk": false }]
     },
     {
       "kind": "status",
       "role": "control",
-      "fields": ["value", "count"]
+      "fields": ["value", { "name": "count", "quantity": { "unit": "count" } }]
     },
     {
       "kind": "check",
       "role": "check",
       "fields": ["check", "ok", "value"],
-      "errorWhen": [
-        {
-          "ok": false
-        }
-      ]
+      "errorWhen": [{ "ok": false }]
     },
     {
       "kind": "error",
@@ -90,77 +76,79 @@
     "en-US": {
       "name": "DS28EA00",
       "summary": "Thermometer scratchpad, PIO and chain commands",
+      "fields": {},
       "events": {
-        "chain": "Chain",
-        "check": "Check",
+        "rom": "Rom",
         "command": "Command",
         "data": "Data",
-        "error": "Error",
+        "temperature": "Temperature",
         "pio": "Pio",
-        "rom": "Rom",
+        "chain": "Chain",
         "status": "Status",
-        "temperature": "Temperature"
+        "check": "Check",
+        "error": "Error"
       },
       "eventFields": {
-        "a": "A",
-        "b": "B",
-        "check": "Check",
+        "id": "Id",
+        "crcOk": "Crcok",
         "code": "Code",
         "command": "Command",
-        "count": "Count",
-        "crcOk": "Crcok",
-        "id": "Id",
         "index": "Index",
-        "inverseOk": "Inverseok",
+        "value": "Value",
+        "negative": "Negative temperature",
+        "raw": "Raw",
+        "microCelsius": "Temperature magnitude",
+        "resolution": "Resolution",
+        "a": "A",
+        "b": "B",
         "latchA": "Latcha",
         "latchB": "Latchb",
-        "microCelsius": "Microcelsius",
-        "negative": "Negative temperature",
-        "ok": "Ok",
-        "raw": "Raw",
-        "reason": "Reason",
-        "resolution": "Resolution",
-        "state": "State",
         "valid": "Valid",
-        "value": "Value"
+        "state": "State",
+        "inverseOk": "Inverseok",
+        "count": "Count",
+        "check": "Check",
+        "ok": "Ok",
+        "reason": "Reason"
       }
     },
     "zh-CN": {
       "name": "DS28EA00",
       "summary": "温度暂存器、PIO和链控制命令",
+      "fields": {},
       "events": {
-        "chain": "链控制",
-        "check": "完整性校验",
+        "rom": "ROM编码",
         "command": "功能命令",
         "data": "数据",
-        "error": "协议错误",
+        "temperature": "温度",
         "pio": "PIO状态",
-        "rom": "ROM编码",
+        "chain": "链控制",
         "status": "完成状态",
-        "temperature": "温度"
+        "check": "完整性校验",
+        "error": "协议错误"
       },
       "eventFields": {
-        "a": "PIOA电平",
-        "b": "PIOB电平",
-        "check": "完整性校验",
+        "id": "ROM编码",
+        "crcOk": "CRC有效",
         "code": "命令码",
         "command": "功能命令",
-        "count": "位数",
-        "crcOk": "CRC有效",
-        "id": "ROM编码",
         "index": "字节索引",
-        "inverseOk": "反码有效",
+        "value": "数值",
+        "raw": "原始温度",
+        "microCelsius": "温度绝对值",
+        "resolution": "分辨率",
+        "a": "PIOA电平",
+        "b": "PIOB电平",
         "latchA": "PIOA锁存",
         "latchB": "PIOB锁存",
-        "microCelsius": "温度绝对值（微摄氏度）",
-        "negative": "负温度",
-        "ok": "校验有效",
-        "raw": "原始温度",
-        "reason": "错误原因",
-        "resolution": "分辨率",
-        "state": "链状态",
         "valid": "状态有效",
-        "value": "数值"
+        "state": "链状态",
+        "inverseOk": "反码有效",
+        "count": "位数",
+        "check": "完整性校验",
+        "ok": "校验有效",
+        "reason": "错误原因",
+        "negative": "负温度"
       }
     }
   }

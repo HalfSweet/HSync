@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation; TypeScript aliases alone do not encode these semantics. */
 /** STM32F1 two-TAP profile from ST RM0008 Rev21 §§31.5–31.7;
  * ADIv5 scan fields from Arm IHI0031A §4.4. No target effects inferred. */
-import type { bool, u8, u16, u32, u64, Provenance, Tick, Range } from 'uiharu'
+import type { Measure, bool, u8, u16, u32, u64, Provenance, Tick, Range } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
 import { jtagEvents, type JtagEvent } from './jtag-chain'
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- The DSL declares an exact empty configuration record.
@@ -17,10 +17,10 @@ export type ErrorReason =
 export type Density = 'low' | 'medium' | 'high' | 'xl' | 'connectivity' | 'unknown'
 export type JtagStm32Event =
   | { kind: 'reset' }
-  | { kind: 'instruction'; scan: u64; mcu: u8; bsc: u8; captureOk: bool }
+  | { kind: 'instruction'; scan: Measure<u64, 'id'>; mcu: u8; bsc: u8; captureOk: bool }
   | {
       kind: 'idcode'
-      scan: u64
+      scan: Measure<u64, 'id'>
       boundaryScan: bool
       value: u32
       version: u8
@@ -31,19 +31,19 @@ export type JtagStm32Event =
     }
   | {
       kind: 'access'
-      scan: u64
+      scan: Measure<u64, 'id'>
       ap: bool
       read: bool
       addr: u8
       dataIn: u32
       ackBits: u8
       responseData: u32
-      previousScan: u64 | undefined
+      previousScan: Measure<u64, 'id'> | undefined
       accepted: bool | undefined
     }
-  | { kind: 'abort'; scan: u64; value: u32; lowBits: u8 }
-  | { kind: 'bypass'; scan: u64; mcu: bool | undefined; bsc: bool | undefined }
-  | { kind: 'error'; scan: u64; bits: u32; reason: ErrorReason }
+  | { kind: 'abort'; scan: Measure<u64, 'id'>; value: u32; lowBits: u8 }
+  | { kind: 'bypass'; scan: Measure<u64, 'id'>; mcu: bool | undefined; bsc: bool | undefined }
+  | { kind: 'error'; scan: Measure<u64, 'id'>; bits: Measure<u32, 'count'>; reason: ErrorReason }
 export const jtagStm32Events = eventSchema<JtagStm32Event>('jtag-stm32.events', 1).roles({
   reset: 'framing',
   instruction: 'command',

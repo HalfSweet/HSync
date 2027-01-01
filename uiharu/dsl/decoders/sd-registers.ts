@@ -4,14 +4,14 @@
  * §§5.1–5.3/7.3: https://www.sdcard.org/downloads/pls/ .
  * Does not replace sdcard-spi command/block decoder. CMD9/10/58 only; CID fields,
  * CSD v1/v2 block capacity and OCR flags. No UHS/SDUC/CSD-v3 interpretation. */
-import type { bool, Provenance, Tick, Transaction, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Tick, Transaction, u8, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'unsupported' | 'rejected'
 export type Event =
   | {
       kind: 'scr'
-      tx: u64
+      tx: Measure<u64, 'id'>
       raw: u64
       structure: u8
       sdSpec: u8
@@ -27,17 +27,17 @@ export type Event =
       crcOk: bool
       supported: bool
     }
-  | { kind: 'begin'; tx: u64; command: u8 }
+  | { kind: 'begin'; tx: Measure<u64, 'id'>; command: u8 }
   | {
       kind: 'cid'
-      tx: u64
+      tx: Measure<u64, 'id'>
       productName: [u8, u8, u8, u8, u8]
       manufacturer: u8
       oem: u16
-      revision: u8
+      revision: Measure<u8, 'count'>
       serial: u32
-      year: u16
-      month: u8
+      year: Measure<u16, 'count'>
+      month: Measure<u8, 'count'>
       name0: u8
       name1: u8
       name2: u8
@@ -49,7 +49,7 @@ export type Event =
     }
   | {
       kind: 'csd'
-      tx: u64
+      tx: Measure<u64, 'id'>
       taac: u8
       nsac: u8
       transferSpeed: u8
@@ -64,11 +64,11 @@ export type Event =
       writeCurrentMax: u8 | undefined
       sizeMultiplier: u8 | undefined
       eraseSingleBlock: bool
-      eraseSectorBlocks: u8
-      writeProtectGroupSectors: u8 | undefined
+      eraseSectorBlocks: Measure<u8, 'count'>
+      writeProtectGroupSectors: Measure<u8, 'count'> | undefined
       writeProtectGroupEnabled: bool | undefined
       writeSpeedFactor: u8
-      writeBlockBits: u8
+      writeBlockBits: Measure<u8, 'count'>
       writePartial: bool
       fileFormatGroup: bool
       copied: bool
@@ -77,17 +77,24 @@ export type Event =
       fileFormat: u8
       registerCrc: u8
       structure: u8
-      readBlockBits: u8
+      readBlockBits: Measure<u8, 'count'>
       size: u32
-      blocks: u64
+      blocks: Measure<u64, 'count'>
       registerCrcOk: bool
       registerEndOk: bool
       crcOk: bool
       supported: bool
     }
-  | { kind: 'ocr'; tx: u64; value: u32; ready: bool; highCapacity: bool; switch18: bool }
-  | { kind: 'status'; tx: u64; value: u8 }
-  | { kind: 'end'; tx: u64; reason: End }
+  | {
+      kind: 'ocr'
+      tx: Measure<u64, 'id'>
+      value: u32
+      ready: bool
+      highCapacity: bool
+      switch18: bool
+    }
+  | { kind: 'status'; tx: Measure<u64, 'id'>; value: u8 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('sd-registers.events', 1).roles({
   scr: { role: 'data', errorWhen: { crcOk: false } },
   begin: 'command',

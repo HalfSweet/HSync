@@ -2,7 +2,7 @@
 /** OpenFSI1.0.0 packet transport, OpenPOWER Foundation2016, chapters3–4.
  * Original bounded parser. CRC covers logical start and all payload bits.
  * Wire facts cross-checked with RaptorEngineering2020 AGPL reference, no copied body. */
-import type { Channel, Tick, Range, Provenance, bool, u16, u32, u64 } from 'uiharu'
+import type { Channel, Measure, Tick, Range, Provenance, bool, u16, u32, u64 } from 'uiharu'
 import {
   LogicDecoder,
   defineLogicDecoder,
@@ -49,23 +49,43 @@ export type Phase =
   | 'crc-slave'
   | 'tar-command'
 export type Event =
-  | { kind: 'break'; cycles: u16 }
+  | { kind: 'break'; cycles: Measure<u16, 'count'> }
   | {
       kind: 'command'
-      packet: u64
-      exchange: u64
+      packet: Measure<u64, 'id'>
+      exchange: Measure<u64, 'id'>
       slave: u8
       command: Command
       read: bool
-      bytes: u8
+      bytes: Measure<u8, 'count'>
       address: u32 | undefined
       related: bool
     }
-  | { kind: 'response'; packet: u64; exchange: u64; slave: u8; status: Status; related: bool }
-  | { kind: 'byte'; packet: u64; exchange: u64; read: bool; index: u8; value: u8 }
-  | { kind: 'interrupt'; packet: u64; levels: u8; dma: u8 }
-  | { kind: 'crc'; packet: u64; host: bool; received: u8; expected: u8; ok: bool }
-  | { kind: 'end'; packet: u64; exchange: u64; reason: End; success: bool }
+  | {
+      kind: 'response'
+      packet: Measure<u64, 'id'>
+      exchange: Measure<u64, 'id'>
+      slave: u8
+      status: Status
+      related: bool
+    }
+  | {
+      kind: 'byte'
+      packet: Measure<u64, 'id'>
+      exchange: Measure<u64, 'id'>
+      read: bool
+      index: Measure<u8, 'count'>
+      value: u8
+    }
+  | { kind: 'interrupt'; packet: Measure<u64, 'id'>; levels: u8; dma: u8 }
+  | { kind: 'crc'; packet: Measure<u64, 'id'>; host: bool; received: u8; expected: u8; ok: bool }
+  | {
+      kind: 'end'
+      packet: Measure<u64, 'id'>
+      exchange: Measure<u64, 'id'>
+      reason: End
+      success: bool
+    }
 export const events = eventSchema<Event>('fsi.events', 1).roles({
   break: 'control',
   command: 'command',

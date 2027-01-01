@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Assertions preserve IR integer widths. */
 /** Independently authored from ST UM0470 Rev4 §§3.2–3.6; native decoder retained as baseline. */
-import type { Channel, Tick, Range, u8, u32, u64, bool } from 'uiharu'
+import type { Channel, Measure, Tick, Range, u8, u32, u64, bool } from 'uiharu'
 import {
   LogicDecoder,
   defineLogicDecoder,
@@ -20,7 +20,7 @@ export type Speed = 'low' | 'high'
 export type SyncAfter = 'entry' | 'reset'
 export interface SwimStm8Config {
   data: Channel
-  clockHz: u32
+  clockHz: Measure<u32, 'Hz'>
   speed: Speed
   startActive: bool
   calibrateSync: bool
@@ -38,7 +38,12 @@ export type SwimEvent =
     }
   | { kind: 'reset' }
   | { kind: 'entry' }
-  | { kind: 'calibration'; clockHz: u32; lowTicks: u64; after: SyncAfter }
+  | {
+      kind: 'calibration'
+      clockHz: Measure<u32, 'Hz'>
+      lowTicks: Measure<u64, 'tick'>
+      after: SyncAfter
+    }
   | { kind: 'error'; reason: ErrorReason; partial: bool }
 export const swimEvents = eventSchema<SwimEvent>('swim.events', 1).roles({
   command: 'command',
@@ -327,7 +332,7 @@ export const swimStm8 = defineLogicDecoder({
         'SWIM packets, command context, observed speed writes and optional synchronization calibration',
       fields: {
         data: 'SWIM',
-        clockHz: 'Initial SWIM clock (Hz)',
+        clockHz: 'Initial SWIM clock',
         speed: 'Initial communication speed',
         startActive: 'Start at an active command boundary',
         calibrateSync: 'Trust the next low pulse as synchronization after entry/reset',
@@ -348,7 +353,7 @@ export const swimStm8 = defineLogicDecoder({
         direction: 'Direction',
         field: 'Command position',
         address: 'Observed address',
-        clockHz: 'Estimated clock (Hz)',
+        clockHz: 'Estimated clock',
         lowTicks: 'Synchronization low ticks',
         after: 'Following sequence',
         reason: 'Reason',
@@ -360,7 +365,7 @@ export const swimStm8 = defineLogicDecoder({
       summary: 'SWIM 数据包、命令上下文、观察到的速度写入与可选同步校准',
       fields: {
         data: 'SWIM',
-        clockHz: '初始 SWIM 时钟（Hz）',
+        clockHz: '初始 SWIM 时钟',
         speed: '初始通信速度',
         startActive: '从活动命令边界开始',
         calibrateSync: '将进入或复位后的下个低脉冲视为同步',
@@ -381,7 +386,7 @@ export const swimStm8 = defineLogicDecoder({
         direction: '方向',
         field: '命令位置',
         address: '观察到的地址',
-        clockHz: '估计时钟（Hz）',
+        clockHz: '估计时钟',
         lowTicks: '同步低电平采样数',
         after: '前置序列',
         reason: '原因',

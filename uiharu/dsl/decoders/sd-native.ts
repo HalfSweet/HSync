@@ -6,7 +6,7 @@
  * Four data lanes require explicit wiring. Auto width follows CRC-valid, accepted CMD55/ACMD6 exchanges. Command association is
  * observed host intent, not a claim the card accepted a write. No DDR, UHS-II, SDIO CMD53,
  * MMC/eMMC, CSD-v3 or tuning-pattern interpretation. State holds one byte and four CRCs. */
-import type { Channel, Levels, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { Channel, Levels, Measure, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
 import {
   LogicDecoder,
   at,
@@ -49,7 +49,7 @@ export type Voltage = 'not-defined' | 'v27-36' | 'reserved-low-voltage' | 'reser
 export type Event =
   | {
       kind: 'card-status'
-      token: u64
+      token: Measure<u64, 'id'>
       format: StatusFormat
       value: u32
       relativeAddress: u16 | undefined
@@ -59,11 +59,18 @@ export type Event =
       crcOk: bool
       endOk: bool
     }
-  | { kind: 'status-field'; token: u64; field: StatusField; value: u8 }
-  | { kind: 'relative-address'; token: u64; address: u16; status: u16; crcOk: bool; endOk: bool }
+  | { kind: 'status-field'; token: Measure<u64, 'id'>; field: StatusField; value: u8 }
+  | {
+      kind: 'relative-address'
+      token: Measure<u64, 'id'>
+      address: u16
+      status: u16
+      crcOk: bool
+      endOk: bool
+    }
   | {
       kind: 'interface-condition'
-      token: u64
+      token: Measure<u64, 'id'>
       voltage: u8
       voltageRange: Voltage
       pattern: u8
@@ -76,7 +83,7 @@ export type Event =
     }
   | {
       kind: 'ocr'
-      token: u64
+      token: Measure<u64, 'id'>
       value: u32
       ready: bool
       highCapacity: bool
@@ -85,7 +92,7 @@ export type Event =
     }
   | {
       kind: 'scr'
-      block: u64
+      block: Measure<u64, 'id'>
       raw: u64
       structure: u8
       sdSpec: u8
@@ -103,9 +110,9 @@ export type Event =
     }
   | {
       kind: 'command'
-      token: u64
+      token: Measure<u64, 'id'>
       host: bool
-      index: u8
+      index: Measure<u8, 'count'>
       argument: u32
       crc: u8
       crcOk: bool | undefined
@@ -113,20 +120,20 @@ export type Event =
     }
   | {
       kind: 'cid'
-      token: u64
+      token: Measure<u64, 'id'>
       productName: [u8, u8, u8, u8, u8]
       manufacturer: u8
       oem: u16
-      revision: u8
+      revision: Measure<u8, 'count'>
       serial: u32
-      year: u16
-      month: u8
+      year: Measure<u16, 'count'>
+      month: Measure<u8, 'count'>
       crcOk: bool
       endOk: bool
     }
   | {
       kind: 'csd'
-      token: u64
+      token: Measure<u64, 'id'>
       taac: u8
       nsac: u8
       transferSpeed: u8
@@ -141,11 +148,11 @@ export type Event =
       writeCurrentMax: u8 | undefined
       sizeMultiplier: u8 | undefined
       eraseSingleBlock: bool
-      eraseSectorBlocks: u8
-      writeProtectGroupSectors: u8 | undefined
+      eraseSectorBlocks: Measure<u8, 'count'>
+      writeProtectGroupSectors: Measure<u8, 'count'> | undefined
       writeProtectGroupEnabled: bool | undefined
       writeSpeedFactor: u8
-      writeBlockBits: u8
+      writeBlockBits: Measure<u8, 'count'>
       writePartial: bool
       fileFormatGroup: bool
       copied: bool
@@ -155,20 +162,34 @@ export type Event =
       registerCrc: u8
       structure: u8
       size: u32
-      blocks: u64
-      readBlockBits: u8
+      blocks: Measure<u64, 'count'>
+      readBlockBits: Measure<u8, 'count'>
       supported: bool
       crcOk: bool
       endOk: bool
     }
-  | { kind: 'data-begin'; block: u64; read: bool; command: u8; bytes: u16; lanes: u8 }
-  | { kind: 'data'; block: u64; offset: u16; value: u8 }
-  | { kind: 'data-crc'; block: u64; lane: u8; value: u16; expected: u16; ok: bool }
-  | { kind: 'data-status'; block: u64; status: u8; accepted: bool; endOk: bool }
-  | { kind: 'busy'; block: u64; ticks: u64 }
-  | { kind: 'data-end'; block: u64; reason: End }
-  | { kind: 'bus-width'; lanes: u8; applied: bool }
-  | { kind: 'aborted-command'; token: u64; bits: u16 }
+  | {
+      kind: 'data-begin'
+      block: Measure<u64, 'id'>
+      read: bool
+      command: u8
+      bytes: Measure<u16, 'count'>
+      lanes: Measure<u8, 'count'>
+    }
+  | { kind: 'data'; block: Measure<u64, 'id'>; offset: Measure<u16, 'count'>; value: u8 }
+  | {
+      kind: 'data-crc'
+      block: Measure<u64, 'id'>
+      lane: Measure<u8, 'count'>
+      value: u16
+      expected: u16
+      ok: bool
+    }
+  | { kind: 'data-status'; block: Measure<u64, 'id'>; status: u8; accepted: bool; endOk: bool }
+  | { kind: 'busy'; block: Measure<u64, 'id'>; ticks: Measure<u64, 'tick'> }
+  | { kind: 'data-end'; block: Measure<u64, 'id'>; reason: End }
+  | { kind: 'bus-width'; lanes: Measure<u8, 'count'>; applied: bool }
+  | { kind: 'aborted-command'; token: Measure<u64, 'id'>; bits: Measure<u16, 'count'> }
 export const events = eventSchema<Event>('sd-native.events', 1).roles({
   scr: { role: 'data', errorWhen: { crcOk: false } },
   'bus-width': 'control',

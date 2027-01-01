@@ -7,7 +7,7 @@
  * Source packets, local timestamps, extensions, synchronization and overflow are decoded.
  * Global timestamps expose observed fragments; reserved headers stop interpretation until synchronization.
  */
-import type { Provenance, Range, Tick, bool, u16, u32, u64, u8 } from 'uiharu'
+import type { Measure, Provenance, Range, Tick, bool, u16, u32, u64, u8 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
 import { traceByteEvents, type TraceByteEvent } from './arm-trace-transport'
 export interface ArmItmConfig {
@@ -18,15 +18,21 @@ export type ErrorReason =
 export type ArmItmEvent =
   | { kind: 'sync' }
   | { kind: 'overflow' }
-  | { kind: 'software'; port: u8; page: u32 | undefined; bytes: u8; value: u32 }
-  | { kind: 'hardware'; source: u8; bytes: u8; value: u32 }
+  | { kind: 'software'; port: u8; page: u32 | undefined; bytes: Measure<u8, 'count'>; value: u32 }
+  | { kind: 'hardware'; source: u8; bytes: Measure<u8, 'count'>; value: u32 }
   | { kind: 'event-counter'; flags: u8 }
   | { kind: 'exception'; exception: u16; action: u8 }
   | { kind: 'pc'; value: u32 }
   | { kind: 'sleep' }
-  | { kind: 'timestamp'; delta: u32; control: u8 }
-  | { kind: 'global-low'; fragment: u32; significantBits: u8; wrap: bool; clockChange: bool }
-  | { kind: 'global-high'; fragment: u64; timestampBits: u8 }
+  | { kind: 'timestamp'; delta: Measure<u32, 'count'>; control: u8 }
+  | {
+      kind: 'global-low'
+      fragment: u32
+      significantBits: Measure<u8, 'count'>
+      wrap: bool
+      clockChange: bool
+    }
+  | { kind: 'global-high'; fragment: u64; timestampBits: Measure<u8, 'count'> }
   | { kind: 'extension'; hardware: bool; value: u32 }
   | { kind: 'error'; header: u8 | undefined; reason: ErrorReason }
 export const armItmEvents = eventSchema<ArmItmEvent>('arm-itm.events', 1).roles({

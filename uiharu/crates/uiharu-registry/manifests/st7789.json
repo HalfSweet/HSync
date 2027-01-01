@@ -35,32 +35,46 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx", "partial"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "partial"]
     },
     {
       "kind": "command",
       "role": "command",
-      "fields": ["tx", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "value"]
     },
     {
       "kind": "parameter",
       "role": "data",
-      "fields": ["tx", "command", "offset", "value"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "command",
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "value"
+      ]
     },
     {
       "kind": "window",
       "role": "address",
-      "fields": ["tx", "column", "first", "last"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "column", "first", "last"]
     },
     {
       "kind": "pixel",
       "role": "data",
-      "fields": ["tx", "offset", "value", "bits"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "value",
+        { "name": "bits", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "aborted", "droppedBits"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "aborted",
+        { "name": "droppedBits", "quantity": { "unit": "count" } }
+      ]
     }
   ],
   "locales": {
@@ -68,63 +82,65 @@
       "name": "ST7789",
       "summary": "ST7789 four-wire commands, address windows and RGB pixels",
       "fields": {
-        "clk": "Clock channel",
         "cs": "Chip-select channel",
+        "clk": "Clock channel",
         "data": "Data",
         "dc": "Data/command channel"
       },
       "events": {
         "begin": "Begin",
         "command": "Command",
-        "end": "End",
         "parameter": "Parameter",
+        "window": "Window",
         "pixel": "Pixel",
-        "window": "Window"
+        "end": "End"
       },
       "eventFields": {
-        "aborted": "Aborted",
-        "bits": "Bits",
-        "column": "Column",
+        "tx": "Transaction",
+        "partial": "Partial",
+        "value": "Value",
         "command": "Command",
-        "droppedBits": "Dropped Bits",
+        "offset": "Offset",
+        "column": "Column",
         "first": "First",
         "last": "Last",
-        "offset": "Offset",
-        "partial": "Partial",
-        "tx": "Transaction",
-        "value": "Value"
-      }
+        "bits": "Bits",
+        "aborted": "Aborted",
+        "droppedBits": "Dropped Bits"
+      },
+      "values": {}
     },
     "zh-CN": {
       "name": "ST7789",
       "summary": "解析ST7789四线命令、地址窗口及RGB像素",
       "fields": {
-        "clk": "时钟通道",
         "cs": "片选通道",
+        "clk": "时钟通道",
         "data": "数据通道",
         "dc": "数据/命令通道"
       },
       "events": {
         "begin": "开始",
         "command": "命令",
-        "end": "结束",
         "parameter": "参数",
+        "window": "地址窗口",
         "pixel": "像素",
-        "window": "地址窗口"
+        "end": "结束"
       },
       "eventFields": {
-        "aborted": "中断",
-        "bits": "位数",
-        "column": "列地址",
+        "tx": "事务号",
+        "partial": "不完整",
+        "value": "数值",
         "command": "命令",
-        "droppedBits": "丢弃位数",
+        "offset": "偏移",
+        "column": "列地址",
         "first": "起始地址",
         "last": "结束地址",
-        "offset": "偏移",
-        "partial": "不完整",
-        "tx": "事务号",
-        "value": "数值"
-      }
+        "bits": "位数",
+        "aborted": "中断",
+        "droppedBits": "丢弃位数"
+      },
+      "values": {}
     }
   }
 }

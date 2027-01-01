@@ -5,25 +5,25 @@
  * Public specification: https://www.analog.com/media/en/technical-documentation/data-sheets/ad7910_7920.pdf .
  * Exactly 16 clocks per selected frame are required. Partial frames are drained;
  * short, overlong and truncated frames never emit a completed semantic value. */
-import type { bool, Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, mulDiv } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'invalid-length'
 export type Mode = 'conversion' | 'power-down-request' | 'invalid-short-frame'
 export type DeviceEvent =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'mode'; tx: u64; mode: Mode; clocks: u8 }
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | { kind: 'mode'; tx: Measure<u64, 'id'>; mode: Mode; clocks: Measure<u8, 'count'> }
   | {
       kind: 'sample'
-      tx: u64
+      tx: Measure<u64, 'id'>
       code: u16
-      bits: u8
+      bits: Measure<u8, 'count'>
       leading: u8
       trailing: u8
-      microvolts: u32
+      microvolts: Measure<u32, 'V', -6>
       valid: bool
     }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const deviceEvents = eventSchema<DeviceEvent>('ad79x0.events', 1).roles({
   begin: 'framing',
   mode: 'control',
@@ -32,7 +32,7 @@ export const deviceEvents = eventSchema<DeviceEvent>('ad79x0.events', 1).roles({
 })
 export interface Config {
   tenBit: bool
-  referenceMicrovolts: u32
+  referenceMicrovolts: Measure<u32, 'V', -6>
 }
 class Device extends BusDecoder<Config, SpiWord, DeviceEvent, End> {
   open: u64 | undefined = undefined
@@ -112,7 +112,7 @@ export const device = defineBusDecoder({
     'en-US': {
       name: 'AD79X0',
       summary: 'AD7910/7920 conversion voltage, padding checks and power-down requests',
-      fields: { tenBit: 'AD7910 10-bit mode', referenceMicrovolts: 'Reference voltage (µV)' },
+      fields: { tenBit: 'AD7910 10-bit mode', referenceMicrovolts: 'Reference voltage' },
       events: { begin: 'Begin', mode: 'Mode', sample: 'Sample', end: 'End' },
       eventFields: {
         tx: 'Transaction',
@@ -122,7 +122,7 @@ export const device = defineBusDecoder({
         bits: 'Bits',
         leading: 'Leading',
         trailing: 'Trailing',
-        microvolts: 'Voltage (µV)',
+        microvolts: 'Voltage',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -131,7 +131,7 @@ export const device = defineBusDecoder({
     'zh-CN': {
       name: 'AD79X0',
       summary: '解析AD7910/7920转换电压、填充位检查及掉电请求',
-      fields: { tenBit: 'AD7910十位模式', referenceMicrovolts: '参考电压（微伏）' },
+      fields: { tenBit: 'AD7910十位模式', referenceMicrovolts: '参考电压' },
       events: { begin: '开始', mode: '模式', sample: '采样', end: '结束' },
       eventFields: {
         tx: '事务号',
@@ -141,7 +141,7 @@ export const device = defineBusDecoder({
         bits: '位数',
         leading: '前导位',
         trailing: '尾随位',
-        microvolts: '电压（微伏）',
+        microvolts: '电压',
         valid: '有效',
         reason: '结束原因',
       },

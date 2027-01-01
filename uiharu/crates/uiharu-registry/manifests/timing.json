@@ -28,7 +28,7 @@
     {
       "kind": "edge",
       "role": "data",
-      "fields": ["slope", "sincePrevious"]
+      "fields": ["slope", { "name": "sincePrevious", "quantity": { "unit": "tick" } }]
     }
   ]
 }

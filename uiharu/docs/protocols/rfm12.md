@@ -14,4 +14,18 @@ Verification: All seventeen command classes, returned status and state-dependent
 
 Events carry sample provenance. Gaps discard incomplete fields; complete previously emitted fields remain observations. Buffers are bounded and no whole transaction is retained. See the coverage ledger for input word widths, capture wiring and shared limitations.
 
-All seventeen documented command classes now expose parameters, including crystal loading and band selection; filter/clock recovery; FIFO/reset/sync; AFC mode/range/strobe/fine/enable; PLL control; wake mantissa/exponent; low-duty-cycle and low-battery/clock codes. Observed band selection permits nominal carrier frequency; observed wake mantissa permits duty-cycle basis points. A gap forgets those dependencies. Wake periods use a u64 microsecond event to avoid overflow. Analog calibration and over-air framing remain outside the profile.
+All seventeen documented command classes now expose parameters, including crystal loading and band selection; filter/clock recovery; FIFO/reset/sync; AFC mode/range/strobe/fine/enable; PLL control; wake mantissa/exponent; low-duty-cycle and low-battery/clock codes. Observed band selection permits nominal carrier frequency; observed wake mantissa permits the low duty cycle. A gap forgets those dependencies. Wake periods use a u64 microsecond event to avoid overflow.
+
+Since `rfm12.events` version 2 what the parameters amount to is in kinds of its own, one per quantity; `field` keeps the register codes and flags.
+
+| Kind                | `value`                                    |
+| ------------------- | ------------------------------------------ |
+| `frequency`         | Hz; `field` is `carrier` or `tx-deviation` |
+| `data-rate`         | bit/s                                      |
+| `crystal-load`      | 10⁻¹⁵ F                                    |
+| `battery-threshold` | 10⁻⁶ V                                     |
+| `tx-attenuation`    | 10⁻³ dB                                    |
+| `duty-cycle`        | 10⁻⁴ of the wake period                    |
+| `wake-period`       | `microseconds`                             |
+
+Analog calibration and over-air framing remain outside the profile.

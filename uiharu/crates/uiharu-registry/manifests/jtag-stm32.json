@@ -23,13 +23,13 @@
     {
       "kind": "instruction",
       "role": "command",
-      "fields": ["scan", "mcu", "bsc", "captureOk"]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }, "mcu", "bsc", "captureOk"]
     },
     {
       "kind": "idcode",
       "role": "address",
       "fields": [
-        "scan",
+        { "name": "scan", "quantity": { "unit": "id" } },
         "boundaryScan",
         "value",
         "version",
@@ -43,106 +43,112 @@
       "kind": "access",
       "role": "data",
       "fields": [
-        "scan",
+        { "name": "scan", "quantity": { "unit": "id" } },
         "ap",
         "read",
         "addr",
         "dataIn",
         "ackBits",
         "responseData",
-        "previousScan",
+        { "name": "previousScan", "quantity": { "unit": "id" } },
         "accepted"
       ]
     },
     {
       "kind": "abort",
       "role": "command",
-      "fields": ["scan", "value", "lowBits"]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }, "value", "lowBits"]
     },
     {
       "kind": "bypass",
       "role": "data",
-      "fields": ["scan", "mcu", "bsc"]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }, "mcu", "bsc"]
     },
     {
       "kind": "error",
       "role": "error",
-      "fields": ["scan", "bits", "reason"]
+      "fields": [
+        { "name": "scan", "quantity": { "unit": "id" } },
+        { "name": "bits", "quantity": { "unit": "count" } },
+        "reason"
+      ]
     }
   ],
   "locales": {
     "en-US": {
       "name": "STM32F1 JTAG",
       "summary": "Observed MCU/BSC chain IDs and ADIv5 access fields",
+      "fields": {},
       "events": {
-        "abort": "Abort request",
-        "access": "DP/AP access",
-        "bypass": "Bypass",
-        "error": "Error",
-        "idcode": "Device ID",
+        "reset": "Reset",
         "instruction": "Instruction",
-        "reset": "Reset"
+        "idcode": "Device ID",
+        "access": "DP/AP access",
+        "abort": "Abort request",
+        "bypass": "Bypass",
+        "error": "Error"
       },
       "eventFields": {
-        "accepted": "Request accepted",
-        "ackBits": "ACK bits",
-        "addr": "Register address",
-        "ap": "AP access",
-        "bits": "Bits",
-        "boundaryScan": "Boundary scan ID",
+        "scan": "Scan",
+        "mcu": "MCU TAP",
         "bsc": "Boundary scan TAP",
         "captureOk": "IR capture valid",
-        "dataIn": "Request data",
-        "density": "Device density",
-        "lowBits": "Low bits",
-        "lsbOk": "ID bit zero valid",
-        "manufacturer": "Manufacturer",
-        "mcu": "MCU TAP",
-        "part": "Part",
-        "previousScan": "Previous accepted scan",
-        "read": "Read",
-        "reason": "Reason",
-        "responseData": "Previous response data",
-        "scan": "Scan",
+        "boundaryScan": "Boundary scan ID",
         "value": "Value",
-        "version": "Version"
+        "version": "Version",
+        "part": "Part",
+        "manufacturer": "Manufacturer",
+        "lsbOk": "ID bit zero valid",
+        "density": "Device density",
+        "ap": "AP access",
+        "read": "Read",
+        "addr": "Register address",
+        "dataIn": "Request data",
+        "ackBits": "ACK bits",
+        "responseData": "Previous response data",
+        "previousScan": "Previous accepted scan",
+        "accepted": "Request accepted",
+        "lowBits": "Low bits",
+        "bits": "Bits",
+        "reason": "Reason"
       }
     },
     "zh-CN": {
       "name": "STM32F1 JTAG",
       "summary": "观察到的 MCU/BSC 链标识与 ADIv5 访问字段",
+      "fields": {},
       "events": {
-        "abort": "中止请求",
-        "access": "DP/AP 访问",
-        "bypass": "旁路",
-        "error": "错误",
-        "idcode": "器件标识",
+        "reset": "复位",
         "instruction": "指令",
-        "reset": "复位"
+        "idcode": "器件标识",
+        "access": "DP/AP 访问",
+        "abort": "中止请求",
+        "bypass": "旁路",
+        "error": "错误"
       },
       "eventFields": {
-        "accepted": "请求已接受",
-        "ackBits": "ACK 位",
-        "addr": "寄存器地址",
-        "ap": "AP 访问",
-        "bits": "位数",
-        "boundaryScan": "边界扫描标识",
+        "scan": "扫描",
+        "mcu": "MCU TAP",
         "bsc": "边界扫描 TAP",
         "captureOk": "IR 捕获有效",
-        "dataIn": "请求数据",
-        "density": "器件容量",
-        "lowBits": "低位",
-        "lsbOk": "标识最低位有效",
-        "manufacturer": "制造商",
-        "mcu": "MCU TAP",
-        "part": "型号",
-        "previousScan": "前次已接受扫描",
-        "read": "读取",
-        "reason": "原因",
-        "responseData": "前次响应数据",
-        "scan": "扫描",
+        "boundaryScan": "边界扫描标识",
         "value": "值",
-        "version": "版本"
+        "version": "版本",
+        "part": "型号",
+        "manufacturer": "制造商",
+        "lsbOk": "标识最低位有效",
+        "density": "器件容量",
+        "ap": "AP 访问",
+        "read": "读取",
+        "addr": "寄存器地址",
+        "dataIn": "请求数据",
+        "ackBits": "ACK 位",
+        "responseData": "前次响应数据",
+        "previousScan": "前次已接受扫描",
+        "accepted": "请求已接受",
+        "lowBits": "低位",
+        "bits": "位数",
+        "reason": "原因"
       }
     }
   }

@@ -5,26 +5,26 @@
  * Public specification: https://www.analog.com/media/en/technical-documentation/data-sheets/2420f.pdf .
  * Exactly 24 clocks per selected frame are required. Partial frames are drained;
  * short, overlong and truncated frames never emit a completed semantic value. */
-import type { bool, Provenance, Transaction, u8, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Transaction, u8, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, mulDiv } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'invalid-length'
 export type DeviceEvent =
-  | { kind: 'begin'; tx: u64 }
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
   | {
       kind: 'sample'
-      tx: u64
+      tx: Measure<u64, 'id'>
       code: u32
       eoc: bool
       dummy: bool
       positive: bool
       extended: bool
-      channel: u8
-      microvolts: u32
+      channel: Measure<u8, 'count'>
+      microvolts: Measure<u32, 'V', -6>
       negative: bool
       valid: bool
     }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const deviceEvents = eventSchema<DeviceEvent>('ltc242x.events', 1).roles({
   begin: 'framing',
   sample: 'data',
@@ -33,7 +33,7 @@ export const deviceEvents = eventSchema<DeviceEvent>('ltc242x.events', 1).roles(
 export type Model = 'ltc2420' | 'ltc2421' | 'ltc2422'
 export interface Config {
   model: Model
-  referenceMicrovolts: u32
+  referenceMicrovolts: Measure<u32, 'V', -6>
 }
 class Device extends BusDecoder<Config, SpiWord, DeviceEvent, End> {
   open: u64 | undefined = undefined
@@ -103,7 +103,7 @@ export const device = defineBusDecoder({
     'en-US': {
       name: 'LTC242X',
       summary: 'LTC2420/21/22 conversion status, channel and signed voltage',
-      fields: { model: 'Model', referenceMicrovolts: 'Reference voltage (µV)' },
+      fields: { model: 'Model', referenceMicrovolts: 'Reference voltage' },
       events: { begin: 'Begin', sample: 'Sample', end: 'End' },
       eventFields: {
         tx: 'Transaction',
@@ -113,7 +113,7 @@ export const device = defineBusDecoder({
         positive: 'Positive',
         extended: 'Extended',
         channel: 'Channel',
-        microvolts: 'Voltage (µV)',
+        microvolts: 'Voltage',
         negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
@@ -123,7 +123,7 @@ export const device = defineBusDecoder({
     'zh-CN': {
       name: 'LTC242X',
       summary: '解析LTC2420/21/22转换状态、通道及有符号电压',
-      fields: { model: '型号', referenceMicrovolts: '参考电压（微伏）' },
+      fields: { model: '型号', referenceMicrovolts: '参考电压' },
       events: { begin: '开始', sample: '采样', end: '结束' },
       eventFields: {
         tx: '事务号',
@@ -133,7 +133,7 @@ export const device = defineBusDecoder({
         positive: '正号',
         extended: '扩展范围',
         channel: '通道',
-        microvolts: '电压（微伏）',
+        microvolts: '电压',
         negative: '负数',
         valid: '有效',
         reason: '结束原因',

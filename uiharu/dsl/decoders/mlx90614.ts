@@ -4,30 +4,61 @@
  * Register pointers persist across STOP, but unknown pointers never become fabricated zeroes.
  * Bytes stream immediately; at most one unfinished two-byte semantic value is retained.
  */
-import type { ItemOf, Provenance, Tick, Transaction, bool, u16, u32, u64, u8 } from 'uiharu'
+import type {
+  ItemOf,
+  Measure,
+  Provenance,
+  Tick,
+  Transaction,
+  bool,
+  u16,
+  u32,
+  u64,
+  u8,
+} from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
 type BusItem = ItemOf<typeof i2cEvents>
 export type OverlayEnd = 'complete' | 'incomplete' | 'aborted' | 'nack'
-export type Field =
-  | 'word'
-  | 'ambient-centicelsius'
-  | 'object-1-centicelsius'
-  | 'object-2-centicelsius'
-  | 'expected-pec'
-  | 'pec'
+export type Temperature = 'ambient' | 'object-1' | 'object-2'
+export type Field = 'word' | 'expected-pec' | 'pec'
 export type DeviceEvent =
-  | { kind: 'begin'; op: u64; tx: u64; read: bool; ack: bool }
-  | { kind: 'pointer'; op: u64; register: u8; ack: bool }
-  | { kind: 'byte'; op: u64; register: u8 | undefined; value: u8; read: bool; ack: bool }
-  | { kind: 'field'; op: u64; register: u8; field: Field; value: u32; negative: bool; valid: bool }
-  | { kind: 'end'; op: u64; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('mlx90614.events', 1).roles({
+  | { kind: 'begin'; op: Measure<u64, 'id'>; tx: Measure<u64, 'id'>; read: bool; ack: bool }
+  | { kind: 'pointer'; op: Measure<u64, 'id'>; register: u8; ack: bool }
+  | {
+      kind: 'byte'
+      op: Measure<u64, 'id'>
+      register: u8 | undefined
+      value: u8
+      read: bool
+      ack: bool
+    }
+  | {
+      kind: 'field'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Field
+      value: u32
+      negative: bool
+      valid: bool
+    }
+  | {
+      kind: 'temperature'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Temperature
+      value: Measure<u32, '°C', -2>
+      negative: bool
+      valid: bool
+    }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
+export const deviceEvents = eventSchema<DeviceEvent>('mlx90614.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
   field: { role: 'data', errorWhen: { valid: false } },
+  temperature: { role: 'data', errorWhen: { valid: false } },
   end: 'framing',
 })
 export interface DeviceConfig {
@@ -112,10 +143,21 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         const centiKelvin: u32 = (raw & 0x7fff) * 2
         const negative = centiKelvin < 27315
         const magnitude = negative ? 27315 - centiKelvin : centiKelvin - 27315
-        let field: Field = 'ambient-centicelsius'
-        if (register === 7) field = 'object-1-centicelsius'
-        if (register === 8) field = 'object-2-centicelsius'
-        await this.field(op, register, field, magnitude, negative, (raw & 0x8000) === 0, at)
+        let field: Temperature = 'ambient'
+        if (register === 7) field = 'object-1'
+        if (register === 8) field = 'object-2'
+        await this.out.emit(
+          {
+            kind: 'temperature',
+            op,
+            register,
+            field,
+            value: magnitude,
+            negative,
+            valid: (raw & 0x8000) === 0,
+          },
+          at,
+        )
       }
       return
     }
@@ -221,6 +263,7 @@ export const device = defineBusDecoder({
         pointer: 'Register pointer',
         byte: 'Register byte',
         field: 'Decoded field',
+        temperature: 'Temperature',
         end: 'End',
       },
       eventFields: {
@@ -245,6 +288,7 @@ export const device = defineBusDecoder({
         pointer: '寄存器指针',
         byte: '寄存器字节',
         field: '解码字段',
+        temperature: '温度',
         end: '结束',
       },
       eventFields: {

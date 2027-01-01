@@ -14,7 +14,7 @@
  * the open transaction `aborted`. The rules of the decoder are in `docs/protocols/i2c.md`.
  */
 
-import type { bool, u16, u64, u8 } from 'uiharu'
+import type { Measure, bool, u16, u64, u8 } from 'uiharu'
 import { eventSchema } from 'uiharu'
 
 /** A transaction: from a START to a STOP. */
@@ -35,19 +35,19 @@ export type EndReason =
 export type I2cEvent =
   /** A START condition, or a transaction found under way (`partial`: it was already busy when
    * the samples began, or was clocked with no START seen; it carries no bytes). */
-  | { kind: 'begin'; tx: TxId; partial: bool }
+  | { kind: 'begin'; tx: Measure<TxId, 'id'>; partial: bool }
   /** The address after a START or repeated START: 7-bit or 10-bit (`tenBit`), the R/W̄ bit
    * (`read`: the controller reads from the target), and whether it was acknowledged — for a
    * 10-bit write address, both its bytes. */
-  | { kind: 'address'; tx: TxId; address: u16; tenBit: bool; read: bool; ack: bool }
+  | { kind: 'address'; tx: Measure<TxId, 'id'>; address: u16; tenBit: bool; read: bool; ack: bool }
   /** A data byte, most significant bit first on the bus, and whether the receiver acknowledged
    * it: SDA low on the ninth clock. */
-  | { kind: 'data'; tx: TxId; byte: u8; ack: bool }
+  | { kind: 'data'; tx: Measure<TxId, 'id'>; byte: u8; ack: bool }
   /** A repeated START: the transaction goes on with another address. `droppedBits` are the bits
    * of an unfinished byte it cut short; they make no byte. */
-  | { kind: 'restart'; tx: TxId; droppedBits: u8 }
+  | { kind: 'restart'; tx: Measure<TxId, 'id'>; droppedBits: Measure<u8, 'count'> }
   /** The transaction ended, `droppedBits` of an unfinished byte cut short. */
-  | { kind: 'end'; tx: TxId; reason: EndReason; droppedBits: u8 }
+  | { kind: 'end'; tx: Measure<TxId, 'id'>; reason: EndReason; droppedBits: Measure<u8, 'count'> }
 
 /** The schema of I²C event streams: a transaction's items are its addresses, data bytes and
  * repeated STARTs; a STOP ends it normally, as does the START of the next transaction when the

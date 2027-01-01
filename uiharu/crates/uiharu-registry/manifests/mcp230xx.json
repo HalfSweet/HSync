@@ -38,37 +38,41 @@
     {
       "kind": "begin",
       "role": "address",
-      "fields": ["op", "tx", "read", "ack"],
-      "errorWhen": [
-        {
-          "ack": false
-        }
-      ]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "read",
+        "ack"
+      ],
+      "errorWhen": [{ "ack": false }]
     },
     {
       "kind": "pointer",
       "role": "address",
-      "fields": ["op", "register", "ack"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "register", "ack"]
     },
     {
       "kind": "byte",
       "role": "data",
-      "fields": ["op", "register", "value", "read", "ack"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "register", "value", "read", "ack"]
     },
     {
       "kind": "field",
       "role": "data",
-      "fields": ["op", "register", "field", "value", "negative", "valid"],
-      "errorWhen": [
-        {
-          "valid": false
-        }
-      ]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "field",
+        "value",
+        "negative",
+        "valid"
+      ],
+      "errorWhen": [{ "valid": false }]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["op", "reason"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
@@ -77,28 +81,28 @@
       "summary": "GPIO register banks, masks and observed IOCON changes",
       "fields": {
         "address": "I²C address",
+        "model": "Device model",
         "initial_bank": "Initial BANK bit",
-        "initial_seq_off": "Initial SEQOP bit",
-        "model": "Device model"
+        "initial_seq_off": "Initial SEQOP bit"
       },
       "events": {
         "begin": "Address",
+        "pointer": "Register pointer",
         "byte": "Register byte",
-        "end": "End",
         "field": "Decoded field",
-        "pointer": "Register pointer"
+        "end": "End"
       },
       "eventFields": {
+        "op": "Operation",
+        "tx": "I²C transaction",
+        "read": "Read",
         "ack": "Acknowledged",
+        "register": "Register",
+        "value": "Value",
         "field": "Field",
         "negative": "Negative",
-        "op": "Operation",
-        "read": "Read",
-        "reason": "Reason",
-        "register": "Register",
-        "tx": "I²C transaction",
         "valid": "Valid",
-        "value": "Value"
+        "reason": "Reason"
       }
     },
     "zh-CN": {
@@ -106,28 +110,28 @@
       "summary": "GPIO 寄存器组、掩码和观测到的 IOCON 配置变化",
       "fields": {
         "address": "I²C 地址",
+        "model": "器件型号",
         "initial_bank": "初始 BANK 位",
-        "initial_seq_off": "初始 SEQOP 位",
-        "model": "器件型号"
+        "initial_seq_off": "初始 SEQOP 位"
       },
       "events": {
         "begin": "地址",
+        "pointer": "寄存器指针",
         "byte": "寄存器字节",
-        "end": "结束",
         "field": "解码字段",
-        "pointer": "寄存器指针"
+        "end": "结束"
       },
       "eventFields": {
+        "op": "操作号",
+        "tx": "I²C 事务",
+        "read": "读取",
         "ack": "应答",
+        "register": "寄存器",
+        "value": "值",
         "field": "字段",
         "negative": "负数",
-        "op": "操作号",
-        "read": "读取",
-        "reason": "原因",
-        "register": "寄存器",
-        "tx": "I²C 事务",
         "valid": "有效",
-        "value": "值"
+        "reason": "原因"
       }
     }
   }

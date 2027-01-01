@@ -24,37 +24,49 @@
     {
       "kind": "begin",
       "role": "command",
-      "fields": ["op", "tx", "command"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "tx", "command"]
     },
     {
       "kind": "address",
       "role": "address",
-      "fields": ["op", "address", "bytes"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "address",
+        { "name": "bytes", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "dummy",
       "role": "framing",
-      "fields": ["op", "bytes"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "bytes", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["op", "direction", "offset", "bytes"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "direction",
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "bytes"
+      ]
     },
     {
       "kind": "status",
       "role": "data",
-      "fields": ["op", "register", "value", "written"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "register", "value", "written"]
     },
     {
       "kind": "id",
       "role": "data",
-      "fields": ["op", "scheme", "bytes"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "scheme", "bytes"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["op", "reason"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "reason"]
     },
     {
       "kind": "unknown-command",
@@ -71,35 +83,35 @@
       },
       "values": {
         "address_bytes": {
-          "auto": "Auto",
+          "three": "3 bytes",
           "four": "4 bytes",
-          "three": "3 bytes"
+          "auto": "Auto"
         }
       },
       "events": {
-        "address": "Address",
         "begin": "Begin",
-        "data": "Data",
+        "address": "Address",
         "dummy": "Dummy bytes",
-        "end": "End",
-        "id": "ID",
+        "data": "Data",
         "status": "Status register",
+        "id": "ID",
+        "end": "End",
         "unknown-command": "Unknown command"
       },
       "eventFields": {
+        "op": "Operation",
+        "tx": "Transaction",
+        "command": "Command",
         "address": "Address",
         "bytes": "Bytes",
-        "command": "Command",
         "direction": "Direction",
         "offset": "Offset",
-        "op": "Operation",
-        "opcode": "Opcode",
-        "reason": "Reason",
         "register": "Register",
-        "scheme": "ID type",
-        "tx": "Transaction",
         "value": "Value",
-        "written": "Written"
+        "written": "Written",
+        "scheme": "ID type",
+        "reason": "Reason",
+        "opcode": "Opcode"
       }
     },
     "zh-CN": {
@@ -110,35 +122,35 @@
       },
       "values": {
         "address_bytes": {
-          "auto": "自动",
+          "three": "3 字节",
           "four": "4 字节",
-          "three": "3 字节"
+          "auto": "自动"
         }
       },
       "events": {
-        "address": "地址",
         "begin": "开始",
-        "data": "数据",
+        "address": "地址",
         "dummy": "Dummy 字节",
-        "end": "结束",
-        "id": "ID",
+        "data": "数据",
         "status": "状态寄存器",
+        "id": "ID",
+        "end": "结束",
         "unknown-command": "未知命令"
       },
       "eventFields": {
+        "op": "操作号",
+        "tx": "事务号",
+        "command": "命令",
         "address": "地址",
         "bytes": "字节",
-        "command": "命令",
         "direction": "方向",
         "offset": "偏移",
-        "op": "操作号",
-        "opcode": "操作码",
-        "reason": "原因",
         "register": "寄存器",
-        "scheme": "ID 类型",
-        "tx": "事务号",
         "value": "值",
-        "written": "写入"
+        "written": "写入",
+        "scheme": "ID 类型",
+        "reason": "原因",
+        "opcode": "操作码"
       }
     }
   }

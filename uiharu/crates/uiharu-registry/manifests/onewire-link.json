@@ -39,7 +39,7 @@
     {
       "kind": "bad-slot",
       "role": "error",
-      "fields": ["lowTicks"]
+      "fields": [{ "name": "lowTicks", "quantity": { "unit": "tick" } }]
     }
   ]
 }

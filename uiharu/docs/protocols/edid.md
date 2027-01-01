@@ -19,6 +19,16 @@ active/blanking, sync offset/pulse widths, physical image size, borders,
 interlace/stereo and sync format flags. Monitor descriptors stream named
 name/serial/text bytes; range descriptors expose vertical/horizontal limits,
 revision-1.4 offsets, maximum pixel clock and additional-timing support code.
+Since `edid.events` version 2 each quantity has a kind of its own beside `field`,
+which keeps codes, flags and text bytes:
+
+| Kind        | `value`         | `field`                                                                              |
+| ----------- | --------------- | ------------------------------------------------------------------------------------ |
+| `pixels`    | Pixels or lines | Active, blanking, porch, sync, border and standard timing sizes                      |
+| `frequency` | Hz              | Pixel clock, range limits, standard refresh                                          |
+| `size`      | 10⁻³ m          | `screen-…` from the base block (whole centimetres), `image-…` from a detailed timing |
+| `count`     | A number        | Week and year of manufacture, extensions, native detailed timings                    |
+
 Additional color-point and additional-standard-timing descriptor types stream
 named bytes, matching the pinned reference’s section-label scope. GTF/CVT
 coefficient expansion and other optional monitor descriptors remain raw bytes.

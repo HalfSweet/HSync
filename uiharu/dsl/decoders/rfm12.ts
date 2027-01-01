@@ -3,7 +3,7 @@
 /** HopeRF RFM12B command/status words, command table page14:
  * https://www.hoperf.com/uploads/RFM12BDatasheet_1695367948.pdf .
  * Raw 16-bit control and simultaneous status; no over-the-air packet inference. */
-import type { Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type Command =
@@ -58,13 +58,7 @@ export type Field =
   | 'duty-cycle-enabled'
   | 'clock-divider-code'
   | 'battery-threshold-code'
-  | 'crystal-load-femtofarads'
   | 'frequency-valid'
-  | 'frequency-hz'
-  | 'battery-threshold-microvolts'
-  | 'tx-deviation-hz'
-  | 'tx-attenuation-millidb'
-  | 'duty-cycle-basis-points'
   | 'receiver-enabled'
   | 'baseband-enabled'
   | 'transmitter-enabled'
@@ -74,7 +68,6 @@ export type Field =
   | 'wake-timer-enabled'
   | 'clock-disabled'
   | 'frequency-code'
-  | 'data-rate-bps'
   | 'receiver-bandwidth'
   | 'lna-gain'
   | 'rssi-threshold'
@@ -94,20 +87,33 @@ export type Field =
   | 'clock-recovery-lock'
   | 'afc-toggle'
   | 'frequency-offset'
+export type Frequency = 'carrier' | 'tx-deviation'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'invalid-length'
 export type Event =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'control'; tx: u64; command: u16; status: u16; opcode: u8 }
-  | { kind: 'command'; tx: u64; command: Command }
-  | { kind: 'field'; tx: u64; field: Field; value: u32 }
-  | { kind: 'wake-period'; tx: u64; microseconds: u64 }
-  | { kind: 'end'; tx: u64; reason: End }
-export const events = eventSchema<Event>('rfm12.events', 1).roles({
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | { kind: 'control'; tx: Measure<u64, 'id'>; command: u16; status: u16; opcode: u8 }
+  | { kind: 'command'; tx: Measure<u64, 'id'>; command: Command }
+  | { kind: 'field'; tx: Measure<u64, 'id'>; field: Field; value: u32 }
+  | { kind: 'wake-period'; tx: Measure<u64, 'id'>; microseconds: Measure<u64, 's', -6> }
+  | { kind: 'frequency'; tx: Measure<u64, 'id'>; field: Frequency; value: Measure<u32, 'Hz'> }
+  | { kind: 'crystal-load'; tx: Measure<u64, 'id'>; value: Measure<u32, { symbol: 'F' }, -15> }
+  | { kind: 'battery-threshold'; tx: Measure<u64, 'id'>; value: Measure<u32, 'V', -6> }
+  | { kind: 'tx-attenuation'; tx: Measure<u64, 'id'>; value: Measure<u32, { symbol: 'dB' }, -3> }
+  | { kind: 'duty-cycle'; tx: Measure<u64, 'id'>; value: Measure<u32, 'ratio', -4> }
+  | { kind: 'data-rate'; tx: Measure<u64, 'id'>; value: Measure<u32, { symbol: 'bit/s' }> }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
+export const events = eventSchema<Event>('rfm12.events', 2).roles({
   begin: 'framing',
   control: 'command',
   command: 'command',
   field: 'data',
   'wake-period': 'data',
+  frequency: 'data',
+  'crystal-load': 'data',
+  'battery-threshold': 'data',
+  'tx-attenuation': 'data',
+  'duty-cycle': 'data',
+  'data-rate': 'data',
   end: 'framing',
 })
 export interface Config {}
@@ -203,21 +209,36 @@ class Device extends BusDecoder<Config, SpiWord, Event, End> {
     }
     if (command === 'configuration') {
       this.band = ((value >> 4) & 3) as u8
-      await this.field(tx, 'crystal-load-femtofarads', 8500 + (value & 15) * 500, where)
+      await this.out.emit({ kind: 'crystal-load', tx, value: 8500 + (value & 15) * 500 }, where)
     }
     if (command === 'frequency') {
       const code: u32 = value & 4095
       const valid = code >= 96 && code <= 3903
       await this.field(tx, 'frequency-valid', valid ? 1 : 0, where)
       if (valid) {
-        if (this.band === 1) await this.field(tx, 'frequency-hz', 430000000 + code * 2500, where)
-        if (this.band === 2) await this.field(tx, 'frequency-hz', 860000000 + code * 5000, where)
-        if (this.band === 3) await this.field(tx, 'frequency-hz', 900000000 + code * 7500, where)
+        if (this.band === 1)
+          await this.out.emit(
+            { kind: 'frequency', tx, field: 'carrier', value: 430000000 + code * 2500 },
+            where,
+          )
+        if (this.band === 2)
+          await this.out.emit(
+            { kind: 'frequency', tx, field: 'carrier', value: 860000000 + code * 5000 },
+            where,
+          )
+        if (this.band === 3)
+          await this.out.emit(
+            { kind: 'frequency', tx, field: 'carrier', value: 900000000 + code * 7500 },
+            where,
+          )
       }
     }
     if (command === 'tx-configuration') {
-      await this.field(tx, 'tx-deviation-hz', (((value >> 4) & 15) + 1) * 15000, where)
-      await this.field(tx, 'tx-attenuation-millidb', (value & 7) * 2500, where)
+      await this.out.emit(
+        { kind: 'frequency', tx, field: 'tx-deviation', value: (((value >> 4) & 15) + 1) * 15000 },
+        where,
+      )
+      await this.out.emit({ kind: 'tx-attenuation', tx, value: (value & 7) * 2500 }, where)
     }
     if (command === 'wake-timer') {
       const exponent: u8 = ((value >> 8) & 31) as u8
@@ -230,16 +251,17 @@ class Device extends BusDecoder<Config, SpiWord, Event, End> {
       const mantissa = this.wakeMantissa
       if (mantissa !== undefined) {
         if (mantissa > 0)
-          await this.field(
-            tx,
-            'duty-cycle-basis-points',
-            ((((value >> 1) & 127) * 2 + 1) * 10000) / mantissa,
+          await this.out.emit(
+            { kind: 'duty-cycle', tx, value: ((((value >> 1) & 127) * 2 + 1) * 10000) / mantissa },
             where,
           )
       }
     }
     if (command === 'low-battery-clock')
-      await this.field(tx, 'battery-threshold-microvolts', 2250000 + (value & 15) * 100000, where)
+      await this.out.emit(
+        { kind: 'battery-threshold', tx, value: 2250000 + (value & 15) * 100000 },
+        where,
+      )
   }
   async interpret(tx: u64, value: u16, status: u16, where: Provenance): Promise<void> {
     const command = this.commandName(value)
@@ -260,10 +282,12 @@ class Device extends BusDecoder<Config, SpiWord, Event, End> {
         await this.field(tx, 'frequency-code', value & 0xfff, where)
         break
       case 'data-rate':
-        await this.field(
-          tx,
-          'data-rate-bps',
-          10000000 / (29 * ((value & 127) + 1) * ((value & 128) !== 0 ? 8 : 1)),
+        await this.out.emit(
+          {
+            kind: 'data-rate',
+            tx,
+            value: 10000000 / (29 * ((value & 127) + 1) * ((value & 128) !== 0 ? 8 : 1)),
+          },
           where,
         )
         break
@@ -354,6 +378,12 @@ export const device = defineBusDecoder({
         control: 'Control',
         command: 'Command',
         field: 'Field',
+        frequency: 'Frequency',
+        'crystal-load': 'Crystal load',
+        'battery-threshold': 'Low-battery threshold',
+        'tx-attenuation': 'Transmit attenuation',
+        'duty-cycle': 'Low duty cycle',
+        'data-rate': 'Data rate',
         end: 'End',
         'wake-period': 'Wake period',
       },
@@ -365,7 +395,7 @@ export const device = defineBusDecoder({
         field: 'Field',
         value: 'Value',
         reason: 'Reason',
-        microseconds: 'Duration (µs)',
+        microseconds: 'Duration',
       },
       values: {},
     },
@@ -378,6 +408,12 @@ export const device = defineBusDecoder({
         control: '控制字',
         command: '命令',
         field: '字段',
+        frequency: '频率',
+        'crystal-load': '晶振负载电容',
+        'battery-threshold': '低电压阈值',
+        'tx-attenuation': '发射衰减',
+        'duty-cycle': '低占空比',
+        'data-rate': '数据速率',
         end: '结束',
         'wake-period': '唤醒周期',
       },
@@ -389,7 +425,7 @@ export const device = defineBusDecoder({
         field: '字段',
         value: '数值',
         reason: '结束原因',
-        microseconds: '时长（微秒）',
+        microseconds: '时长',
       },
       values: {},
     },

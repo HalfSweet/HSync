@@ -16,7 +16,8 @@ use uiharu_ir::{Category as IrCategory, Module, Type, TypeKind};
 use crate::dynamic::{DynReader, TypedReader};
 use crate::kinds::{KINDS, Kind};
 use crate::manifest::{
-    Category, EventKind, Field, FieldKind, LOGIC, Manifest, Port, Role, manifests,
+    Category, EventField, EventKind, Field, FieldKind, LOGIC, Manifest, NamedUnit, Port, Quantity,
+    Role, Unit, manifests,
 };
 
 /// A decoder module loaded into a catalog.
@@ -310,6 +311,22 @@ fn manifest_of(module: &Module, program: &Program, defaults: &serde_json::Value)
                 _ => None,
             })
     };
+    // The values of a numeric enum are names spelt as numbers (clause 22), not words.
+    let quantity_of = |field: &uiharu_ir::Field| -> Option<Quantity> {
+        let named = match &field.ty {
+            Type::Option { option } => option,
+            other => other,
+        };
+        let numbered = matches!(named, Type::Name(name) if types().any(|def| {
+            def.name == *name && matches!(def.kind, TypeKind::NumericEnum { .. })
+        }));
+        field.quantity.clone().or_else(|| {
+            numbered.then_some(Quantity {
+                unit: Unit::Named(NamedUnit::Count),
+                exponent: 0,
+            })
+        })
+    };
     let config = defaults.as_object().map_or_else(Vec::new, |object| {
         let fields = types()
             .find(|def| def.name == program.config_type())
@@ -393,6 +410,7 @@ fn manifest_of(module: &Module, program: &Program, defaults: &serde_json::Value)
                     name: name.clone(),
                     kind,
                     optional,
+                    quantity: field.quantity.clone(),
                 }
             })
             .collect()
@@ -424,7 +442,10 @@ fn manifest_of(module: &Module, program: &Program, defaults: &serde_json::Value)
                             fields: variant
                                 .fields
                                 .iter()
-                                .map(|field| field.name.clone())
+                                .map(|field| EventField {
+                                    name: field.name.clone(),
+                                    quantity: quantity_of(field),
+                                })
                                 .collect(),
                             error_when: role
                                 .map(|role| role.error_when.clone())
@@ -631,6 +652,7 @@ mod tests {
             };
             assert_eq!(names(&manifest.config), names(&builtin.config), "{name}");
             for (field, expected) in manifest.config.iter().zip(&builtin.config) {
+                assert_eq!(field.quantity, expected.quantity, "{name}: {}", field.name);
                 let same_kind = match (&field.kind, &expected.kind) {
                     (FieldKind::Integer { .. }, FieldKind::Integer { .. }) => true,
                     (a, b) => a == b,
@@ -697,7 +719,7 @@ mod tests {
         // A local contract with the same name but another version must not supply the
         // imported output's event metadata.
         let mut another = declared.imports[0].contract.clone();
-        another.schema.version = 2;
+        another.schema.version += 1;
         another.event = "OtherEvent".into();
         another.roles.clear();
         declared.contracts.push(another);
@@ -717,7 +739,12 @@ mod tests {
         assert_eq!(manifest.outputs, builtin.outputs);
         assert_eq!(manifest.events, builtin.events);
         assert_eq!(manifest.events[0].kind, "cycle");
-        assert_eq!(manifest.events[0].fields, ["periodTicks", "activeTicks"]);
+        let fields: Vec<&str> = manifest.events[0]
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect();
+        assert_eq!(fields, ["periodTicks", "activeTicks", "duty"]);
     }
 
     #[test]

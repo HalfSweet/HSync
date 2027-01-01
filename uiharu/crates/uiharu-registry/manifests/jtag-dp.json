@@ -23,28 +23,28 @@
     {
       "kind": "instruction",
       "role": "command",
-      "fields": ["scan", "value"]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }, "value"]
     },
     {
       "kind": "idcode",
       "role": "data",
-      "fields": ["scan", "value"]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }, "value"]
     },
     {
       "kind": "bypass",
       "role": "data",
-      "fields": ["scan", "tdi", "tdo"]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }, "tdi", "tdo"]
     },
     {
       "kind": "abort",
       "role": "command",
-      "fields": ["scan", "value", "lowBits"]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }, "value", "lowBits"]
     },
     {
       "kind": "access",
       "role": "data",
       "fields": [
-        "scan",
+        { "name": "scan", "quantity": { "unit": "id" } },
         "instruction",
         "read",
         "addr",
@@ -52,14 +52,19 @@
         "ackBits",
         "ack",
         "responseData",
-        "previousScan",
+        { "name": "previousScan", "quantity": { "unit": "id" } },
         "accepted"
       ]
     },
     {
       "kind": "scan",
       "role": "framing",
-      "fields": ["scan", "ir", "bits", "status"]
+      "fields": [
+        { "name": "scan", "quantity": { "unit": "id" } },
+        "ir",
+        { "name": "bits", "quantity": { "unit": "count" } },
+        "status"
+      ]
     }
   ]
 }

@@ -4,7 +4,7 @@
  * Public manufacturer specification: https://www.analog.com/media/en/technical-documentation/data-sheets/ade7753.pdf .
  * Each transfer is bounded state and streaming data. Partial CS frames are skipped;
  * missing required data closes incomplete/aborted rather than inventing bytes. */
-import type { bool, Provenance, Tick, Range, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Tick, Range, u8, u16, u32, u64 } from 'uiharu'
 import { StreamDecoder, at, defineStreamDecoder, eventSchema, join, oneOf } from 'uiharu'
 import { spiEvents, type SpiEvent } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'unsupported'
@@ -126,22 +126,36 @@ export type Register =
   | 'checksum'
   | 'revision'
 export type Event =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'command'; tx: u64; opcode: u8; address: u16; read: bool; status: u8 | undefined }
-  | { kind: 'data'; tx: u64; offset: u32; address: u16; value: u8; read: bool }
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | {
+      kind: 'command'
+      tx: Measure<u64, 'id'>
+      opcode: u8
+      address: u16
+      read: bool
+      status: u8 | undefined
+    }
+  | {
+      kind: 'data'
+      tx: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
+      address: u16
+      value: u8
+      read: bool
+    }
   | {
       kind: 'register'
-      tx: u64
+      tx: Measure<u64, 'id'>
       register: Register
       read: bool
-      bits: u8
+      bits: Measure<u8, 'count'>
       raw: u32
       negative: bool
-      magnitude: u32
+      magnitude: Measure<u32, 'count'>
     }
   | {
       kind: 'mode'
-      tx: u64
+      tx: Measure<u64, 'id'>
       highPassDisabled: bool
       lowPassDisabled: bool
       cfDisabled: bool
@@ -157,17 +171,17 @@ export type Event =
       waveform: u8
       positiveOnly: bool
     }
-  | { kind: 'gain'; tx: u64; channel1: u8; channel2: u8; inputRange: u8 }
+  | { kind: 'gain'; tx: Measure<u64, 'id'>; channel1: u8; channel2: u8; inputRange: u8 }
   | {
       kind: 'operational-mode'
-      tx: u64
+      tx: Measure<u64, 'id'>
       highPassDisabled: bool
       lowPassDisabled: bool
       cfDisabled: bool
       disableMode: u8
       reset: bool
     }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('ade77xx.events', 1).roles({
   begin: 'framing',
   command: 'command',

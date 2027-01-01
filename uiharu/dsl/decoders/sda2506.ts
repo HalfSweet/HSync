@@ -6,7 +6,7 @@
  * read data is sampled on rising clocks after the initial load clock. Program
  * events describe requested erase/write, not a verified memory change. No TP2
  * total erase or analog programming-pulse duration validation. Bounded 16-bit latch. */
-import type { Channel, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { Channel, Measure, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
 import {
   LogicDecoder,
   at,
@@ -23,14 +23,14 @@ export type Operation = 'read' | 'erase' | 'write'
 export type Event =
   | {
       kind: 'command'
-      tx: u64
+      tx: Measure<u64, 'id'>
       operation: Operation
       address: u8
       value: u8 | undefined
       reused: bool
     }
-  | { kind: 'data'; tx: u64; address: u8; value: u8 }
-  | { kind: 'end'; tx: u64; aborted: bool; bits: u8 }
+  | { kind: 'data'; tx: Measure<u64, 'id'>; address: u8; value: u8 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; aborted: bool; bits: Measure<u8, 'count'> }
 export const events = eventSchema<Event>('sda2506.events', 1).roles({
   command: 'command',
   data: 'data',

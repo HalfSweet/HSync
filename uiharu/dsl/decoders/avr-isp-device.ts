@@ -2,7 +2,7 @@
 /** AVR signature observations from Microchip AT15007 §3.6. No GPL tables or
  * implementation copied. Additional part signatures remain numeric observations. */
 /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Integer assertions select IR widths and truncation. */
-import type { u8, u16, u32, u64, Range, Tick, Provenance } from 'uiharu'
+import type { Measure, u8, u16, u32, u64, Range, Tick, Provenance } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, join } from 'uiharu'
 import { ispEvents, type IspEvent } from '../contracts/avr-isp'
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- Exact empty DSL configuration.
@@ -10,10 +10,16 @@ export interface AvrIspDeviceConfig {}
 export type Vendor = 'atmel-microchip' | 'unknown'
 export type Device = 'atmega328' | 'atmega328p' | 'atmega328pb' | 'unknown'
 export type Event =
-  | { kind: 'signature-byte'; op: u64; tx: u64; index: u16; value: u8 }
+  | {
+      kind: 'signature-byte'
+      op: Measure<u64, 'id'>
+      tx: Measure<u64, 'id'>
+      index: Measure<u16, 'count'>
+      value: u8
+    }
   | {
       kind: 'signature'
-      tx: u64
+      tx: Measure<u64, 'id'>
       value: u32
       manufacturer: u8
       family: u8
@@ -21,7 +27,7 @@ export type Event =
       vendor: Vendor
       device: Device
     }
-  | { kind: 'sync-warning'; op: u64; tx: u64 }
+  | { kind: 'sync-warning'; op: Measure<u64, 'id'>; tx: Measure<u64, 'id'> }
 export const events = eventSchema<Event>('avr-isp-device.events', 1).roles({
   'signature-byte': 'data',
   signature: 'address',

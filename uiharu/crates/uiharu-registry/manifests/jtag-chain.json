@@ -65,17 +65,27 @@
     {
       "kind": "scan-begin",
       "role": "framing",
-      "fields": ["scan", "register"]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }, "register"]
     },
     {
       "kind": "shift",
       "role": "data",
-      "fields": ["scan", "offset", "tdi", "tdo", "bits"]
+      "fields": [
+        { "name": "scan", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "tdi",
+        "tdo",
+        { "name": "bits", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "scan-end",
       "role": "framing",
-      "fields": ["scan", "bits", "reason"]
+      "fields": [
+        { "name": "scan", "quantity": { "unit": "id" } },
+        { "name": "bits", "quantity": { "unit": "count" } },
+        "reason"
+      ]
     }
   ],
   "locales": {
@@ -83,60 +93,60 @@
       "name": "JTAG chain selection",
       "summary": "Select an explicitly sized TAP scan window; reject mismatched chains",
       "fields": {
-        "dr_after": "DR bits after TAP",
+        "ir_before": "IR bits before TAP",
+        "ir_bits": "Selected IR width",
+        "ir_after": "IR bits after TAP",
         "dr_before": "DR bits before TAP",
         "dr_bits": "Selected DR width",
-        "ir_after": "IR bits after TAP",
-        "ir_before": "IR bits before TAP",
-        "ir_bits": "Selected IR width"
+        "dr_after": "DR bits after TAP"
       },
       "events": {
+        "state": "TAP state",
         "reset": "Reset",
         "scan-begin": "Scan begin",
-        "scan-end": "Scan end",
         "shift": "Selected bit",
-        "state": "TAP state"
+        "scan-end": "Scan end"
       },
       "eventFields": {
-        "bits": "Bits",
-        "by": "Reset source",
-        "offset": "Bit offset",
-        "reason": "End reason",
-        "register": "Register",
-        "scan": "Scan",
         "state": "State",
+        "by": "Reset source",
+        "scan": "Scan",
+        "register": "Register",
+        "offset": "Bit offset",
         "tdi": "TDI bits",
-        "tdo": "TDO bits"
+        "tdo": "TDO bits",
+        "bits": "Bits",
+        "reason": "End reason"
       }
     },
     "zh-CN": {
       "name": "JTAG 链选择",
       "summary": "选择指定宽度的 TAP 扫描窗口并拒绝长度不匹配",
       "fields": {
-        "dr_after": "TAP 后 DR 位数",
+        "ir_before": "TAP 前 IR 位数",
+        "ir_bits": "选中 IR 宽度",
+        "ir_after": "TAP 后 IR 位数",
         "dr_before": "TAP 前 DR 位数",
         "dr_bits": "选中 DR 宽度",
-        "ir_after": "TAP 后 IR 位数",
-        "ir_before": "TAP 前 IR 位数",
-        "ir_bits": "选中 IR 宽度"
+        "dr_after": "TAP 后 DR 位数"
       },
       "events": {
+        "state": "TAP 状态",
         "reset": "复位",
         "scan-begin": "扫描开始",
-        "scan-end": "扫描结束",
         "shift": "选中位",
-        "state": "TAP 状态"
+        "scan-end": "扫描结束"
       },
       "eventFields": {
-        "bits": "位数",
-        "by": "复位源",
-        "offset": "位偏移",
-        "reason": "结束原因",
-        "register": "寄存器",
-        "scan": "扫描",
         "state": "状态",
+        "by": "复位源",
+        "scan": "扫描",
+        "register": "寄存器",
+        "offset": "位偏移",
         "tdi": "TDI 位",
-        "tdo": "TDO 位"
+        "tdo": "TDO 位",
+        "bits": "位数",
+        "reason": "结束原因"
       }
     }
   }

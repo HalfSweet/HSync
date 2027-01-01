@@ -20,6 +20,7 @@ declare const width: unique symbol
 declare const channel: unique symbol
 declare const bound: unique symbol
 declare const hex: unique symbol
+declare const quantity: unique symbol
 
 /** An unsigned 8-bit integer. */
 export type u8 = number & { readonly [width]?: 8 }
@@ -48,6 +49,30 @@ export type Tick = u64
 /** A channel of the source, `0` to `MAX_CHANNELS - 1`; a configuration field of this type is
  * offered as a channel by the interface. */
 export type Channel = u8 & { readonly [channel]?: true }
+
+/** What a {@link Measure} counts in: a unit an interface knows how to show, or any other by the
+ * symbol it is written with. `ratio` is a share of a whole or a quotient of like quantities,
+ * `tick` a length of time on the source's clock, `count` how many or how far along, `id` a
+ * number the decoder gives to what belongs together. */
+export type Unit =
+  | 's'
+  | 'Hz'
+  | 'V'
+  | 'A'
+  | 'W'
+  | '°C'
+  | 'ratio'
+  | 'tick'
+  | 'count'
+  | 'id'
+  | { readonly symbol: string }
+
+/** An integer field of an event or a configuration that measures or counts: the integer ×
+ * 10^`E` × `U`. It says what the number is, never how it looks; a field without it is a word
+ * the bus carried. The value is a plain integer everywhere else. */
+export type Measure<T extends number, U extends Unit, E extends number = 0> = T & {
+  readonly [quantity]?: readonly [U, E]
+}
 
 /** How many channels a source has at most. */
 export declare const MAX_CHANNELS: u8

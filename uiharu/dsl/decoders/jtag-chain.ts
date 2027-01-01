@@ -4,7 +4,7 @@
 /** Chain selection from the IEEE1149.1 scan concatenation model; explicit wire-order
  * before/selected/after widths, never guess topology from a captured bit pattern.
  */
-import type { u8, u16, u32, u64, Bounded, Tick, Range } from 'uiharu'
+import type { Measure, u8, u16, u32, u64, Bounded, Tick, Range } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
 export type TapState =
   | 'test-logic-reset'
@@ -29,16 +29,16 @@ export type EndReason = 'complete' | 'aborted'
 export type JtagEvent =
   | { kind: 'state'; state: TapState }
   | { kind: 'reset'; by: ResetBy }
-  | { kind: 'scan-begin'; scan: u64; register: Register }
+  | { kind: 'scan-begin'; scan: Measure<u64, 'id'>; register: Register }
   | {
       kind: 'shift'
-      scan: u64
-      offset: u32
+      scan: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
       tdi: Bounded<u8, 32> | undefined
       tdo: Bounded<u8, 32> | undefined
-      bits: u16
+      bits: Measure<u16, 'count'>
     }
-  | { kind: 'scan-end'; scan: u64; bits: u32; reason: EndReason }
+  | { kind: 'scan-end'; scan: Measure<u64, 'id'>; bits: Measure<u32, 'count'>; reason: EndReason }
 export const jtagEvents = eventSchema<JtagEvent>('jtag.events', 1).roles({
   state: 'framing',
   reset: 'line',

@@ -24,48 +24,62 @@
     {
       "kind": "begin",
       "role": "command",
-      "fields": ["frame", "address", "function", "direction", "partial"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        "address",
+        "function",
+        "direction",
+        "partial"
+      ]
     },
     {
       "kind": "field",
       "role": "control",
-      "fields": ["frame", "field", "value"]
+      "fields": [{ "name": "frame", "quantity": { "unit": "id" } }, "field", "value"]
     },
     {
       "kind": "register",
       "role": "data",
-      "fields": ["frame", "index", "value"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        { "name": "index", "quantity": { "unit": "count" } },
+        "value"
+      ]
     },
     {
       "kind": "bits",
       "role": "data",
-      "fields": ["frame", "offset", "value"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "value"
+      ]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["frame", "offset", "value"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "value"
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["frame", "reason", "lengthOk", "supported", "valid"],
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        "reason",
+        "lengthOk",
+        "supported",
+        "valid"
+      ],
       "errorWhen": [
-        {
-          "lengthOk": false
-        },
-        {
-          "reason": "bad-crc"
-        },
-        {
-          "reason": "short"
-        },
-        {
-          "reason": "broken"
-        },
-        {
-          "reason": "aborted"
-        }
+        { "lengthOk": false },
+        { "reason": "bad-crc" },
+        { "reason": "short" },
+        { "reason": "broken" },
+        { "reason": "aborted" }
       ]
     }
   ],
@@ -84,26 +98,26 @@
       },
       "events": {
         "begin": "Begin",
+        "field": "Function field",
+        "register": "Register",
         "bits": "Coil / input bits",
         "data": "Data",
-        "end": "End",
-        "field": "Function field",
-        "register": "Register"
+        "end": "End"
       },
       "eventFields": {
-        "address": "Server address",
-        "direction": "Direction",
-        "field": "Field",
         "frame": "Frame",
+        "address": "Server address",
         "function": "Function code",
-        "index": "Register index",
-        "lengthOk": "PDU length OK",
-        "offset": "Offset",
+        "direction": "Direction",
         "partial": "Partial",
+        "field": "Field",
+        "value": "Value",
+        "index": "Register index",
+        "offset": "Offset",
         "reason": "Transport end",
+        "lengthOk": "PDU length OK",
         "supported": "Function supported",
-        "valid": "Validated PDU",
-        "value": "Value"
+        "valid": "Validated PDU"
       }
     },
     "zh-CN": {
@@ -120,26 +134,26 @@
       },
       "events": {
         "begin": "开始",
+        "field": "功能字段",
+        "register": "寄存器",
         "bits": "线圈 / 输入位",
         "data": "数据",
-        "end": "结束",
-        "field": "功能字段",
-        "register": "寄存器"
+        "end": "结束"
       },
       "eventFields": {
-        "address": "服务端地址",
-        "direction": "方向",
-        "field": "字段",
         "frame": "帧",
+        "address": "服务端地址",
         "function": "功能码",
-        "index": "寄存器索引",
-        "lengthOk": "PDU 长度正确",
-        "offset": "偏移",
+        "direction": "方向",
         "partial": "不完整",
+        "field": "字段",
+        "value": "值",
+        "index": "寄存器索引",
+        "offset": "偏移",
         "reason": "传输结束原因",
+        "lengthOk": "PDU 长度正确",
         "supported": "支持的功能",
-        "valid": "PDU 已验证",
-        "value": "值"
+        "valid": "PDU 已验证"
       }
     }
   }

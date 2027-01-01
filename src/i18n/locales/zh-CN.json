@@ -431,7 +431,7 @@
       "field": {
         "data": "数据线",
         "model": "型号",
-        "tolerance": "容差 (%)"
+        "tolerance": "容差"
       },
       "value": {
         "model": {
@@ -502,9 +502,9 @@
       "field": {
         "rx": "接收线 (RX)",
         "dominant_low": "显性为低电平",
-        "bitrate": "比特率 (bit/s)",
-        "fd_bitrate": "FD 数据比特率 (bit/s)",
-        "sample_point": "采样点 (%)",
+        "bitrate": "比特率",
+        "fd_bitrate": "FD 数据比特率",
+        "sample_point": "采样点",
         "fd": "识别 FD 帧"
       },
       "value": {},
@@ -551,7 +551,7 @@
       },
       "eventField": {
         "packet": "包号",
-        "breakTicks": "Break 时长 (采样点)",
+        "breakTicks": "Break 时长",
         "code": "起始码",
         "offset": "偏移",
         "values": "值",
@@ -715,7 +715,7 @@
       "field": {
         "channel": "接收头输出",
         "polarity": "极性",
-        "tolerance": "容差 (%)"
+        "tolerance": "容差"
       },
       "value": {
         "polarity": {
@@ -744,7 +744,7 @@
       "field": {
         "channel": "接收头输出",
         "polarity": "极性",
-        "tolerance": "容差 (%)"
+        "tolerance": "容差"
       },
       "value": {
         "polarity": {
@@ -772,7 +772,7 @@
       "field": {
         "channel": "接收头输出",
         "polarity": "极性",
-        "tolerance": "容差 (%)"
+        "tolerance": "容差"
       },
       "value": {
         "polarity": {
@@ -800,7 +800,7 @@
       "field": {
         "channel": "接收头输出",
         "polarity": "极性",
-        "tolerance": "容差 (%)"
+        "tolerance": "容差"
       },
       "value": {
         "polarity": {
@@ -1061,7 +1061,7 @@
       "eventField": {
         "presence": "存在脉冲",
         "value": "值",
-        "lowTicks": "低电平时长 (采样点)"
+        "lowTicks": "低电平时长"
       }
     },
     "onewire": {
@@ -1139,7 +1139,7 @@
     },
     "pwm": {
       "name": "PWM",
-      "summary": "测量 PWM 信号线的每个周期：周期与有效时长",
+      "summary": "测量 PWM 信号线的每个周期：周期、有效时长与占空比",
       "field": {
         "channel": "信号线",
         "polarity": "极性"
@@ -1154,8 +1154,9 @@
         "cycle": "周期"
       },
       "eventField": {
-        "periodTicks": "周期 (采样点)",
-        "activeTicks": "有效时长 (采样点)"
+        "periodTicks": "周期",
+        "activeTicks": "有效时长",
+        "duty": "占空比"
       }
     },
     "sdcard-spi": {
@@ -1322,7 +1323,7 @@
       },
       "eventField": {
         "slope": "边沿方向",
-        "sincePrevious": "距上一边沿 (采样点)"
+        "sincePrevious": "距上一边沿"
       }
     },
     "uart": {
@@ -1336,7 +1337,7 @@
         "stop_bits": "停止位",
         "bit_order": "位序",
         "inverted": "电平反相",
-        "sample_point": "采样点 (%)"
+        "sample_point": "采样点"
       },
       "value": {
         "parity": {
@@ -1364,7 +1365,7 @@
         "value": "值",
         "parity": "校验结果",
         "framingOk": "帧格式正确",
-        "ticks": "时长 (采样点)"
+        "ticks": "时长"
       }
     },
     "usb-pd": {
@@ -1372,8 +1373,8 @@
       "summary": "解码 CC 线上的 USB Power Delivery 数据包",
       "field": {
         "cc": "CC 线",
-        "bit_rate": "比特率 (bit/s)",
-        "tolerance": "容差 (%)"
+        "bit_rate": "比特率",
+        "tolerance": "容差"
       },
       "value": {},
       "event": {
@@ -1413,12 +1414,12 @@
         "index": "对象序号",
         "raw": "原始值",
         "supply": "电源类型",
-        "millivolts": "电压 (mV)",
-        "milliamps": "电流 (mA)",
+        "millivolts": "电压",
+        "milliamps": "电流",
         "flags": "标志",
-        "maxMillivolts": "最高电压 (mV)",
-        "minMillivolts": "最低电压 (mV)",
-        "milliwatts": "功率 (mW)",
+        "maxMillivolts": "最高电压",
+        "minMillivolts": "最低电压",
+        "milliwatts": "功率",
         "apdoType": "APDO 类型",
         "position": "对象位置",
         "giveBack": "GiveBack 标志",
@@ -1506,7 +1507,7 @@
         "length": "长度",
         "raw": "原始位",
         "reason": "原因",
-        "ticks": "时长 (采样点)"
+        "ticks": "时长"
       }
     },
     "wiegand": {
@@ -1515,9 +1516,9 @@
       "field": {
         "d0": "DATA0 线",
         "d1": "DATA1 线",
-        "frame_gap_us": "帧间隔 (µs)",
-        "pulse_min_us": "最短脉冲 (µs)",
-        "pulse_max_us": "最长脉冲 (µs)"
+        "frame_gap_us": "帧间隔",
+        "pulse_min_us": "最短脉冲",
+        "pulse_max_us": "最长脉冲"
       },
       "value": {},
       "event": {
@@ -1538,8 +1539,8 @@
       "field": {
         "data": "数据线",
         "bits_per_led": "每颗 LED 位数",
-        "threshold_ns": "阈值 (ns)",
-        "reset_us": "复位时间 (µs)"
+        "threshold_ns": "阈值",
+        "reset_us": "复位时间"
       },
       "value": {},
       "event": {
@@ -1624,7 +1625,7 @@
       "summary": "SWIM 数据包、奇偶校验、应答及观察到的进入序列和复位条件",
       "field": {
         "data": "数据线",
-        "clock_hz": "SWIM 时钟（Hz）",
+        "clock_hz": "SWIM 时钟",
         "speed": "初始速度",
         "start_active": "从命令边界开始"
       },
@@ -1651,7 +1652,7 @@
         "address": "地址",
         "reason": "原因",
         "partial": "不完整",
-        "clockHz": "估计时钟（Hz）",
+        "clockHz": "估计时钟",
         "lowTicks": "同步低电平采样数",
         "after": "前置序列"
       }

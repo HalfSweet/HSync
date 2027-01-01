@@ -23,6 +23,7 @@ import {
 } from '@/decode/catalog'
 import { linearLayers, patchEntry, replaceLinearLayers } from '@/decode/editor'
 import { entryFormat, NUMBER_FORMATS, type NumberFormat } from '@/decode/numberFormat'
+import { stepUnit } from '@/decode/quantity'
 import type { CatalogEntry } from '@/ipc/bindings/CatalogEntry'
 import type { CatalogField } from '@/ipc/bindings/CatalogField'
 import { toUiError } from '@/ipc/errors'
@@ -651,6 +652,12 @@ async function remove(): Promise<void> {
               :placeholder="field.optional ? t('decoderDialog.unset') : undefined"
               class="h-8 min-w-0 flex-1 rounded-6 bg-control px-2 text-ink tabular-nums"
             />
+            <span
+              v-if="field.quantity && stepUnit(field.quantity)"
+              class="w-10 flex-none text-ink-3"
+            >
+              {{ stepUnit(field.quantity) }}
+            </span>
             <input
               v-else
               v-model="layer.form[field.name]"

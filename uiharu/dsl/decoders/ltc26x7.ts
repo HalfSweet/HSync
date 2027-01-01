@@ -4,7 +4,18 @@
  * Register pointers persist across STOP, but unknown pointers never become fabricated zeroes.
  * Bytes stream immediately; at most one unfinished two-byte semantic value is retained.
  */
-import type { ItemOf, Provenance, Tick, Transaction, bool, u16, u32, u64, u8 } from 'uiharu'
+import type {
+  ItemOf,
+  Measure,
+  Provenance,
+  Tick,
+  Transaction,
+  bool,
+  u16,
+  u32,
+  u64,
+  u8,
+} from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join, mulDiv } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
@@ -19,24 +30,46 @@ export type Field =
   | 'reserved'
   | 'channel'
   | 'dac-code'
-  | 'output-microvolts'
 export type DeviceEvent =
-  | { kind: 'begin'; op: u64; tx: u64; read: bool; ack: bool }
-  | { kind: 'pointer'; op: u64; register: u8; ack: bool }
-  | { kind: 'byte'; op: u64; register: u8 | undefined; value: u8; read: bool; ack: bool }
-  | { kind: 'field'; op: u64; register: u8; field: Field; value: u32; negative: bool; valid: bool }
-  | { kind: 'end'; op: u64; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('ltc26x7.events', 1).roles({
+  | { kind: 'begin'; op: Measure<u64, 'id'>; tx: Measure<u64, 'id'>; read: bool; ack: bool }
+  | { kind: 'pointer'; op: Measure<u64, 'id'>; register: u8; ack: bool }
+  | {
+      kind: 'byte'
+      op: Measure<u64, 'id'>
+      register: u8 | undefined
+      value: u8
+      read: bool
+      ack: bool
+    }
+  | {
+      kind: 'field'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Field
+      value: u32
+      negative: bool
+      valid: bool
+    }
+  | {
+      kind: 'output'
+      op: Measure<u64, 'id'>
+      register: u8
+      value: Measure<u32, 'V', -6>
+      valid: bool
+    }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
+export const deviceEvents = eventSchema<DeviceEvent>('ltc26x7.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
   field: { role: 'data', errorWhen: { valid: false } },
+  output: { role: 'data', errorWhen: { valid: false } },
   end: 'framing',
 })
 export interface DeviceConfig {
   address: u16
   model: Model
-  referenceMicrovolts: u32
+  referenceMicrovolts: Measure<u32, 'V', -6>
 }
 function validate(config: DeviceConfig): string | undefined {
   if (config.referenceMicrovolts === 0 || config.referenceMicrovolts > 5500000)
@@ -149,17 +182,22 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       (this.config.model === 'ltc2617' ? (raw & 3) === 0 : (raw & 15) === 0)
     await this.field(op, register, 'dac-code', value, false, paddingOk, at)
     if (command === 0 || command === 3)
-      await this.field(
-        op,
-        register,
-        'output-microvolts',
-        mulDiv(
-          value,
-          this.config.referenceMicrovolts,
-          this.config.model === 'ltc2607' ? 65536 : this.config.model === 'ltc2617' ? 16384 : 4096,
-        ) as u32,
-        false,
-        paddingOk && (channel === 0 || channel === 1 || channel === 15),
+      await this.out.emit(
+        {
+          kind: 'output',
+          op,
+          register,
+          value: mulDiv(
+            value,
+            this.config.referenceMicrovolts,
+            this.config.model === 'ltc2607'
+              ? 65536
+              : this.config.model === 'ltc2617'
+                ? 16384
+                : 4096,
+          ) as u32,
+          valid: paddingOk && (channel === 0 || channel === 1 || channel === 15),
+        },
         at,
       )
   }
@@ -242,12 +280,13 @@ export const device = defineBusDecoder({
     'en-US': {
       name: 'LTC2607 / LTC2617 / LTC2627',
       summary: 'Three-byte DAC commands, channel selection and codes',
-      fields: { address: 'I²C address', model: 'DAC model', referenceMicrovolts: 'Reference (µV)' },
+      fields: { address: 'I²C address', model: 'DAC model', referenceMicrovolts: 'Reference' },
       events: {
         begin: 'Address',
         pointer: 'Register pointer',
         byte: 'Register byte',
         field: 'Decoded field',
+        output: 'Ideal output voltage',
         end: 'End',
       },
       eventFields: {
@@ -266,12 +305,13 @@ export const device = defineBusDecoder({
     'zh-CN': {
       name: 'LTC2607 / LTC2617 / LTC2627',
       summary: '三字节 DAC 命令、通道选择和数码',
-      fields: { address: 'I²C 地址', model: 'DAC 型号', referenceMicrovolts: '参考电压（µV）' },
+      fields: { address: 'I²C 地址', model: 'DAC 型号', referenceMicrovolts: '参考电压' },
       events: {
         begin: '地址',
         pointer: '寄存器指针',
         byte: '寄存器字节',
         field: '解码字段',
+        output: '理想输出电压',
         end: '结束',
       },
       eventFields: {

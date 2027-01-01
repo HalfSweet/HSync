@@ -44,37 +44,51 @@
       "name": "vref_a_microvolts",
       "kind": "integer",
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "quantity": { "unit": "V", "exponent": -6 }
     },
     {
       "name": "vref_b_microvolts",
       "kind": "integer",
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "quantity": { "unit": "V", "exponent": -6 }
     },
     {
       "name": "vref_c_microvolts",
       "kind": "integer",
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "quantity": { "unit": "V", "exponent": -6 }
     },
     {
       "name": "vref_d_microvolts",
       "kind": "integer",
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "quantity": { "unit": "V", "exponent": -6 }
     }
   ],
   "events": [
     {
       "kind": "dac",
       "role": "data",
-      "fields": ["tx", "channel", "doubleRange", "code", "microvolts", "latched"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "channel", "quantity": { "unit": "count" } },
+        "doubleRange",
+        "code",
+        { "name": "microvolts", "quantity": { "unit": "V", "exponent": -6 } },
+        "latched"
+      ]
     },
     {
       "kind": "voltage-update",
       "role": "data",
-      "fields": ["channel", "microvolts"]
+      "fields": [
+        { "name": "channel", "quantity": { "unit": "count" } },
+        { "name": "microvolts", "quantity": { "unit": "V", "exponent": -6 } }
+      ]
     },
     {
       "kind": "update-all",
@@ -84,7 +98,11 @@
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason", "bits"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "reason",
+        { "name": "bits", "quantity": { "unit": "count" } }
+      ]
     }
   ],
   "locales": {
@@ -94,32 +112,33 @@
       "fields": {
         "clk": "Clock channel",
         "data": "Data",
+        "load": "LOAD",
         "ldac": "LDAC",
         "ldac_low_when_absent": "LDAC absent: low",
-        "load": "LOAD",
-        "vref_a_microvolts": "DAC A reference (µV)",
-        "vref_b_microvolts": "DAC B reference (µV)",
-        "vref_c_microvolts": "DAC C reference (µV)",
-        "vref_d_microvolts": "DAC D reference (µV)",
-        "word_aligned": "Aligned start without LOAD"
+        "word_aligned": "Aligned start without LOAD",
+        "vref_a_microvolts": "DAC A reference",
+        "vref_b_microvolts": "DAC B reference",
+        "vref_c_microvolts": "DAC C reference",
+        "vref_d_microvolts": "DAC D reference"
       },
       "events": {
         "dac": "Dac",
-        "end": "End",
+        "voltage-update": "Voltage update",
         "update-all": "Update all",
-        "voltage-update": "Voltage update"
+        "end": "End"
       },
       "eventFields": {
-        "bits": "Bits",
+        "tx": "Transaction",
         "channel": "Channel",
-        "code": "Code",
         "doubleRange": "Double Range",
-        "knownMask": "Known Mask",
+        "code": "Code",
+        "microvolts": "Voltage",
         "latched": "Latched",
-        "microvolts": "Voltage (µV)",
+        "knownMask": "Known Mask",
         "reason": "Reason",
-        "tx": "Transaction"
-      }
+        "bits": "Bits"
+      },
+      "values": {}
     },
     "zh-CN": {
       "name": "TLC5620",
@@ -127,32 +146,33 @@
       "fields": {
         "clk": "时钟通道",
         "data": "数据通道",
+        "load": "LOAD",
         "ldac": "LDAC",
         "ldac_low_when_absent": "未接LDAC时按低电平",
-        "load": "LOAD",
-        "vref_a_microvolts": "DAC A参考电压(µV)",
-        "vref_b_microvolts": "DAC B参考电压(µV)",
-        "vref_c_microvolts": "DAC C参考电压(µV)",
-        "vref_d_microvolts": "DAC D参考电压(µV)",
-        "word_aligned": "未接LOAD时已对齐字"
+        "word_aligned": "未接LOAD时已对齐字",
+        "vref_a_microvolts": "DAC A参考电压",
+        "vref_b_microvolts": "DAC B参考电压",
+        "vref_c_microvolts": "DAC C参考电压",
+        "vref_d_microvolts": "DAC D参考电压"
       },
       "events": {
         "dac": "DAC输出",
-        "end": "结束",
+        "voltage-update": "电压更新",
         "update-all": "全部DAC更新",
-        "voltage-update": "电压更新"
+        "end": "结束"
       },
       "eventFields": {
-        "bits": "位数",
+        "tx": "事务号",
         "channel": "通道",
-        "code": "编码",
         "doubleRange": "双倍量程",
-        "knownMask": "已知DAC掩码",
+        "code": "编码",
+        "microvolts": "电压",
         "latched": "已锁存",
-        "microvolts": "电压（微伏）",
+        "knownMask": "已知DAC掩码",
         "reason": "结束原因",
-        "tx": "事务号"
-      }
+        "bits": "位数"
+      },
+      "values": {}
     }
   }
 }

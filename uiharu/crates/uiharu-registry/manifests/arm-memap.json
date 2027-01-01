@@ -31,37 +31,61 @@
     {
       "kind": "request",
       "role": "command",
-      "fields": ["scan", "ap", "apIndex", "register", "address", "read", "value"]
+      "fields": [
+        { "name": "scan", "quantity": { "unit": "id" } },
+        "ap",
+        "apIndex",
+        "register",
+        "address",
+        "read",
+        "value"
+      ]
     },
     {
       "kind": "response",
       "role": "data",
-      "fields": ["scan", "responseScan", "value", "register", "okOrFault"]
+      "fields": [
+        { "name": "scan", "quantity": { "unit": "id" } },
+        { "name": "responseScan", "quantity": { "unit": "id" } },
+        "value",
+        "register",
+        "okOrFault"
+      ]
     },
     {
       "kind": "memory-request",
       "role": "address",
-      "fields": ["scan", "apIndex", "plannedAddress", "sizeBits", "packed", "read", "rawData"]
+      "fields": [
+        { "name": "scan", "quantity": { "unit": "id" } },
+        "apIndex",
+        "plannedAddress",
+        { "name": "sizeBits", "quantity": { "unit": "count" } },
+        "packed",
+        "read",
+        "rawData"
+      ]
     },
     {
       "kind": "memory-response",
       "role": "data",
-      "fields": ["scan", "responseScan", "plannedAddress", "rawData", "okOrFault"]
+      "fields": [
+        { "name": "scan", "quantity": { "unit": "id" } },
+        { "name": "responseScan", "quantity": { "unit": "id" } },
+        "plannedAddress",
+        "rawData",
+        "okOrFault"
+      ]
     },
     {
       "kind": "status",
       "role": "control",
-      "fields": ["scan", "value", "stickyFault"],
-      "errorWhen": [
-        {
-          "stickyFault": true
-        }
-      ]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }, "value", "stickyFault"],
+      "errorWhen": [{ "stickyFault": true }]
     },
     {
       "kind": "wait",
       "role": "handshake",
-      "fields": ["scan"]
+      "fields": [{ "name": "scan", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "context-lost",
@@ -78,29 +102,29 @@
         "tar_wrap_bits": "TAR auto-increment wrap bits"
       },
       "events": {
-        "context-lost": "Context lost",
-        "memory-request": "Planned memory access",
-        "memory-response": "Captured memory response",
         "request": "Register request",
         "response": "Captured response",
+        "memory-request": "Planned memory access",
+        "memory-response": "Captured memory response",
         "status": "Debug status",
-        "wait": "WAIT"
+        "wait": "WAIT",
+        "context-lost": "Context lost"
       },
       "eventFields": {
-        "address": "Register address",
+        "scan": "Request scan",
+        "responseScan": "Response scan",
         "ap": "Access port",
         "apIndex": "AP index",
-        "okOrFault": "OK or FAULT",
-        "packed": "Packed",
-        "plannedAddress": "Planned address",
-        "rawData": "Raw data",
-        "read": "Read",
         "register": "Register",
-        "responseScan": "Response scan",
-        "scan": "Request scan",
+        "address": "Register address",
+        "read": "Read",
+        "value": "Value",
+        "okOrFault": "OK or FAULT",
+        "plannedAddress": "Planned address",
         "sizeBits": "Access size (bits)",
-        "stickyFault": "Sticky fault",
-        "value": "Value"
+        "packed": "Packed",
+        "rawData": "Raw data",
+        "stickyFault": "Sticky fault"
       }
     },
     "zh-CN": {
@@ -111,29 +135,29 @@
         "tar_wrap_bits": "TAR 自动递增回绕位数"
       },
       "events": {
-        "context-lost": "上下文丢失",
-        "memory-request": "计划内存访问",
-        "memory-response": "捕获的内存响应",
         "request": "寄存器请求",
         "response": "捕获的响应",
+        "memory-request": "计划内存访问",
+        "memory-response": "捕获的内存响应",
         "status": "调试状态",
-        "wait": "WAIT"
+        "wait": "WAIT",
+        "context-lost": "上下文丢失"
       },
       "eventFields": {
-        "address": "寄存器地址",
+        "scan": "请求扫描",
+        "responseScan": "响应扫描",
         "ap": "访问端口",
         "apIndex": "AP 编号",
-        "okOrFault": "OK 或 FAULT",
-        "packed": "打包传输",
-        "plannedAddress": "计划地址",
-        "rawData": "原始数据",
-        "read": "读取",
         "register": "寄存器",
-        "responseScan": "响应扫描",
-        "scan": "请求扫描",
+        "address": "寄存器地址",
+        "read": "读取",
+        "value": "值",
+        "okOrFault": "OK 或 FAULT",
+        "plannedAddress": "计划地址",
         "sizeBits": "访问宽度（位）",
-        "stickyFault": "粘滞故障",
-        "value": "值"
+        "packed": "打包传输",
+        "rawData": "原始数据",
+        "stickyFault": "粘滞故障"
       }
     }
   }

@@ -7,11 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::IR_VERSION;
 use crate::model::{
     BinaryOp, Contract, Decoder, Expr, Field, Framing, Function, Input, Literal, Module, Op,
     Pattern, Stmt, Type, TypeDef, TypeKind, UnaryOp, UnionVariant, parse_hex_u64,
 };
+use crate::{IR_VERSION, OLDEST_IR_VERSION};
 
 /// A rule a module breaks, with the path of the item that breaks it.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -208,10 +208,13 @@ impl<'a> Checker<'a> {
 
     fn module(&mut self) {
         let module = self.module;
-        if module.ir != IR_VERSION {
+        if !(OLDEST_IR_VERSION..=IR_VERSION).contains(&module.ir) {
             self.report(
                 "ir",
-                format!("IR version {} is not {IR_VERSION}", module.ir),
+                format!(
+                    "IR version {} is not within {OLDEST_IR_VERSION} to {IR_VERSION}",
+                    module.ir
+                ),
             );
         }
         let declared: Vec<(String, &TypeDef)> = module
@@ -408,6 +411,24 @@ impl<'a> Checker<'a> {
         self.type_ref(path, &field.ty);
         if field.json == Some(crate::model::FieldJson::HexU64) && !field.ty.is("u64") {
             self.report(path, "hex-u64 requires a u64 field");
+        }
+        let Some(quantity) = &field.quantity else {
+            return;
+        };
+        if self.module.ir < 2 {
+            self.report(path, "a quantity requires IR version 2");
+        }
+        let number = match &field.ty {
+            Type::Option { option } => option,
+            other => other,
+        };
+        if !["u8", "u16", "u32", "u64"].iter().any(|ty| number.is(ty)) {
+            self.report(path, "a quantity is an integer's, optional or not");
+        } else if field.channel || field.json.is_some() {
+            self.report(path, "a channel or a hexadecimal field has no quantity");
+        }
+        if let Some(problem) = quantity.problem() {
+            self.report(path, format!("quantity: {problem}"));
         }
     }
 
