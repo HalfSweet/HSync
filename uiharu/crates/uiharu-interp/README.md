@@ -3,7 +3,7 @@
 Runs validated decoder IR modules on the uiharu runtime without generating or compiling Rust. The registry connects interpreted decoders with compiled protocol decoders.
 
 Part of [uiharu](https://crates.io/crates/uiharu), a streaming protocol decode engine
-licensed under Apache-2.0. Requires Rust 1.90 or newer. The crates share a release
+licensed under Apache-2.0. Requires Rust 1.95 or newer. The crates share a release
 version independent of HSync.
 
 - [API documentation](https://docs.rs/uiharu-interp)

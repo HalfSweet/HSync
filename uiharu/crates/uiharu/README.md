@@ -11,7 +11,7 @@ each output stream are independent of block boundaries and reader pauses.
 cargo add uiharu
 ```
 
-Using a published crate requires Rust 1.90 or newer. Node/pnpm is needed only to
+Using a published crate requires Rust 1.95 or newer. Node/pnpm is needed only to
 develop the TypeScript decoders in a source checkout; published packages already
 contain the generated Rust.
 

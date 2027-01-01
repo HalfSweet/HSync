@@ -42,6 +42,6 @@ jobs:
       - name: Build and exercise the publishable archives outside the repository
         run: pnpm uiharu:package
       - name: Install the minimum supported Rust toolchain
-        run: rustup toolchain install 1.90.0 --profile minimal
+        run: rustup toolchain install 1.95.0 --profile minimal
       - name: Exercise the same archives with the minimum supported Rust version
-        run: pnpm uiharu:smoke 1.90.0
+        run: pnpm uiharu:smoke 1.95.0

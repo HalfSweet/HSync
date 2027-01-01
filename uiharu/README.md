@@ -16,7 +16,7 @@ cargo add uiharu --features registry
 cargo install uiharu-cli --locked
 ```
 
-Published packages require Rust 1.90 or newer and include the generated decoder
+Published packages require Rust 1.95 or newer and include the generated decoder
 implementations. The default facade exposes the runtime and `uiharu::protocols`;
 the optional `registry` feature exposes `uiharu::registry`. With
 `default-features = false`, only the core runtime is included. The smaller

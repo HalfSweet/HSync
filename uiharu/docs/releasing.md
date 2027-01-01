@@ -21,7 +21,7 @@ users adding the facade do not need to add each implementation crate themselves.
 All nine packages share an explicit release version, starting at `0.1.0`. HSync's
 workspace/app version does not select their version. Before 1.0, incompatible API
 changes increment the minor version; patch releases preserve API compatibility.
-The declared minimum supported Rust version is 1.90 and is checked using the
+The declared minimum supported Rust version is 1.95 and is checked using the
 unpacked release archives. An MSRV increase is called out in release notes.
 
 The decoder IR has a separate format version: a module's `ir` field must equal
@@ -59,8 +59,8 @@ cargo clippy --locked -p 'uiharu*' --all-targets --all-features -- -D warnings
 cargo test --locked -p 'uiharu*' --all-features
 RUSTDOCFLAGS='-D warnings' cargo doc --locked -p 'uiharu*' --all-features --no-deps --lib
 pnpm uiharu:package
-rustup toolchain install 1.90.0 --profile minimal
-pnpm uiharu:smoke 1.90.0
+rustup toolchain install 1.95.0 --profile minimal
+pnpm uiharu:smoke 1.95.0
 ```
 
 `uiharu:package` generates sources, validates the release metadata and packages all
