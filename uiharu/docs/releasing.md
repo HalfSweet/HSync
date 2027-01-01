@@ -24,8 +24,9 @@ changes increment the minor version; patch releases preserve API compatibility.
 The declared minimum supported Rust version is 1.95 and is checked using the
 unpacked release archives. An MSRV increase is called out in release notes.
 
-The decoder IR has a separate format version: a module's `ir` field must equal
-`uiharu_ir::IR_VERSION` (currently 1). Validation rejects unsupported versions.
+The decoder IR has a separate format version. The compiler writes
+`uiharu_ir::IR_VERSION` (currently 2) into a module's `ir` field, and modules from
+`uiharu_ir::OLDEST_IR_VERSION` (currently 1) on are read. Validation rejects others.
 Changes to serialized events and pipeline descriptions must be considered along
 with Rust API compatibility; persisted IR modules are not promised compatibility
 across an IR format-version change. Compiler, generator and interpreter changes
