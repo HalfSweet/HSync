@@ -39,42 +39,113 @@ impl MirError {
     }
 }
 
-/// Concrete unsigned integer bit-width.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// A concrete integer type: a bit width, unsigned (`W…`) or signed in two's complement (`I…`).
+///
+/// MIR carries the value of every integer as 64 bits: zero-extended when the type is
+/// unsigned, sign-extended when it is signed, so that widening changes nothing and a signed
+/// value reads as an `i64`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IntWidth {
     W8,
     W16,
     W32,
     W64,
+    I8,
+    I16,
+    I32,
+    I64,
 }
 
 impl IntWidth {
-    /// Number of bits in this integer width.
+    /// Every integer type, the unsigned ones first, each kind from the smallest up.
+    pub const ALL: [IntWidth; 8] = [
+        IntWidth::W8,
+        IntWidth::W16,
+        IntWidth::W32,
+        IntWidth::W64,
+        IntWidth::I8,
+        IntWidth::I16,
+        IntWidth::I32,
+        IntWidth::I64,
+    ];
+
+    /// The type a DSL primitive names, if it is an integer's.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|ty| ty.name() == name)
+    }
+
+    /// Number of bits in this integer type.
     pub const fn bits(self) -> u32 {
         match self {
-            IntWidth::W8 => 8,
-            IntWidth::W16 => 16,
-            IntWidth::W32 => 32,
-            IntWidth::W64 => 64,
+            IntWidth::W8 | IntWidth::I8 => 8,
+            IntWidth::W16 | IntWidth::I16 => 16,
+            IntWidth::W32 | IntWidth::I32 => 32,
+            IntWidth::W64 | IntWidth::I64 => 64,
         }
     }
 
-    /// Bitmask of valid bits for this width.
-    pub const fn mask(self) -> u64 {
-        match self {
-            IntWidth::W64 => u64::MAX,
-            other => (1u64 << other.bits()) - 1,
-        }
+    /// Whether the type holds negative numbers.
+    pub const fn signed(self) -> bool {
+        matches!(
+            self,
+            IntWidth::I8 | IntWidth::I16 | IntWidth::I32 | IntWidth::I64
+        )
     }
 
-    /// Wraps `value` modulo `2^bits`.
+    /// The low `bits` bits of `value` as this type holds them: zero-extended when it is
+    /// unsigned, sign-extended when it is signed.
     pub const fn wrap(self, value: u64) -> u64 {
-        value & self.mask()
+        let unused = 64 - self.bits();
+        if self.signed() {
+            (((value << unused) as i64) >> unused) as u64
+        } else {
+            (value << unused) >> unused
+        }
     }
 
-    /// Whether `value` fits in this width without truncation.
-    pub const fn fits(self, value: u64) -> bool {
-        value & !self.mask() == 0
+    /// The smallest number of this type.
+    pub const fn min(self) -> i128 {
+        if self.signed() {
+            -(1i128 << (self.bits() - 1))
+        } else {
+            0
+        }
+    }
+
+    /// The largest number of this type.
+    pub const fn max(self) -> i128 {
+        if self.signed() {
+            (1i128 << (self.bits() - 1)) - 1
+        } else {
+            (1i128 << self.bits()) - 1
+        }
+    }
+
+    /// Whether the number `value` is one of this type's.
+    pub const fn fits(self, value: i128) -> bool {
+        self.min() <= value && value <= self.max()
+    }
+
+    /// Whether every number of `other` is one of this type's: what an implicit conversion
+    /// needs.
+    pub const fn holds(self, other: Self) -> bool {
+        self.min() <= other.min() && other.max() <= self.max()
+    }
+
+    /// The smallest type that holds every number of both, if there is one.
+    pub fn union(self, other: Self) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|ty| ty.holds(self) && ty.holds(other))
+    }
+
+    /// The number the 64 bits `value` stand for in this type.
+    pub const fn number(self, value: u64) -> i128 {
+        if self.signed() {
+            value as i64 as i128
+        } else {
+            value as i128
+        }
     }
 
     /// Canonical DSL and Rust primitive type name.
@@ -84,6 +155,10 @@ impl IntWidth {
             IntWidth::W16 => "u16",
             IntWidth::W32 => "u32",
             IntWidth::W64 => "u64",
+            IntWidth::I8 => "i8",
+            IntWidth::I16 => "i16",
+            IntWidth::I32 => "i32",
+            IntWidth::I64 => "i64",
         }
     }
 }
@@ -97,6 +172,8 @@ pub enum MirTy {
     /// Internal-only type of an untyped integer literal during natural-width synthesis.
     /// Never appears in a lowered [`MirModule`].
     IntLit,
+    /// Like [`MirTy::IntLit`], for a literal below zero: only a signed type takes it.
+    NegLit,
     Text,
     Mask,
     Levels,
@@ -121,17 +198,16 @@ impl MirTy {
         match ty {
             Type::Name(name) => match name.as_str() {
                 "bool" => MirTy::Bool,
-                "u8" => MirTy::Int(IntWidth::W8),
-                "u16" => MirTy::Int(IntWidth::W16),
-                "u32" => MirTy::Int(IntWidth::W32),
-                "u64" => MirTy::Int(IntWidth::W64),
                 "text" => MirTy::Text,
                 "mask" => MirTy::Mask,
                 "levels" => MirTy::Levels,
                 "range" => MirTy::Range,
                 "provenance" => MirTy::Provenance,
                 "cursor" => MirTy::Cursor,
-                other => MirTy::Named(other.to_owned()),
+                other => match IntWidth::from_name(other) {
+                    Some(width) => MirTy::Int(width),
+                    None => MirTy::Named(other.to_owned()),
+                },
             },
             Type::Option { option } => MirTy::Option(Box::new(MirTy::from_ir(option))),
             Type::Array { array, bound } => MirTy::Array(Box::new(MirTy::from_ir(array)), *bound),
@@ -156,7 +232,12 @@ impl MirTy {
 
     /// Whether this is a sized integer or an untyped integer literal.
     pub const fn is_int(&self) -> bool {
-        matches!(self, MirTy::Int(_) | MirTy::IntLit)
+        matches!(self, MirTy::Int(_)) || self.is_literal()
+    }
+
+    /// Whether this is an integer literal whose type is not settled yet.
+    const fn is_literal(&self) -> bool {
+        matches!(self, MirTy::IntLit | MirTy::NegLit)
     }
 
     /// Human-readable description for diagnostics.
@@ -166,6 +247,7 @@ impl MirTy {
             MirTy::Bool => "bool".into(),
             MirTy::Int(w) => w.name().into(),
             MirTy::IntLit => "an integer literal".into(),
+            MirTy::NegLit => "a negative literal".into(),
             MirTy::Text => "text".into(),
             MirTy::Mask => "mask".into(),
             MirTy::Levels => "levels".into(),
@@ -443,7 +525,12 @@ impl TypeTable {
 
     fn is_data_seen(&self, ty: &MirTy, seen: &mut HashSet<String>) -> bool {
         match ty {
-            MirTy::Bool | MirTy::Int(_) | MirTy::IntLit | MirTy::Text | MirTy::Unit => true,
+            MirTy::Bool
+            | MirTy::Int(_)
+            | MirTy::IntLit
+            | MirTy::NegLit
+            | MirTy::Text
+            | MirTy::Unit => true,
             MirTy::Option(inner)
             | MirTy::Array(inner, _)
             | MirTy::FixedArray(inner, _)
@@ -490,6 +577,7 @@ impl TypeTable {
             MirTy::Bool
             | MirTy::Int(_)
             | MirTy::IntLit
+            | MirTy::NegLit
             | MirTy::Mask
             | MirTy::Levels
             | MirTy::Range
@@ -1047,7 +1135,10 @@ pub enum MirPattern {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MirPatternValue {
     Bool(bool),
-    Int(u64),
+    Int {
+        value: u64,
+        width: IntWidth,
+    },
     Enum {
         enum_name: String,
         tag: u16,
@@ -1530,15 +1621,10 @@ fn lower_const(
     }
     match (lit, ty) {
         (Literal::Bool(b), MirTy::Bool) => Ok(MirConstValue::Bool(*b)),
-        (Literal::Int(n), MirTy::Int(w)) => {
-            if !w.fits(*n) {
-                return Err(MirError::new(
-                    path,
-                    format!("{n} does not fit a {}", w.name()),
-                ));
-            }
+        (Literal::Int(_) | Literal::Negative(_), MirTy::Int(w)) => {
+            let value = lit.number().and_then(|n| literal_in(n, *w));
             Ok(MirConstValue::Int {
-                value: *n,
+                value: value.ok_or_else(|| MirError::new(path, does_not_fit(lit, *w)))?,
                 width: *w,
             })
         }
@@ -1549,11 +1635,9 @@ fn lower_const(
                     format!("{hex:?} is not a valid 64-bit hexadecimal literal"),
                 )
             })?;
-            if !w.fits(n) {
-                return Err(MirError::new(
-                    path,
-                    format!("{hex} does not fit a {}", w.name()),
-                ));
+            // The 64 bits of the value, sign-extended below zero.
+            if w.wrap(n) != n {
+                return Err(MirError::new(path, does_not_fit(lit, *w)));
             }
             Ok(MirConstValue::Int {
                 value: n,
@@ -2047,7 +2131,7 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                 let val = match declared {
                     Some(want) => self.coerce(val, &want)?,
                     None => {
-                        if val.ty == MirTy::IntLit {
+                        if val.ty.is_literal() {
                             return self.err(format!("the width of {name} is unknown"));
                         }
                         val
@@ -2359,9 +2443,14 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
             } => {
                 let f_nat = self.natural_type(from)?;
                 let t_nat = self.natural_type(to)?;
-                let width_ty = common_int(&f_nat, &t_nat)
-                    .map(concrete_int_ty)
-                    .unwrap_or(MirTy::Int(IntWidth::W64));
+                let Some(operands) = common_int(&f_nat, &t_nat) else {
+                    return self.err(format!(
+                        "a range from {} to {}",
+                        a(&f_nat.describe()),
+                        a(&t_nat.describe())
+                    ));
+                };
+                let width_ty = concrete_int_ty(operands);
                 let width = width_ty.width().unwrap_or(IntWidth::W64);
                 let from_expr = self.lower_expr(from, Some(&width_ty), out)?;
                 let from_expr = self.coerce(from_expr, &width_ty)?;
@@ -2695,6 +2784,9 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
             Expr::Lit {
                 value: Literal::Int(_),
             } => Ok(MirTy::IntLit),
+            Expr::Lit {
+                value: Literal::Negative(_),
+            } => Ok(MirTy::NegLit),
             Expr::U64 { value } => {
                 if parse_hex_u64(value).is_none() {
                     return self.err(format!("{value:?} is not a hexadecimal u64 literal"));
@@ -2762,6 +2854,11 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                     }
                     Ok(vty)
                 }
+                UnaryOp::Neg => match self.natural_type(value)? {
+                    MirTy::IntLit => Ok(MirTy::NegLit),
+                    ty if ty.is_int() => Ok(ty),
+                    other => self.err(format!("the negative of {}", a(&other.describe()))),
+                },
             },
             Expr::Binary { op, left, right } => match op {
                 BinaryOp::And
@@ -2782,12 +2879,8 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                 _ => {
                     let lty = self.natural_type(left)?;
                     let rty = self.natural_type(right)?;
-                    common_int(&lty, &rty).ok_or_else(|| {
-                        MirError::new(
-                            self.path.clone(),
-                            format!("arithmetic on {} and {}", lty.describe(), rty.describe()),
-                        )
-                    })
+                    common_int(&lty, &rty)
+                        .ok_or_else(|| MirError::new(self.path.clone(), no_common_type(&lty, &rty)))
                 }
             },
             Expr::Cast { value, to } => {
@@ -2837,12 +2930,8 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                     })?;
                     let aty = self.natural_type(a)?;
                     let bty = self.natural_type(b)?;
-                    common_int(&aty, &bty).ok_or_else(|| {
-                        MirError::new(
-                            self.path.clone(),
-                            format!("arithmetic on {} and {}", aty.describe(), bty.describe()),
-                        )
-                    })
+                    common_int(&aty, &bty)
+                        .ok_or_else(|| MirError::new(self.path.clone(), no_common_type(&aty, &bty)))
                 }
                 "count-ones" | "from-bool" | "max-channels" => Ok(MirTy::Int(IntWidth::W8)),
                 "mul-div" | "mul-div-ceil" | "position" | "tx-id" => Ok(MirTy::Int(IntWidth::W64)),
@@ -2990,23 +3079,20 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
     ) -> Result<MirExpr, MirError> {
         match expr {
             Expr::Lit {
-                value: Literal::Int(n),
+                value: value @ (Literal::Int(_) | Literal::Negative(_)),
             } => {
+                let number = value.number().unwrap_or_default();
                 if let Some(MirTy::Int(w)) = expected {
-                    return Ok(MirExpr {
-                        ty: MirTy::Int(*w),
-                        kind: MirExprKind::LitInt {
-                            value: *n,
-                            width: *w,
-                        },
-                    });
+                    return self.literal(number, *w);
                 }
+                let (ty, width) = if number < 0 {
+                    (MirTy::NegLit, IntWidth::I64)
+                } else {
+                    (MirTy::IntLit, IntWidth::W64)
+                };
                 Ok(MirExpr {
-                    ty: MirTy::IntLit,
-                    kind: MirExprKind::LitInt {
-                        value: *n,
-                        width: IntWidth::W64,
-                    },
+                    ty,
+                    ..self.literal(number, width)?
                 })
             }
             Expr::U64 { value } => {
@@ -3186,6 +3272,44 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                         },
                     })
                 }
+                UnaryOp::Neg => {
+                    if let Expr::Lit {
+                        value: literal @ Literal::Int(_),
+                    } = &**value
+                    {
+                        let number = -literal.number().unwrap_or_default();
+                        let width = expected.and_then(MirTy::width).unwrap_or(IntWidth::I64);
+                        return self.literal(number, width);
+                    }
+                    let val = self.lower_expr(value, expected, stmts)?;
+                    let operand = match &val.ty {
+                        MirTy::IntLit => MirTy::NegLit,
+                        ty if ty.is_int() => ty.clone(),
+                        other => {
+                            return self.err(format!("the negative of {}", a(&other.describe())));
+                        }
+                    };
+                    let ty = width_in(Some(operand), expected)
+                        .map(concrete_int_ty)
+                        .unwrap_or(MirTy::Int(IntWidth::I64));
+                    let width = ty.width().unwrap_or(IntWidth::I64);
+                    if !width.signed() {
+                        return self.err(format!(
+                            "the negative of {}; cast it to a signed type",
+                            a(width.name())
+                        ));
+                    }
+                    let val = self.coerce(val, &ty)?;
+                    Ok(MirExpr {
+                        ty,
+                        kind: MirExprKind::Arith {
+                            op: MirArithOp::Sub,
+                            width,
+                            left: Box::new(self.literal(0, width)?),
+                            right: Box::new(val),
+                        },
+                    })
+                }
             },
             Expr::Binary { op, left, right } => {
                 self.lower_binary(*op, left, right, expected, stmts)
@@ -3195,6 +3319,17 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                 let Some(to_w) = to_ty.width() else {
                     return self.err(format!("a cast to {}", to_ty.describe()));
                 };
+                if let Expr::Lit { value } = &**value
+                    && let Some(number) = value.number()
+                {
+                    // A cast keeps the low bits of a literal too wide for the type.
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let value = to_w.wrap(number as u64);
+                    return Ok(MirExpr {
+                        ty: to_ty,
+                        kind: MirExprKind::LitInt { value, width: to_w },
+                    });
+                }
                 let nat = self.natural_type(value)?;
                 if !nat.is_int() {
                     return self.err(format!("a cast of {}", nat.describe()));
@@ -3337,7 +3472,7 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                     let later_awaits = items[i + 1..].iter().any(expr_awaits);
                     let mut v = self.lower_expr(item, want_item.as_ref(), stmts)?;
                     if later_awaits
-                        && v.ty != MirTy::IntLit
+                        && !v.ty.is_literal()
                         && v.ty != MirTy::Option(Box::new(MirTy::Unit))
                     {
                         v = self.materialize(v, stmts);
@@ -3776,14 +3911,19 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                 let lty = self.natural_type(left)?;
                 let rty = self.natural_type(right)?;
                 let align_ty = if lty.is_int() && rty.is_int() {
-                    common_int(&lty, &rty)
-                        .map(concrete_int_ty)
-                        .unwrap_or(MirTy::Int(IntWidth::W64))
+                    let Some(operands) = common_int(&lty, &rty) else {
+                        return self.err(format!(
+                            "{} is compared with {}; cast one of them",
+                            a(&lty.describe()),
+                            a(&rty.describe())
+                        ));
+                    };
+                    concrete_int_ty(operands)
                 } else {
                     match (&lty, &rty) {
                         (MirTy::Option(_), _) => concrete_inferred(lty),
                         (_, MirTy::Option(_)) => concrete_inferred(rty),
-                        (l, _) if *l != MirTy::IntLit => concrete_inferred(l.clone()),
+                        (l, _) if !l.is_literal() => concrete_inferred(l.clone()),
                         (_, r) => concrete_inferred(r.clone()),
                     }
                 };
@@ -3816,8 +3956,7 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                 if !lty.is_int() {
                     return self.err(format!("arithmetic on {}", lty.describe()));
                 }
-                let operand = (lty != MirTy::IntLit).then_some(lty);
-                let width_ty = width_in(operand, expected.filter(|t| t.is_int()))
+                let width_ty = width_in(Some(lty), expected.filter(|t| t.is_int()))
                     .map(concrete_int_ty)
                     .unwrap_or(MirTy::Int(IntWidth::W64));
                 let width = width_ty.width().unwrap_or(IntWidth::W64);
@@ -3849,11 +3988,7 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                 let lty = self.natural_type(left)?;
                 let rty = self.natural_type(right)?;
                 let Some(operands) = common_int(&lty, &rty) else {
-                    return self.err(format!(
-                        "arithmetic on {} and {}",
-                        lty.describe(),
-                        rty.describe()
-                    ));
+                    return self.err(no_common_type(&lty, &rty));
                 };
                 let width_ty = width_in(Some(operands), expected.filter(|t| t.is_int()))
                     .map(concrete_int_ty)
@@ -3929,7 +4064,10 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                 let b_raw = get_arg(1, &self.path)?;
                 let aty = self.natural_type(a_raw)?;
                 let bty = self.natural_type(b_raw)?;
-                let width_ty = width_in(common_int(&aty, &bty), expected)
+                let Some(operands) = common_int(&aty, &bty) else {
+                    return self.err(no_common_type(&aty, &bty));
+                };
+                let width_ty = width_in(Some(operands), expected)
                     .map(concrete_int_ty)
                     .unwrap_or(MirTy::Int(IntWidth::W64));
                 let width = width_ty.width().unwrap_or(IntWidth::W64);
@@ -4449,21 +4587,21 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
             return Ok(expr);
         }
         match (&expr.ty, want) {
-            (MirTy::IntLit, MirTy::Int(w)) => match expr.kind {
-                MirExprKind::LitInt { value, .. } => Ok(MirExpr {
-                    ty: MirTy::Int(*w),
-                    kind: MirExprKind::LitInt { value, width: *w },
-                }),
-                _ => Ok(MirExpr {
-                    ty: MirTy::Int(*w),
-                    kind: MirExprKind::IntTrunc {
-                        value: Box::new(concrete_expr(expr)),
-                        from: IntWidth::W64,
-                        to: *w,
-                    },
-                }),
+            (MirTy::IntLit | MirTy::NegLit, MirTy::Int(w)) => match expr.kind {
+                MirExprKind::LitInt { value, width } => self.literal(width.number(value), *w),
+                _ => {
+                    let value = concrete_expr(expr);
+                    Ok(MirExpr {
+                        ty: MirTy::Int(*w),
+                        kind: MirExprKind::IntTrunc {
+                            from: value.ty.width().unwrap_or(IntWidth::W64),
+                            value: Box::new(value),
+                            to: *w,
+                        },
+                    })
+                }
             },
-            (MirTy::IntLit, MirTy::Option(inner)) if inner.is_int() => {
+            (MirTy::IntLit | MirTy::NegLit, MirTy::Option(inner)) if inner.is_int() => {
                 let inner_concrete = concrete_int_ty((**inner).clone());
                 let val = self.coerce(expr, &inner_concrete)?;
                 Ok(MirExpr {
@@ -4474,7 +4612,7 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
             (MirTy::Int(have_w), MirTy::Int(want_w)) => {
                 if have_w == want_w {
                     Ok(expr)
-                } else if have_w.bits() < want_w.bits() {
+                } else if want_w.holds(*have_w) {
                     let from = *have_w;
                     Ok(MirExpr {
                         ty: MirTy::Int(*want_w),
@@ -4486,9 +4624,9 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                     })
                 } else {
                     self.err(format!(
-                        "a {} does not fit a {}",
-                        have_w.name(),
-                        want_w.name()
+                        "{} does not fit {}",
+                        a(have_w.name()),
+                        a(want_w.name())
                     ))
                 }
             }
@@ -4503,7 +4641,7 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                     if hw == ww {
                         return Ok(expr);
                     }
-                    if hw.bits() < ww.bits() {
+                    if ww.holds(*hw) {
                         let from = *hw;
                         return Ok(MirExpr {
                             ty: want.clone(),
@@ -4515,18 +4653,18 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                         });
                     }
                     return self.err(format!(
-                        "a {} does not fit a {}",
-                        expr.ty.describe(),
-                        want.describe()
+                        "{} does not fit {}",
+                        a(&expr.ty.describe()),
+                        a(&want.describe())
                     ));
                 }
                 if inner == wanted {
                     Ok(expr)
                 } else {
                     self.err(format!(
-                        "a {} does not fit a {}",
-                        expr.ty.describe(),
-                        want.describe()
+                        "{} does not fit {}",
+                        a(&expr.ty.describe()),
+                        a(&want.describe())
                     ))
                 }
             }
@@ -4547,8 +4685,23 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
             }),
             (MirTy::Named(a), MirTy::Named(b)) if a == b => Ok(expr),
             (_, MirTy::Unit) => Ok(expr),
-            (have, w) => self.err(format!("a {} is not a {}", have.describe(), w.describe())),
+            (have, w) => self.err(format!(
+                "{} is not {}",
+                a(&have.describe()),
+                a(&w.describe())
+            )),
         }
+    }
+
+    /// The literal `number` as a value of `width`.
+    fn literal(&self, number: i128, width: IntWidth) -> Result<MirExpr, MirError> {
+        let Some(value) = literal_in(number, width) else {
+            return self.err(format!("{number} does not fit {}", a(width.name())));
+        };
+        Ok(MirExpr {
+            ty: MirTy::Int(width),
+            kind: MirExprKind::LitInt { value, width },
+        })
     }
 
     fn option_inner(&self, ty: &MirTy) -> Result<MirTy, MirError> {
@@ -4667,7 +4820,18 @@ impl<'a, 'e> FnLowerer<'a, 'e> {
                     variant_name: name.clone(),
                 })
             }
-            (Literal::Int(n), _) => Ok(MirPatternValue::Int(*n)),
+            (Literal::Int(_) | Literal::Negative(_), MirTy::Int(width)) => {
+                match value.number().and_then(|n| literal_in(n, *width)) {
+                    Some(number) => Ok(MirPatternValue::Int {
+                        value: number,
+                        width: *width,
+                    }),
+                    None => self.err(does_not_fit(value, *width)),
+                }
+            }
+            (Literal::Int(_) | Literal::Negative(_), other) => {
+                self.err(format!("{} is matched with a number", a(&other.describe())))
+            }
             (Literal::Bool(b), _) => Ok(MirPatternValue::Bool(*b)),
             (Literal::Text(text), other) => {
                 self.err(format!("{text:?} is not a pattern of {}", other.describe()))
@@ -4747,49 +4911,100 @@ fn to_arith_op(op: BinaryOp) -> Option<MirArithOp> {
     }
 }
 
-fn concrete_int_ty(ty: MirTy) -> MirTy {
-    if ty == MirTy::IntLit {
-        MirTy::Int(IntWidth::W64)
+/// `name` with its indefinite article, for diagnostics.
+fn a(name: &str) -> String {
+    if name.starts_with("an ") || name.starts_with("a ") || name == "nothing" {
+        name.to_owned()
+    } else if name.starts_with(['a', 'e', 'i', 'o', 'A', 'E', 'I', 'O']) {
+        format!("an {name}")
     } else {
-        ty
+        format!("a {name}")
+    }
+}
+
+/// The 64 bits a literal has in `width`, when it fits.
+fn literal_in(number: i128, width: IntWidth) -> Option<u64> {
+    let fits = width.fits(number);
+    // The low 64 bits of a number that fits are its value's.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fits.then_some(number as u64)
+}
+
+fn does_not_fit(literal: &Literal, width: IntWidth) -> String {
+    let text = match literal {
+        Literal::Bool(value) => value.to_string(),
+        Literal::Int(value) => value.to_string(),
+        Literal::Negative(value) => value.to_string(),
+        Literal::Text(value) => value.clone(),
+    };
+    format!("{text} does not fit {}", a(width.name()))
+}
+
+fn no_common_type(left: &MirTy, right: &MirTy) -> String {
+    let advice = if left.is_int() && right.is_int() {
+        "; cast one of them"
+    } else {
+        ""
+    };
+    format!(
+        "arithmetic on {} and {}{advice}",
+        a(&left.describe()),
+        a(&right.describe())
+    )
+}
+
+/// The type of an integer whose literals nothing settled: 64 bits, signed below zero.
+fn concrete_int_ty(ty: MirTy) -> MirTy {
+    match ty {
+        MirTy::IntLit => MirTy::Int(IntWidth::W64),
+        MirTy::NegLit => MirTy::Int(IntWidth::I64),
+        other => other,
     }
 }
 
 fn concrete_inferred(ty: MirTy) -> MirTy {
     match ty {
-        MirTy::IntLit => MirTy::Int(IntWidth::W64),
         MirTy::Option(inner) => MirTy::Option(Box::new(concrete_inferred(*inner))),
-        other => other,
+        other => concrete_int_ty(other),
     }
 }
 
 fn concrete_expr(mut expr: MirExpr) -> MirExpr {
-    if expr.ty == MirTy::IntLit {
-        expr.ty = MirTy::Int(IntWidth::W64);
-    }
+    expr.ty = concrete_int_ty(expr.ty);
     expr
 }
 
+/// The type two integers meet in: the smallest that holds every value of both. `u64` and a
+/// signed type have none, nor have `u64` and a literal below zero.
 fn common_int(a: &MirTy, b: &MirTy) -> Option<MirTy> {
-    match (a.width(), b.width()) {
-        (Some(x), Some(y)) => Some(MirTy::Int(x.max(y))),
-        (Some(x), None) if *b == MirTy::IntLit => Some(MirTy::Int(x)),
-        (None, Some(y)) if *a == MirTy::IntLit => Some(MirTy::Int(y)),
-        (None, None) if *a == MirTy::IntLit && *b == MirTy::IntLit => Some(MirTy::IntLit),
+    match (a, b) {
+        (MirTy::Int(x), MirTy::Int(y)) => x.union(*y).map(MirTy::Int),
+        (MirTy::Int(_), MirTy::IntLit) => Some(a.clone()),
+        (MirTy::IntLit, MirTy::Int(_)) => Some(b.clone()),
+        (MirTy::Int(x), MirTy::NegLit) | (MirTy::NegLit, MirTy::Int(x)) => {
+            x.union(IntWidth::I8).map(MirTy::Int)
+        }
+        (MirTy::IntLit, MirTy::IntLit) => Some(MirTy::IntLit),
+        (MirTy::IntLit | MirTy::NegLit, MirTy::IntLit | MirTy::NegLit) => Some(MirTy::NegLit),
         _ => None,
     }
 }
 
+/// The type arithmetic on `operands` is done in where `context` is expected: the context's,
+/// when it holds every value of the operands.
 fn width_in(operands: Option<MirTy>, context: Option<&MirTy>) -> Option<MirTy> {
+    let context = context.filter(|ty| ty.is_int());
     match (operands, context) {
         (Some(operands), Some(context)) => {
-            let a = operands.width().map_or(0, IntWidth::bits);
-            let b = context.width().map_or(0, IntWidth::bits);
-            Some(if b > a { context.clone() } else { operands })
+            let widens = match (operands.width(), context.width()) {
+                (Some(have), Some(want)) => want.holds(have),
+                (None, _) => true,
+                (Some(_), None) => false,
+            };
+            Some(if widens { context.clone() } else { operands })
         }
         (Some(operands), None) => Some(operands),
-        (None, Some(context)) if context.is_int() => Some(context.clone()),
-        _ => None,
+        (None, context) => context.cloned(),
     }
 }
 

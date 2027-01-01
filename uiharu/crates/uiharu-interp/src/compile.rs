@@ -1068,7 +1068,7 @@ impl<'a, 'e> FuncCompiler<'a, 'e> {
                                 .iter()
                                 .map(|pv| match pv {
                                     MirPatternValue::Bool(b) => u64::from(*b),
-                                    MirPatternValue::Int(n) => *n,
+                                    MirPatternValue::Int { value, .. } => *value,
                                     MirPatternValue::Enum { tag, .. } => u64::from(*tag),
                                 })
                                 .collect();
@@ -1165,7 +1165,7 @@ impl<'a, 'e> FuncCompiler<'a, 'e> {
             MirStmt::ForRange {
                 label,
                 var,
-                width: _,
+                width,
                 from,
                 to,
                 inclusive,
@@ -1178,12 +1178,7 @@ impl<'a, 'e> FuncCompiler<'a, 'e> {
                 let cond_reg = self.alloc_pinned(self.env.layouts.u64_id);
 
                 if *inclusive {
-                    self.emit(RegInstr::CmpInt {
-                        dst: cond_reg,
-                        op: MirCmpOp::Le,
-                        lhs: var_reg,
-                        rhs: end_reg,
-                    });
+                    self.emit(compare(*width, cond_reg, MirCmpOp::Le, var_reg, end_reg));
                     let skip_all = self.emit(RegInstr::JumpIfFalse {
                         cond: cond_reg,
                         target: 0,
@@ -1202,12 +1197,7 @@ impl<'a, 'e> FuncCompiler<'a, 'e> {
                     for cont in cx.continues.drain(..) {
                         self.patch_jump(cont, step_pc);
                     }
-                    self.emit(RegInstr::CmpInt {
-                        dst: cond_reg,
-                        op: MirCmpOp::Ge,
-                        lhs: var_reg,
-                        rhs: end_reg,
-                    });
+                    self.emit(compare(*width, cond_reg, MirCmpOp::Ge, var_reg, end_reg));
                     let done_jmp = self.emit(RegInstr::JumpIfTrue {
                         cond: cond_reg,
                         target: 0,
@@ -1228,12 +1218,7 @@ impl<'a, 'e> FuncCompiler<'a, 'e> {
                     }
                 } else {
                     let check_pc = self.here();
-                    self.emit(RegInstr::CmpInt {
-                        dst: cond_reg,
-                        op: MirCmpOp::Lt,
-                        lhs: var_reg,
-                        rhs: end_reg,
-                    });
+                    self.emit(compare(*width, cond_reg, MirCmpOp::Lt, var_reg, end_reg));
                     let to_end = self.emit(RegInstr::JumpIfFalse {
                         cond: cond_reg,
                         target: 0,
@@ -2204,12 +2189,8 @@ impl<'a, 'e> FuncCompiler<'a, 'e> {
                 let lhs = self.eval_expr_reg(left)?;
                 let rhs = self.eval_expr_reg(right)?;
                 if slots == 1 && hlid.is_none() {
-                    self.emit(RegInstr::CmpInt {
-                        dst,
-                        op: *op,
-                        lhs,
-                        rhs,
-                    });
+                    let width = left.ty.width().unwrap_or(IntWidth::W64);
+                    self.emit(compare(width, dst, *op, lhs, rhs));
                 } else {
                     let eq = match op {
                         MirCmpOp::Eq => true,
@@ -2625,21 +2606,32 @@ impl<'a, 'e> FuncCompiler<'a, 'e> {
         dst: u32,
     ) -> Result<(), LoadError> {
         match kind {
-            MirIntrinsic::Min(_) => {
+            MirIntrinsic::Min(width) => {
                 let lhs = self.eval_expr_reg(&args[0])?;
                 let rhs = self.eval_expr_reg(&args[1])?;
-                self.emit(RegInstr::Intrinsic(SyncIntrinsic::Min { dst, lhs, rhs }));
+                self.emit(RegInstr::Intrinsic(SyncIntrinsic::Min {
+                    dst,
+                    width,
+                    lhs,
+                    rhs,
+                }));
             }
-            MirIntrinsic::Max(_) => {
+            MirIntrinsic::Max(width) => {
                 let lhs = self.eval_expr_reg(&args[0])?;
                 let rhs = self.eval_expr_reg(&args[1])?;
-                self.emit(RegInstr::Intrinsic(SyncIntrinsic::Max { dst, lhs, rhs }));
+                self.emit(RegInstr::Intrinsic(SyncIntrinsic::Max {
+                    dst,
+                    width,
+                    lhs,
+                    rhs,
+                }));
             }
-            MirIntrinsic::SaturatingSub(_) => {
+            MirIntrinsic::SaturatingSub(width) => {
                 let lhs = self.eval_expr_reg(&args[0])?;
                 let rhs = self.eval_expr_reg(&args[1])?;
                 self.emit(RegInstr::Intrinsic(SyncIntrinsic::SaturatingSub {
                     dst,
+                    width,
                     lhs,
                     rhs,
                 }));
@@ -2794,6 +2786,15 @@ impl<'a, 'e> FuncCompiler<'a, 'e> {
             }
         }
         Ok(())
+    }
+}
+
+/// The comparison of two integers of `width`.
+fn compare(width: IntWidth, dst: u32, op: MirCmpOp, lhs: u32, rhs: u32) -> RegInstr {
+    if width.signed() {
+        RegInstr::CmpSigned { dst, op, lhs, rhs }
+    } else {
+        RegInstr::CmpInt { dst, op, lhs, rhs }
     }
 }
 

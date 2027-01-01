@@ -116,16 +116,19 @@ pub enum CompiledFormatPart {
 pub enum SyncIntrinsic {
     Min {
         dst: u32,
+        width: IntWidth,
         lhs: u32,
         rhs: u32,
     },
     Max {
         dst: u32,
+        width: IntWidth,
         lhs: u32,
         rhs: u32,
     },
     SaturatingSub {
         dst: u32,
+        width: IntWidth,
         lhs: u32,
         rhs: u32,
     },
@@ -363,6 +366,13 @@ pub enum RegInstr {
         width: IntWidth,
     },
     CmpInt {
+        dst: u32,
+        op: MirCmpOp,
+        lhs: u32,
+        rhs: u32,
+    },
+    /// [`RegInstr::CmpInt`] of two signed integers.
+    CmpSigned {
         dst: u32,
         op: MirCmpOp,
         lhs: u32,

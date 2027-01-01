@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::mir::IntWidth;
+
 /// One decoder with everything it needs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -290,12 +292,16 @@ pub enum Type {
 
 impl Type {
     /// The primitive type names.
-    pub const PRIMITIVES: [&'static str; 11] = [
+    pub const PRIMITIVES: [&'static str; 15] = [
         "bool",
         "u8",
         "u16",
         "u32",
         "u64",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
         "text",
         "mask",
         "levels",
@@ -319,6 +325,14 @@ impl Type {
     /// Whether this is the primitive `name`.
     pub fn is(&self, name: &str) -> bool {
         matches!(self, Type::Name(have) if have == name)
+    }
+
+    /// The integer type this names, if it is one.
+    pub fn integer(&self) -> Option<IntWidth> {
+        match self {
+            Type::Name(name) => IntWidth::from_name(name),
+            _ => None,
+        }
     }
 
     /// Whether the name is a primitive type's.
@@ -449,7 +463,20 @@ pub struct Const {
 pub enum Literal {
     Bool(bool),
     Int(u64),
+    /// An integer below zero, which reading a module never yields as [`Literal::Int`].
+    Negative(i64),
     Text(String),
+}
+
+impl Literal {
+    /// The number of an integer literal.
+    pub fn number(&self) -> Option<i128> {
+        match self {
+            Literal::Int(number) => Some(i128::from(*number)),
+            Literal::Negative(number) => Some(i128::from(*number)),
+            Literal::Bool(_) | Literal::Text(_) => None,
+        }
+    }
 }
 
 /// A function or a method: a method has the decoder's state as `self`.
@@ -931,10 +958,13 @@ pub enum UnaryOp {
     Not,
     /// Bitwise not, at the operand's width.
     BitNot,
+    /// The negative of a signed integer, wrapping: that of the smallest number is itself.
+    Neg,
 }
 
-/// A binary operator. Arithmetic wraps at the width of the wider operand; a shift keeps the
-/// left operand's width; division by zero yields zero.
+/// A binary operator. Arithmetic is done in the smallest type that holds the values of both
+/// operands and wraps there; a shift keeps the left operand's type, and a right shift of a signed one repeats its sign;
+/// division truncates toward zero, and by zero it yields zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BinaryOp {

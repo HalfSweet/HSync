@@ -26,8 +26,9 @@ use crate::time::{Tick, TickRange};
 
 // Integers
 
-/// The integer arithmetic of the DSL: `+`, `-` and `*` wrap at the width, division and
-/// remainder by zero yield zero, and a shift by the width or more yields zero.
+/// The integer arithmetic of the DSL: `+`, `-` and `*` wrap at the width, signed ones in two's
+/// complement; division truncates toward zero, and by zero it yields zero, as the remainder
+/// does; a shift by the width or more leaves none of the bits.
 pub trait Int: Copy + PartialOrd {
     /// Wrapping addition.
     fn wadd(self, other: Self) -> Self;
@@ -35,20 +36,23 @@ pub trait Int: Copy + PartialOrd {
     fn wsub(self, other: Self) -> Self;
     /// Wrapping multiplication.
     fn wmul(self, other: Self) -> Self;
-    /// Division; zero when `other` is zero.
+    /// Division, truncating toward zero; zero when `other` is zero. The smallest signed number
+    /// divided by −1 wraps to itself.
     fn div0(self, other: Self) -> Self;
-    /// Remainder; zero when `other` is zero.
+    /// Remainder, with the sign of `self`; zero when `other` is zero.
     fn rem0(self, other: Self) -> Self;
     /// A left shift; zero when `n` reaches the width.
     fn shl(self, n: u64) -> Self;
-    /// A right shift; zero when `n` reaches the width.
+    /// A right shift, which fills a signed number with its sign. When `n` reaches the width,
+    /// zero, or −1 for a negative number.
     fn shr(self, n: u64) -> Self;
-    /// `self - other`, or zero when `other` is larger.
+    /// `self - other`, or the nearest number of the type when that is not one: zero for an
+    /// unsigned type when `other` is larger.
     fn ssub(self, other: Self) -> Self;
 }
 
 macro_rules! int {
-    ($($t:ty),*) => {$(
+    ($($t:ty, $sign:expr);*) => {$(
         impl Int for $t {
             fn wadd(self, other: Self) -> Self {
                 self.wrapping_add(other)
@@ -60,16 +64,17 @@ macro_rules! int {
                 self.wrapping_mul(other)
             }
             fn div0(self, other: Self) -> Self {
-                self.checked_div(other).unwrap_or(0)
+                if other == 0 { 0 } else { self.wrapping_div(other) }
             }
             fn rem0(self, other: Self) -> Self {
-                self.checked_rem(other).unwrap_or(0)
+                if other == 0 { 0 } else { self.wrapping_rem(other) }
             }
             fn shl(self, n: u64) -> Self {
                 u32::try_from(n).ok().and_then(|n| self.checked_shl(n)).unwrap_or(0)
             }
             fn shr(self, n: u64) -> Self {
-                u32::try_from(n).ok().and_then(|n| self.checked_shr(n)).unwrap_or(0)
+                let sign: fn($t) -> $t = $sign;
+                u32::try_from(n).ok().and_then(|n| self.checked_shr(n)).unwrap_or_else(|| sign(self))
             }
             fn ssub(self, other: Self) -> Self {
                 self.saturating_sub(other)
@@ -78,7 +83,8 @@ macro_rules! int {
     )*};
 }
 
-int!(u8, u16, u32, u64);
+int!(u8, |_| 0; u16, |_| 0; u32, |_| 0; u64, |_| 0);
+int!(i8, |n| n >> 7; i16, |n| n >> 15; i32, |n| n >> 31; i64, |n| n >> 63);
 
 /// `⌊a × b / c⌋` without overflowing in between; zero when `c` is zero, the largest value when
 /// the result does not fit.
@@ -1172,6 +1178,27 @@ async fn recover<D: BusDecoder>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_integers_wrap_in_twos_complement() {
+        assert_eq!(127i8.wadd(1), -128);
+        assert_eq!((-128i8).wsub(1), 127);
+        assert_eq!((-128i8).wmul(-1), -128);
+        assert_eq!(((-7i16).div0(2), (-7i16).rem0(2)), (-3, -1));
+        assert_eq!((7i16.div0(-2), 7i16.rem0(-2)), (-3, 1));
+        assert_eq!((5i32.div0(0), (-5i32).rem0(0)), (0, 0));
+        assert_eq!((i64::MIN.div0(-1), i64::MIN.rem0(-1)), (i64::MIN, 0));
+        assert_eq!((-128i8).ssub(1), -128);
+        assert_eq!(127i8.ssub(-1), 127);
+    }
+
+    #[test]
+    fn a_shift_by_the_width_or_more_leaves_only_the_sign() {
+        assert_eq!((0x80u8.shr(8), 1u64.shr(u64::MAX)), (0, 0));
+        assert_eq!(((-128i8).shr(3), (-1i8).shr(8), 127i8.shr(8)), (-16, -1, 0));
+        assert_eq!((i64::MIN.shr(64), i64::MAX.shr(64)), (-1, 0));
+        assert_eq!(((-1i16).shl(15), (-1i16).shl(16)), (i16::MIN, 0));
+    }
 
     #[test]
     fn integers_wrap_and_divide_by_zero_to_zero() {

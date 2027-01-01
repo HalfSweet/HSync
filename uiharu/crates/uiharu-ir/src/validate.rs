@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::mir::IntWidth;
 use crate::model::{
     BinaryOp, Contract, Decoder, Expr, Field, Framing, Function, Input, Literal, Module, Op,
     Pattern, Stmt, Type, TypeDef, TypeKind, UnaryOp, UnionVariant, parse_hex_u64,
@@ -244,7 +245,7 @@ impl<'a> Checker<'a> {
         for (index, constant) in module.consts.iter().enumerate() {
             let path = format!("consts[{index}]");
             self.type_ref(&path, &constant.ty);
-            if matches!(&constant.ty, Type::Name(n) if matches!(n.as_str(), "u8" | "u16" | "u32" | "u64"))
+            if constant.ty.integer().is_some()
                 && let Literal::Text(hex) = &constant.value
                 && parse_hex_u64(hex).is_none()
             {
@@ -422,7 +423,7 @@ impl<'a> Checker<'a> {
             Type::Option { option } => option,
             other => other,
         };
-        if !["u8", "u16", "u32", "u64"].iter().any(|ty| number.is(ty)) {
+        if number.integer().is_none() {
             self.report(path, "a quantity is an integer's, optional or not");
         } else if field.channel || field.json.is_some() {
             self.report(path, "a channel or a hexadecimal field has no quantity");
@@ -438,6 +439,9 @@ impl<'a> Checker<'a> {
             Type::Name(name) => {
                 if !Type::is_primitive_name(name) && !self.types.contains_key(name.as_str()) {
                     self.report(path, format!("type {name} is not declared"));
+                }
+                if self.module.ir < 2 && ty.integer().is_some_and(IntWidth::signed) {
+                    self.report(path, format!("{name} requires IR version 2"));
                 }
             }
             Type::Option { option } => self.type_ref(path, option),
@@ -544,8 +548,11 @@ impl<'a> Checker<'a> {
             Type::Option { option } => value.is_null() || self.takes(option, value),
             Type::Name(name) => match name.as_str() {
                 "bool" => value.is_boolean(),
-                "u8" | "u16" | "u32" | "u64" => value.is_u64(),
                 "text" => value.is_string(),
+                other if let Some(width) = IntWidth::from_name(other) => value
+                    .as_number()
+                    .and_then(serde_json::Number::as_i128)
+                    .is_some_and(|number| width.fits(number)),
                 other => match self.types.get(other) {
                     Some(TypeKind::Enum { variants }) => value
                         .as_str()

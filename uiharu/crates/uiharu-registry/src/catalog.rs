@@ -11,6 +11,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use uiharu_core::{DynExposedRef, Node, Pipeline, SchemaId};
 use uiharu_interp::{DynEvent, Interpreter, LoadError, Program, snake};
+use uiharu_ir::mir::IntWidth;
 use uiharu_ir::{Category as IrCategory, Module, Type, TypeKind};
 
 use crate::dynamic::{DynReader, TypedReader};
@@ -358,23 +359,13 @@ fn manifest_of(module: &Module, program: &Program, defaults: &serde_json::Value)
                     },
                     Type::Name(name) => match name.as_str() {
                         "bool" => FieldKind::Bool,
-                        "u8" => FieldKind::Integer {
-                            min: Some(0),
-                            max: Some(i64::from(u8::MAX)),
-                        },
-                        "u16" => FieldKind::Integer {
-                            min: Some(0),
-                            max: Some(i64::from(u16::MAX)),
-                        },
-                        "u32" => FieldKind::Integer {
-                            min: Some(0),
-                            max: Some(i64::from(u32::MAX)),
-                        },
-                        "u64" => FieldKind::Integer {
-                            min: Some(0),
-                            max: None,
-                        },
                         "text" => FieldKind::Text,
+                        integer if let Some(width) = IntWidth::from_name(integer) => {
+                            FieldKind::Integer {
+                                min: i64::try_from(width.min()).ok(),
+                                max: i64::try_from(width.max()).ok(),
+                            }
+                        }
                         other => match enum_values(other) {
                             Some(values) => FieldKind::Enum { values },
                             None => types()

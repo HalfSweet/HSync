@@ -202,6 +202,7 @@ impl LayoutTable {
             MirTy::Bool => (1, false, LayoutKind::Bool),
             MirTy::Int(w) => (1, false, LayoutKind::Int(*w)),
             MirTy::IntLit => (1, false, LayoutKind::Int(IntWidth::W64)),
+            MirTy::NegLit => (1, false, LayoutKind::Int(IntWidth::I64)),
             MirTy::Mask => (1, false, LayoutKind::Mask),
             MirTy::Levels => (1, false, LayoutKind::Levels),
             MirTy::Text => (1, true, LayoutKind::Text),
@@ -456,9 +457,14 @@ fn mul_slots(a: u32, b: u32, ty: &MirTy) -> Result<u32, String> {
     Ok(prod)
 }
 
-/// `a op b` at `width`, with the DSL's integer arithmetic: `+`, `-` and `*` wrap at `width`,
-/// division and remainder by zero yield zero, and shifts by `width` or more yield zero.
+/// `a op b` at `width`, with the DSL's integer arithmetic (`uiharu_core::dsl::Int`): `+`, `-`
+/// and `*` wrap at `width`, division and remainder by zero yield zero, and shifts by `width`
+/// or more leave none of the bits. A signed value is held sign-extended, as [`IntWidth::wrap`]
+/// yields it; the right operand of a shift is unsigned.
 pub fn arith(op: MirArithOp, width: IntWidth, a: u64, b: u64) -> u64 {
+    if width.signed() && matches!(op, MirArithOp::Div | MirArithOp::Rem | MirArithOp::Shr) {
+        return signed_arith(op, width, a.cast_signed(), b);
+    }
     match op {
         MirArithOp::Add => width.wrap(a.wrapping_add(b)),
         MirArithOp::Sub => width.wrap(a.wrapping_sub(b)),
@@ -482,6 +488,32 @@ pub fn arith(op: MirArithOp, width: IntWidth, a: u64, b: u64) -> u64 {
                 a >> b
             }
         }
+    }
+}
+
+/// The operations of [`arith`] that read the sign: division truncates toward zero, the
+/// remainder takes the dividend's sign, and a right shift repeats it.
+fn signed_arith(op: MirArithOp, width: IntWidth, a: i64, b: u64) -> u64 {
+    let divisor = b.cast_signed();
+    let result = match op {
+        MirArithOp::Shr => a >> b.min(63),
+        _ if divisor == 0 => 0,
+        MirArithOp::Div => a.wrapping_div(divisor),
+        _ => a.wrapping_rem(divisor),
+    };
+    width.wrap(result.cast_unsigned())
+}
+
+/// `a - b` in `width`, or the nearest number of it when that is not one.
+pub fn saturating_sub(width: IntWidth, a: u64, b: u64) -> u64 {
+    if !width.signed() {
+        return a.saturating_sub(b);
+    }
+    let difference = width.number(a) - width.number(b);
+    // What is left in range is its low 64 bits.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    {
+        difference.clamp(width.min(), width.max()) as u64
     }
 }
 
@@ -1336,7 +1368,46 @@ mod tests {
         assert_eq!(arith(MirArithOp::Sub, IntWidth::W64, 0, 1), u64::MAX);
         assert!(IntWidth::W8.fits(255));
         assert!(!IntWidth::W8.fits(256));
-        assert!(IntWidth::W64.fits(u64::MAX));
+        assert!(IntWidth::W64.fits(i128::from(u64::MAX)));
+    }
+
+    #[test]
+    fn signed_integers_are_held_sign_extended() {
+        let slot = i64::cast_unsigned;
+        assert_eq!(IntWidth::I8.wrap(0x80), slot(-128));
+        assert_eq!(IntWidth::I16.wrap(slot(-1)), slot(-1));
+        assert_eq!(IntWidth::W16.wrap(slot(-1)), 0xFFFF);
+        let op = |op, width, a, b| arith(op, width, slot(a), slot(b)).cast_signed();
+        assert_eq!(op(MirArithOp::Add, IntWidth::I8, 127, 1), -128);
+        assert_eq!(op(MirArithOp::Div, IntWidth::I16, -7, 2), -3);
+        assert_eq!(op(MirArithOp::Rem, IntWidth::I16, -7, 2), -1);
+        assert_eq!(op(MirArithOp::Div, IntWidth::I16, -7, 0), 0);
+        assert_eq!(op(MirArithOp::Div, IntWidth::I8, -128, -1), -128);
+        assert_eq!(op(MirArithOp::Div, IntWidth::I64, i64::MIN, -1), i64::MIN);
+        assert_eq!(op(MirArithOp::Shr, IntWidth::I8, -128, 3), -16);
+        assert_eq!(op(MirArithOp::Shr, IntWidth::I8, -1, 200), -1);
+        assert_eq!(op(MirArithOp::Shl, IntWidth::I8, -1, 7), -128);
+        assert_eq!(op(MirArithOp::Shl, IntWidth::I8, -1, 8), 0);
+        let sub = |width, a, b| saturating_sub(width, slot(a), slot(b)).cast_signed();
+        assert_eq!(sub(IntWidth::I8, -100, 100), -128);
+        assert_eq!(sub(IntWidth::I64, i64::MAX, -1), i64::MAX);
+        assert_eq!(sub(IntWidth::W8, 1, 2), 0);
+    }
+
+    #[test]
+    fn a_type_holds_the_types_whose_numbers_are_all_its_own() {
+        let held = |name: &str| -> Vec<&str> {
+            let width = IntWidth::from_name(name).expect("an integer type");
+            let all = IntWidth::ALL.into_iter();
+            all.filter(|other| width.holds(*other))
+                .map(IntWidth::name)
+                .collect()
+        };
+        assert_eq!(held("u16"), ["u8", "u16"]);
+        assert_eq!(held("i8"), ["i8"]);
+        assert_eq!(held("i32"), ["u8", "u16", "i8", "i16", "i32"]);
+        assert_eq!(held("u64"), ["u8", "u16", "u32", "u64"]);
+        assert_eq!(held("i64"), ["u8", "u16", "u32", "i8", "i16", "i32", "i64"]);
     }
 
     #[test]

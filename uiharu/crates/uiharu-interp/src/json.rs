@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value as Json};
 use uiharu_core::PropValue;
 use uiharu_ir::FieldJson;
-use uiharu_ir::mir::{MirTy, TypeRef, TypeTable};
+use uiharu_ir::mir::{IntWidth, MirTy, TypeRef, TypeTable};
 
 use crate::layout::{FieldLayout, Heap, LayoutId, LayoutKind, LayoutTable};
 use crate::program::Program;
@@ -142,6 +142,7 @@ pub(crate) fn to_json(
             }
         }
         LayoutKind::Bool => Json::Bool(slots[0] != 0),
+        LayoutKind::Int(width) if width.signed() => Json::from(slots[0].cast_signed()),
         LayoutKind::Int(_) => Json::from(slots[0]),
         LayoutKind::Text => Json::String(heap.text(slots[0]).to_owned()),
         LayoutKind::Array {
@@ -304,7 +305,8 @@ pub(crate) fn from_json(
         }
         LayoutKind::Int(width) => {
             let n = json
-                .as_u64()
+                .as_number()
+                .and_then(serde_json::Number::as_i128)
                 .ok_or_else(|| invalid_type(json, width.name()))?;
             if !width.fits(n) {
                 return Err(format!(
@@ -312,7 +314,11 @@ pub(crate) fn from_json(
                     width.name()
                 ));
             }
-            dst[0] = n;
+            // A number that fits is its low 64 bits, sign-extended when it is negative.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                dst[0] = n as u64;
+            }
             Ok(())
         }
         LayoutKind::Text => {
@@ -626,6 +632,12 @@ pub(crate) fn config_from_json(
     Ok((slots, heap))
 }
 
+/// The number in `slot` as a property or a bound takes it: an `i64`, the largest when it is
+/// larger.
+fn saturated(width: IntWidth, slot: u64) -> i64 {
+    i64::try_from(width.number(slot)).unwrap_or(i64::MAX)
+}
+
 /// Converts a flat value of `layout_id` into a [`PropValue`].
 pub(crate) fn prop_value(
     types: &TypeTable,
@@ -637,7 +649,7 @@ pub(crate) fn prop_value(
     let info = layouts.get(layout_id);
     match &info.kind {
         LayoutKind::Bool => Ok(PropValue::Bool(slots[0] != 0)),
-        LayoutKind::Int(_) => Ok(PropValue::Int(i64::try_from(slots[0]).unwrap_or(i64::MAX))),
+        LayoutKind::Int(width) => Ok(PropValue::Int(saturated(*width, slots[0]))),
         LayoutKind::Text => Ok(PropValue::Text(heap.text(slots[0]).to_owned())),
         LayoutKind::Enum { enum_idx } => {
             let def = &types.enums[*enum_idx];
@@ -665,7 +677,7 @@ pub(crate) fn bound(
     slots: &[u64],
 ) -> Result<i64, String> {
     match &layouts.get(layout_id).kind {
-        LayoutKind::Int(_) => Ok(i64::try_from(slots[0]).unwrap_or(i64::MAX)),
+        LayoutKind::Int(width) => Ok(saturated(*width, slots[0])),
         _ => Err(format!(
             "{} is not an integer",
             layouts.get(layout_id).ty.describe()
@@ -685,8 +697,8 @@ pub(crate) fn format_plain(
         LayoutKind::Bool => {
             out.push_str(if slots[0] != 0 { "true" } else { "false" });
         }
-        LayoutKind::Int(_) => {
-            let _ = write!(out, "{}", slots[0]);
+        LayoutKind::Int(width) => {
+            let _ = write!(out, "{}", width.number(slots[0]));
         }
         LayoutKind::Text => {
             out.push_str(heap.text(slots[0]));

@@ -584,6 +584,103 @@ fn modules_the_backend_would_not_emit_are_refused() {
     assert!(matches!(load(module), Err(LoadError::Invalid(_))));
 }
 
+#[test]
+fn integers_convert_on_their_own_only_where_no_value_is_lost() {
+    let refusal = |ty: &str, value: Json| {
+        let mut module = lab();
+        module["ir"] = json!(2);
+        module["decoder"]["methods"][3]["body"] = json!([
+            let_as("low", json!("u8"), lit(200)),
+            let_as("raw", json!("u16"), lit(40_000)),
+            let_as("long", json!("u64"), lit(1)),
+            let_as("tiny", json!("i8"), json!({ "expr": "lit", "value": -5 })),
+            let_as("short", json!("i16"), lit(7)),
+            let_as("x", json!(ty), value),
+            loop_(None, vec![stmt(awaited(json!({ "op": "sample" })))])
+        ]);
+        load(module).err().map(|error| {
+            let error = error.to_string();
+            let message = error.strip_prefix("decoder.methods[3].body[5]: ");
+            message.unwrap_or(&error).to_owned()
+        })
+    };
+    let low = || local("low");
+    let raw = || local("raw");
+    let long = || local("long");
+    let tiny = || local("tiny");
+    let short = || local("short");
+    let minus = |n: i64| json!({ "expr": "lit", "value": -n });
+
+    for (ty, value) in [
+        ("i16", low()),
+        ("i32", raw()),
+        ("i64", tiny()),
+        // Arithmetic is done in the smallest type that holds both operands…
+        ("i16", bin("add", low(), tiny())),
+        ("i32", bin("mul", raw(), short())),
+        ("i16", bin("add", low(), minus(1))),
+        ("i64", bin("sub", minus(3), lit(4))),
+        ("bool", bin("lt", raw(), short())),
+        ("bool", bin("eq", low(), minus(1))),
+        ("i16", intrinsic("max", vec![low(), minus(3)])),
+        // … or in the context's, when that holds them.
+        ("i32", bin("sub", low(), lit(300))),
+        ("i16", un("neg", low())),
+        ("i8", cast(raw(), "i8")),
+        ("u16", cast(tiny(), "u16")),
+        ("i8", bin("shr", tiny(), low())),
+    ] {
+        assert_eq!(refusal(ty, value.clone()), None, "{ty} = {value}");
+    }
+
+    for (ty, value, message) in [
+        ("i8", low(), "a u8 does not fit an i8"),
+        ("i16", raw(), "a u16 does not fit an i16"),
+        ("u64", tiny(), "an i8 does not fit a u64"),
+        ("i8", short(), "an i16 does not fit an i8"),
+        ("i8", bin("add", low(), tiny()), "an i16 does not fit an i8"),
+        ("u8", minus(1), "-1 does not fit a u8"),
+        ("i8", lit(128), "128 does not fit an i8"),
+        ("i8", minus(129), "-129 does not fit an i8"),
+        (
+            "i64",
+            bin("add", long(), short()),
+            "arithmetic on a u64 and an i16; cast one of them",
+        ),
+        (
+            "u64",
+            bin("add", long(), minus(1)),
+            "arithmetic on a u64 and a negative literal; cast one of them",
+        ),
+        (
+            "bool",
+            bin("eq", long(), tiny()),
+            "a u64 is compared with an i8; cast one of them",
+        ),
+        (
+            "u8",
+            un("neg", low()),
+            "the negative of a u8; cast it to a signed type",
+        ),
+        ("i8", bin("shl", tiny(), tiny()), "an i8 does not fit a u64"),
+    ] {
+        assert_eq!(
+            refusal(ty, value.clone()).as_deref(),
+            Some(message),
+            "{ty} = {value}"
+        );
+    }
+}
+
+#[test]
+fn a_module_of_ir_version_1_has_no_signed_integers() {
+    let mut module = lab();
+    module["decoder"]["state"][0]["type"] = json!("i16");
+    module["ir"] = json!(1);
+    let error = load(module).expect_err("refused").to_string();
+    assert!(error.contains("i16 requires IR version 2"), "{error}");
+}
+
 /// A stream decoder over `pwm.events`: counts the cycles and keeps the longest.
 fn tally() -> Json {
     let pwm_event = json!({ "name": "PwmEvent", "type": "union", "variants": [
