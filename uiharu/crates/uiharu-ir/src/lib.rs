@@ -27,11 +27,16 @@ mod validate;
 pub use model::{
     Arm, BinaryOp, Category, Config, Const, Contract, Decoder, EnumVariant, EventRole, Expr,
     ExternalEnumVariant, Field, FieldJson, Framing, Function, Import, Input, Literal, Locale,
-    Module, NumericEnumVariant, Op, Output, Param, Partial, Pattern, PropSpec, Recovery,
-    RequireKind, RequireSpec, Role, SchemaRef, StateField, Stmt, Type, TypeDef, TypeKind, UnaryOp,
-    UnionVariant, parse_hex_u64,
+    Module, NamedUnit, NumericEnumVariant, Op, Output, Param, Partial, Pattern, PropSpec, Quantity,
+    Recovery, RequireKind, RequireSpec, Role, SchemaRef, StateField, Stmt, Type, TypeDef, TypeKind,
+    UnaryOp, UnionVariant, Unit, parse_hex_u64,
 };
 pub use validate::{Diagnostic, validate};
 
-/// The version of the IR this crate reads and writes; a module says which one it is in.
-pub const IR_VERSION: u32 = 1;
+/// The version of the IR the compiler writes; a module says which one it is in. Version 2 adds
+/// the quantities of fields ([`Quantity`]).
+pub const IR_VERSION: u32 = 2;
+
+/// The oldest version still read: modules travel in saved captures, and outlive the
+/// application that compiled them.
+pub const OLDEST_IR_VERSION: u32 = 1;

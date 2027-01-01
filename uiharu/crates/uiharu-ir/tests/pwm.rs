@@ -107,8 +107,8 @@ fn the_copy_names_what_the_decoder_declares() {
 #[test]
 fn another_ir_version_is_refused() {
     let mut module = pwm();
-    module.ir = 2;
-    assert_reports(&module, "IR version 2 is not 1");
+    module.ir = 3;
+    assert_reports(&module, "IR version 3 is not within 1 to 2");
 }
 
 #[test]
