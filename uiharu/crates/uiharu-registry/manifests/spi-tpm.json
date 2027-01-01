@@ -24,27 +24,39 @@
     {
       "kind": "register",
       "role": "command",
-      "fields": ["tx", "address", "locality", "name"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "address", "locality", "name"]
     },
     {
       "kind": "begin",
       "role": "command",
-      "fields": ["tx", "read", "address", "length"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "read",
+        "address",
+        { "name": "length", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "wait",
       "role": "handshake",
-      "fields": ["tx", "bytes"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "bytes", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["tx", "offset", "value"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "value"
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
@@ -54,30 +66,30 @@
       "fields": {
         "tpm_version": "TPM version"
       },
+      "events": {
+        "begin": "Begin",
+        "wait": "Wait",
+        "data": "Data",
+        "end": "End",
+        "register": "Interface register"
+      },
+      "eventFields": {
+        "tx": "Transaction",
+        "read": "Read",
+        "address": "Address",
+        "length": "Length",
+        "bytes": "Bytes",
+        "offset": "Offset",
+        "value": "Value",
+        "reason": "Reason",
+        "locality": "Locality",
+        "name": "Register name"
+      },
       "values": {
         "tpm_version": {
           "tpm12": "TPM 1.2",
           "tpm20": "TPM 2.0"
         }
-      },
-      "events": {
-        "begin": "Begin",
-        "data": "Data",
-        "end": "End",
-        "register": "Interface register",
-        "wait": "Wait"
-      },
-      "eventFields": {
-        "address": "Address",
-        "bytes": "Bytes",
-        "length": "Length",
-        "locality": "Locality",
-        "name": "Register name",
-        "offset": "Offset",
-        "read": "Read",
-        "reason": "Reason",
-        "tx": "Transaction",
-        "value": "Value"
       }
     },
     "zh-CN": {
@@ -86,30 +98,30 @@
       "fields": {
         "tpm_version": "TPM版本"
       },
+      "events": {
+        "begin": "开始",
+        "wait": "等待",
+        "data": "数据通道",
+        "end": "结束",
+        "register": "接口寄存器"
+      },
+      "eventFields": {
+        "tx": "事务号",
+        "read": "读取",
+        "address": "地址",
+        "length": "长度",
+        "bytes": "字节数",
+        "offset": "偏移",
+        "value": "数值",
+        "reason": "结束原因",
+        "locality": "本地区域",
+        "name": "寄存器名称"
+      },
       "values": {
         "tpm_version": {
           "tpm12": "TPM 1.2",
           "tpm20": "TPM 2.0"
         }
-      },
-      "events": {
-        "begin": "开始",
-        "data": "数据通道",
-        "end": "结束",
-        "register": "接口寄存器",
-        "wait": "等待"
-      },
-      "eventFields": {
-        "address": "地址",
-        "bytes": "字节数",
-        "length": "长度",
-        "locality": "本地区域",
-        "name": "寄存器名称",
-        "offset": "偏移",
-        "read": "读取",
-        "reason": "结束原因",
-        "tx": "事务号",
-        "value": "数值"
       }
     }
   }

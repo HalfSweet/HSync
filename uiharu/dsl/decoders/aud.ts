@@ -2,7 +2,7 @@
 /** Renesas AUD branch-address trace profile. Wire facts from Renesas AUD trace
  * documentation and the attributed libsigrokdecode AUD reference (fenugrec, 2016;
  * DreamSourceLab, 2019). Original bounded nibble parser, no translated GPL body. */
-import type { Channel, Range, Tick, Provenance, Levels, bool, u8, u32, u64 } from 'uiharu'
+import type { Channel, Measure, Range, Tick, Provenance, Levels, bool, u8, u32, u64 } from 'uiharu'
 import {
   LogicDecoder,
   defineLogicDecoder,
@@ -26,9 +26,14 @@ export interface Config {
 export type End = 'complete' | 'incomplete' | 'overlong' | 'aborted'
 export type Event =
   | { kind: 'command'; code: u8; supported: bool }
-  | { kind: 'nibble'; trace: u64; index: u8; value: u8 }
-  | { kind: 'address'; trace: u64; value: u32 | undefined; bits: u8 }
-  | { kind: 'end'; trace: u64; reason: End }
+  | { kind: 'nibble'; trace: Measure<u64, 'id'>; index: Measure<u8, 'count'>; value: u8 }
+  | {
+      kind: 'address'
+      trace: Measure<u64, 'id'>
+      value: u32 | undefined
+      bits: Measure<u8, 'count'>
+    }
+  | { kind: 'end'; trace: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('aud.events', 1).roles({
   command: 'command',
   nibble: 'data',

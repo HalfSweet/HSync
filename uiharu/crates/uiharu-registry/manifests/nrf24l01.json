@@ -18,22 +18,35 @@
     {
       "kind": "command",
       "role": "command",
-      "fields": ["op", "tx", "command", "register", "registerName", "pipe", "status"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "command",
+        "register",
+        "registerName",
+        "pipe",
+        "status"
+      ]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["op", "direction", "offset", "bytes"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "direction",
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "bytes"
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["op", "reason"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "reason"]
     },
     {
       "kind": "unknown",
       "role": "error",
-      "fields": ["tx", "command", "status"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "command", "status"]
     }
   ]
 }

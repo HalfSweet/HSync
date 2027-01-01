@@ -28,12 +28,22 @@
     {
       "kind": "pixel",
       "role": "data",
-      "fields": ["tx", "index", "red", "green", "blue"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "index", "quantity": { "unit": "count" } },
+        "red",
+        "green",
+        "blue"
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "pixels", "reason"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "pixels", "quantity": { "unit": "count" } },
+        "reason"
+      ]
     }
   ],
   "locales": {
@@ -41,62 +51,62 @@
       "name": "RGB-LED-SPI",
       "summary": "Clocked RGB byte triplets with explicit channel order",
       "fields": {
-        "framed": "Restart triplets on chip select",
-        "order": "Order"
+        "order": "Order",
+        "framed": "Restart triplets on chip select"
+      },
+      "events": {
+        "pixel": "Pixel",
+        "end": "End"
+      },
+      "eventFields": {
+        "tx": "Transaction",
+        "index": "Index",
+        "red": "Red",
+        "green": "Green",
+        "blue": "Blue",
+        "pixels": "Pixels",
+        "reason": "Reason"
       },
       "values": {
         "order": {
-          "bgr": "BGR",
-          "brg": "BRG",
-          "gbr": "GBR",
-          "grb": "GRB",
+          "rgb": "RGB",
           "rbg": "RBG",
-          "rgb": "RGB"
+          "grb": "GRB",
+          "gbr": "GBR",
+          "brg": "BRG",
+          "bgr": "BGR"
         }
-      },
-      "events": {
-        "end": "End",
-        "pixel": "Pixel"
-      },
-      "eventFields": {
-        "blue": "Blue",
-        "green": "Green",
-        "index": "Index",
-        "pixels": "Pixels",
-        "reason": "Reason",
-        "red": "Red",
-        "tx": "Transaction"
       }
     },
     "zh-CN": {
       "name": "RGB-LED-SPI",
       "summary": "按指定颜色顺序解析时钟驱动RGB字节组",
       "fields": {
-        "framed": "片选重新对齐像素",
-        "order": "颜色顺序"
+        "order": "颜色顺序",
+        "framed": "片选重新对齐像素"
+      },
+      "events": {
+        "pixel": "像素",
+        "end": "结束"
+      },
+      "eventFields": {
+        "tx": "事务号",
+        "index": "序号",
+        "red": "红色",
+        "green": "绿色",
+        "blue": "蓝色",
+        "pixels": "像素数",
+        "reason": "结束原因"
       },
       "values": {
         "order": {
-          "bgr": "BGR",
-          "brg": "BRG",
-          "gbr": "GBR",
-          "grb": "GRB",
+          "rgb": "RGB",
           "rbg": "RBG",
-          "rgb": "RGB"
+          "grb": "GRB",
+          "gbr": "GBR",
+          "brg": "BRG",
+          "bgr": "BGR"
         }
-      },
-      "events": {
-        "end": "结束",
-        "pixel": "像素"
-      },
-      "eventFields": {
-        "blue": "蓝色",
-        "green": "绿色",
-        "index": "序号",
-        "pixels": "像素数",
-        "reason": "结束原因",
-        "red": "红色",
-        "tx": "事务号"
       }
     }
   }

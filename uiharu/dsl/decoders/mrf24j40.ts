@@ -4,7 +4,7 @@
  * Public manufacturer specification: https://ww1.microchip.com/downloads/en/devicedoc/ds-39776b.pdf .
  * Each transfer is bounded state and streaming data. Partial CS frames are skipped;
  * missing required data closes incomplete/aborted rather than inventing bytes. */
-import type { bool, Provenance, Range, Tick, Transaction, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Range, Tick, Transaction, u8, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, at } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type Operation =
@@ -39,15 +39,35 @@ export type Field =
   | 'security-interrupt'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'unsupported'
 export type Event =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'command'; tx: u64; opcode: u8; address: u16; read: bool; status: u8 | undefined }
-  | { kind: 'data'; tx: u64; offset: u32; address: u16; value: u8; read: bool }
-  | { kind: 'operation'; tx: u64; operation: Operation }
-  | { kind: 'field'; tx: u64; address: u16; field: Field; value: u32 }
-  | { kind: 'frame-begin'; frame: u64; receive: bool; length: u8 }
-  | { kind: 'frame-byte'; frame: u64; receive: bool; offset: u8; value: u8 }
-  | { kind: 'frame-end'; frame: u64; receive: bool; reason: End }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | {
+      kind: 'command'
+      tx: Measure<u64, 'id'>
+      opcode: u8
+      address: u16
+      read: bool
+      status: u8 | undefined
+    }
+  | {
+      kind: 'data'
+      tx: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
+      address: u16
+      value: u8
+      read: bool
+    }
+  | { kind: 'operation'; tx: Measure<u64, 'id'>; operation: Operation }
+  | { kind: 'field'; tx: Measure<u64, 'id'>; address: u16; field: Field; value: u32 }
+  | { kind: 'frame-begin'; frame: Measure<u64, 'id'>; receive: bool; length: Measure<u8, 'count'> }
+  | {
+      kind: 'frame-byte'
+      frame: Measure<u64, 'id'>
+      receive: bool
+      offset: Measure<u8, 'count'>
+      value: u8
+    }
+  | { kind: 'frame-end'; frame: Measure<u64, 'id'>; receive: bool; reason: End }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('mrf24j40.events', 1).roles({
   begin: 'framing',
   command: 'command',

@@ -18,114 +18,154 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "register",
       "role": "data",
-      "fields": ["tx", "slot", "address", "value"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "slot", "quantity": { "unit": "count" } },
+        "address",
+        "value"
+      ]
     },
     {
       "kind": "digit",
       "role": "data",
-      "fields": ["tx", "slot", "digit", "segments", "decimalPoint"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "slot", "quantity": { "unit": "count" } },
+        { "name": "digit", "quantity": { "unit": "count" } },
+        "segments",
+        "decimalPoint"
+      ]
     },
     {
       "kind": "decode-mode",
       "role": "control",
-      "fields": ["tx", "slot", "mask"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "slot", "quantity": { "unit": "count" } },
+        "mask"
+      ]
     },
     {
       "kind": "intensity",
       "role": "control",
-      "fields": ["tx", "slot", "level"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "slot", "quantity": { "unit": "count" } },
+        { "name": "level", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "scan-limit",
       "role": "control",
-      "fields": ["tx", "slot", "lastDigit"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "slot", "quantity": { "unit": "count" } },
+        { "name": "lastDigit", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "shutdown",
       "role": "control",
-      "fields": ["tx", "slot", "enabled"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "slot", "quantity": { "unit": "count" } },
+        "enabled"
+      ]
     },
     {
       "kind": "display-test",
       "role": "control",
-      "fields": ["tx", "slot", "enabled"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "slot", "quantity": { "unit": "count" } },
+        "enabled"
+      ]
     },
     {
       "kind": "warning",
       "role": "control",
-      "fields": ["tx", "slot", "address", "value"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "slot", "quantity": { "unit": "count" } },
+        "address",
+        "value"
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
     "en-US": {
       "name": "MAX72XX",
       "summary": "MAX7219/MAX7221 daisy-chain words and display register fields",
+      "fields": {},
       "events": {
         "begin": "Begin",
-        "decode-mode": "Decode mode",
-        "digit": "Digit",
-        "display-test": "Display test",
-        "end": "End",
-        "intensity": "Intensity",
         "register": "Register",
+        "digit": "Digit",
+        "decode-mode": "Decode mode",
+        "intensity": "Intensity",
         "scan-limit": "Scan limit",
         "shutdown": "Shutdown",
-        "warning": "Warning"
+        "display-test": "Display test",
+        "warning": "Warning",
+        "end": "End"
       },
       "eventFields": {
-        "address": "Address",
-        "decimalPoint": "Decimal Point",
-        "digit": "Digit",
-        "enabled": "Enabled",
-        "lastDigit": "Last Digit",
-        "level": "Level",
-        "mask": "Mask",
-        "reason": "Reason",
-        "segments": "Segments",
-        "slot": "Slot",
         "tx": "Transaction",
-        "value": "Value"
-      }
+        "slot": "Slot",
+        "address": "Address",
+        "value": "Value",
+        "digit": "Digit",
+        "segments": "Segments",
+        "decimalPoint": "Decimal Point",
+        "mask": "Mask",
+        "level": "Level",
+        "lastDigit": "Last Digit",
+        "enabled": "Enabled",
+        "reason": "Reason"
+      },
+      "values": {}
     },
     "zh-CN": {
       "name": "MAX72XX",
       "summary": "解析MAX7219/MAX7221级联字及显示寄存器字段",
+      "fields": {},
       "events": {
         "begin": "开始",
-        "decode-mode": "译码模式",
-        "digit": "数位",
-        "display-test": "显示测试",
-        "end": "结束",
-        "intensity": "亮度",
         "register": "寄存器",
+        "digit": "数位",
+        "decode-mode": "译码模式",
+        "intensity": "亮度",
         "scan-limit": "扫描位数",
         "shutdown": "关断",
-        "warning": "警告"
+        "display-test": "显示测试",
+        "warning": "警告",
+        "end": "结束"
       },
       "eventFields": {
-        "address": "地址",
-        "decimalPoint": "小数点",
-        "digit": "数位",
-        "enabled": "启用",
-        "lastDigit": "末尾数位",
-        "level": "等级",
-        "mask": "掩码",
-        "reason": "结束原因",
-        "segments": "段码",
-        "slot": "链中序号",
         "tx": "事务号",
-        "value": "数值"
-      }
+        "slot": "链中序号",
+        "address": "地址",
+        "value": "数值",
+        "digit": "数位",
+        "segments": "段码",
+        "decimalPoint": "小数点",
+        "mask": "掩码",
+        "level": "等级",
+        "lastDigit": "末尾数位",
+        "enabled": "启用",
+        "reason": "结束原因"
+      },
+      "values": {}
     }
   }
 }

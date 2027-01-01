@@ -6,7 +6,7 @@
  * https://midi.org/general-midi
  * https://midi.org/SysExIDtable
  */
-import type { Range, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, Range, bool, u8, u16, u32, u64 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema } from 'uiharu'
 import { midiEvents, type MidiEvent } from '../contracts/midi'
 export interface Config {
@@ -148,11 +148,11 @@ export type Action = 'on' | 'off' | 'pressure'
 export type Event =
   | {
       kind: 'note'
-      message: u64
-      channel: u8
-      note: u8
+      message: Measure<u64, 'id'>
+      channel: Measure<u8, 'count'>
+      note: Measure<u8, 'count'>
       pitchClass: PitchClass
-      octave: u8
+      octave: Measure<u8, 'count'>
       belowZero: bool
       action: Action
       value: u8 | undefined
@@ -160,19 +160,31 @@ export type Event =
     }
   | {
       kind: 'controller'
-      message: u64
-      channel: u8
-      number: u8
+      message: Measure<u64, 'id'>
+      channel: Measure<u8, 'count'>
+      number: Measure<u8, 'count'>
       controller: Controller | undefined
       lsb: bool
       value: u8 | undefined
     }
-  | { kind: 'pitch-bend'; message: u64; channel: u8; value: u16; magnitude: u16; negative: bool }
-  | { kind: 'song-position'; message: u64; midiBeats: u16; midiClocks: u32 }
-  | { kind: 'quarter-frame'; message: u64; piece: u8; value: u8 }
+  | {
+      kind: 'pitch-bend'
+      message: Measure<u64, 'id'>
+      channel: Measure<u8, 'count'>
+      value: u16
+      magnitude: Measure<u16, 'count'>
+      negative: bool
+    }
+  | {
+      kind: 'song-position'
+      message: Measure<u64, 'id'>
+      midiBeats: Measure<u16, 'count'>
+      midiClocks: Measure<u32, 'count'>
+    }
+  | { kind: 'quarter-frame'; message: Measure<u64, 'id'>; piece: Measure<u8, 'count'>; value: u8 }
   | {
       kind: 'manufacturer'
-      message: u64
+      message: Measure<u64, 'id'>
       identifier: u32
       extended: bool
       manufacturer: Manufacturer | undefined

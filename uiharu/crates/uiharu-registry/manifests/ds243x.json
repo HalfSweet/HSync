@@ -25,11 +25,7 @@
       "kind": "rom",
       "role": "address",
       "fields": ["id", "crcOk", "model"],
-      "errorWhen": [
-        {
-          "crcOk": false
-        }
-      ]
+      "errorWhen": [{ "crcOk": false }]
     },
     {
       "kind": "command",
@@ -44,17 +40,13 @@
     {
       "kind": "data",
       "role": "data",
-      "fields": ["field", "index", "value"]
+      "fields": ["field", { "name": "index", "quantity": { "unit": "count" } }, "value"]
     },
     {
       "kind": "crc16",
       "role": "check",
       "fields": ["value", "ok"],
-      "errorWhen": [
-        {
-          "ok": false
-        }
-      ]
+      "errorWhen": [{ "ok": false }]
     },
     {
       "kind": "status",
@@ -81,27 +73,27 @@
         }
       },
       "events": {
-        "address": "Address",
-        "command": "Command",
-        "crc16": "Crc16",
-        "data": "Data",
-        "error": "Error",
         "rom": "Rom",
-        "status": "Status"
+        "command": "Command",
+        "address": "Address",
+        "data": "Data",
+        "crc16": "Crc16",
+        "status": "Status",
+        "error": "Error"
       },
       "eventFields": {
-        "address": "Address",
+        "id": "Id",
+        "crcOk": "Crcok",
+        "model": "Model",
         "code": "Code",
         "command": "Command",
-        "crcOk": "Crcok",
+        "address": "Address",
         "field": "Field",
-        "id": "Id",
         "index": "Index",
-        "model": "Model",
+        "value": "Value",
         "ok": "Ok",
-        "reason": "Reason",
         "success": "Success",
-        "value": "Value"
+        "reason": "Reason"
       }
     },
     "zh-CN": {
@@ -117,27 +109,27 @@
         }
       },
       "events": {
-        "address": "目标地址",
-        "command": "功能命令",
-        "crc16": "CRC16校验",
-        "data": "数据",
-        "error": "协议错误",
         "rom": "ROM编码",
-        "status": "完成状态"
+        "command": "功能命令",
+        "address": "目标地址",
+        "data": "数据",
+        "crc16": "CRC16校验",
+        "status": "完成状态",
+        "error": "协议错误"
       },
       "eventFields": {
-        "address": "目标地址",
+        "id": "ROM编码",
+        "crcOk": "CRC有效",
+        "model": "设备型号",
         "code": "命令码",
         "command": "功能命令",
-        "crcOk": "CRC有效",
+        "address": "目标地址",
         "field": "数据字段",
-        "id": "ROM编码",
         "index": "字节索引",
-        "model": "设备型号",
+        "value": "数值",
         "ok": "校验有效",
-        "reason": "错误原因",
         "success": "执行成功",
-        "value": "数值"
+        "reason": "错误原因"
       }
     }
   }

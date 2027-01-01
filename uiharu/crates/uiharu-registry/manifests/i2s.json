@@ -52,7 +52,13 @@
     {
       "kind": "sample",
       "role": "data",
-      "fields": ["frame", "channel", "value", "bits", "complete"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        "channel",
+        "value",
+        { "name": "bits", "quantity": { "unit": "count" } },
+        "complete"
+      ]
     }
   ]
 }

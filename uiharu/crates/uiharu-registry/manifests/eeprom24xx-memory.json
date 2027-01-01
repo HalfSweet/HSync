@@ -80,32 +80,41 @@
     {
       "kind": "begin",
       "role": "command",
-      "fields": ["op", "tx", "read", "ack", "device"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "read",
+        "ack",
+        "device"
+      ]
     },
     {
       "kind": "address",
       "role": "address",
-      "fields": ["op", "value", "ack"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "value", "ack"]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["op", "address", "value", "read", "ack", "valid"],
-      "errorWhen": [
-        {
-          "valid": false
-        }
-      ]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "address",
+        "value",
+        "read",
+        "ack",
+        "valid"
+      ],
+      "errorWhen": [{ "valid": false }]
     },
     {
       "kind": "bank",
       "role": "control",
-      "fields": ["op", "bank", "readback", "valid"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "bank", "readback", "valid"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["op", "reason", "writeRequested"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "reason", "writeRequested"]
     }
   ],
   "locales": {
@@ -113,14 +122,14 @@
       "name": "24xx EEPROM memory",
       "summary": "Chip geometry, memory addresses, page wrapping and 34AA04 bank selection",
       "fields": {
+        "chip": "Chip profile",
         "address": "I²C base address",
+        "capacity": "Generic capacity (bytes)",
+        "page_bytes": "Generic page bytes",
         "address_bytes": "Generic address bytes",
         "block_bits": "Generic control block bits",
-        "capacity": "Generic capacity (bytes)",
-        "chip": "Chip profile",
-        "initial_bank": "Initial 34AA04 bank (optional)",
         "initial_counter": "Initial counter (optional)",
-        "page_bytes": "Generic page bytes"
+        "initial_bank": "Initial 34AA04 bank (optional)"
       },
       "values": {
         "chip": {
@@ -128,24 +137,24 @@
         }
       },
       "events": {
-        "address": "Memory address",
-        "bank": "Bank selection",
         "begin": "Begin",
+        "address": "Memory address",
         "data": "Data byte",
+        "bank": "Bank selection",
         "end": "End"
       },
       "eventFields": {
-        "ack": "Acknowledged",
-        "address": "Memory address",
-        "bank": "Bank",
-        "device": "Device",
         "op": "Operation",
+        "tx": "I²C transaction",
         "read": "Read",
+        "ack": "Acknowledged",
+        "device": "Device",
+        "value": "Value",
+        "address": "Memory address",
+        "valid": "Valid",
+        "bank": "Bank",
         "readback": "Readback",
         "reason": "End reason",
-        "tx": "I²C transaction",
-        "valid": "Valid",
-        "value": "Value",
         "writeRequested": "Write ended with STOP"
       }
     },
@@ -153,14 +162,14 @@
       "name": "24xx EEPROM存储器",
       "summary": "型号几何参数、存储地址、页内回绕及34AA04存储区选择",
       "fields": {
+        "chip": "型号",
         "address": "I²C基地址",
+        "capacity": "通用容量（字节）",
+        "page_bytes": "通用页字节数",
         "address_bytes": "通用地址字节数",
         "block_bits": "通用控制块位数",
-        "capacity": "通用容量（字节）",
-        "chip": "型号",
-        "initial_bank": "初始34AA04存储区（可选）",
         "initial_counter": "初始地址计数器（可选）",
-        "page_bytes": "通用页字节数"
+        "initial_bank": "初始34AA04存储区（可选）"
       },
       "values": {
         "chip": {
@@ -168,24 +177,24 @@
         }
       },
       "events": {
-        "address": "存储地址",
-        "bank": "存储区选择",
         "begin": "开始",
+        "address": "存储地址",
         "data": "数据字节",
+        "bank": "存储区选择",
         "end": "结束"
       },
       "eventFields": {
-        "ack": "应答",
-        "address": "存储地址",
-        "bank": "存储区",
-        "device": "设备",
         "op": "操作号",
+        "tx": "I²C事务",
         "read": "读取",
+        "ack": "应答",
+        "device": "设备",
+        "value": "数值",
+        "address": "存储地址",
+        "valid": "有效",
+        "bank": "存储区",
         "readback": "读回",
         "reason": "结束原因",
-        "tx": "I²C事务",
-        "valid": "有效",
-        "value": "数值",
         "writeRequested": "写入以STOP结束"
       }
     }

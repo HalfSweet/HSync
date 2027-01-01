@@ -37,32 +37,45 @@
     {
       "kind": "reset",
       "role": "control",
-      "fields": ["ticks"]
+      "fields": [{ "name": "ticks", "quantity": { "unit": "tick" } }]
     },
     {
       "kind": "instruction",
       "role": "command",
-      "fields": ["op", "command"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "command"]
     },
     {
       "kind": "length",
       "role": "control",
-      "fields": ["op", "bytes"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "bytes", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "wait",
       "role": "handshake",
-      "fields": ["op", "cycles", "ready"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "cycles", "quantity": { "unit": "count" } },
+        "ready"
+      ]
     },
     {
       "kind": "byte",
       "role": "data",
-      "fields": ["op", "index", "value", "address", "read"]
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "index", "quantity": { "unit": "count" } },
+        "value",
+        "address",
+        "read"
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["op", "reason"]
+      "fields": [{ "name": "op", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
@@ -76,25 +89,25 @@
         "start_aligned": "Start at a known START boundary"
       },
       "events": {
-        "byte": "Byte",
-        "end": "End",
+        "reset": "Reset",
         "instruction": "Instruction",
         "length": "Data length",
-        "reset": "Reset",
-        "wait": "WAIT"
+        "wait": "WAIT",
+        "byte": "Byte",
+        "end": "End"
       },
       "eventFields": {
-        "address": "Address register",
-        "bytes": "Byte count",
-        "command": "Instruction",
-        "cycles": "WAIT cycles",
-        "index": "Byte index",
-        "op": "Operation",
-        "read": "Read",
-        "ready": "Ready",
-        "reason": "End reason",
         "ticks": "Reset low ticks",
-        "value": "Value"
+        "op": "Operation",
+        "command": "Instruction",
+        "bytes": "Byte count",
+        "cycles": "WAIT cycles",
+        "ready": "Ready",
+        "index": "Byte index",
+        "value": "Value",
+        "address": "Address register",
+        "read": "Read",
+        "reason": "End reason"
       }
     },
     "zh-CN": {
@@ -107,25 +120,25 @@
         "start_aligned": "从已知START边界开始"
       },
       "events": {
-        "byte": "字节",
-        "end": "结束",
+        "reset": "复位",
         "instruction": "指令",
         "length": "数据长度",
-        "reset": "复位",
-        "wait": "等待"
+        "wait": "等待",
+        "byte": "字节",
+        "end": "结束"
       },
       "eventFields": {
-        "address": "地址寄存器",
-        "bytes": "字节数",
-        "command": "指令",
-        "cycles": "等待周期",
-        "index": "字节索引",
-        "op": "操作号",
-        "read": "读取",
-        "ready": "就绪",
-        "reason": "结束原因",
         "ticks": "复位低电平采样数",
-        "value": "数值"
+        "op": "操作号",
+        "command": "指令",
+        "bytes": "字节数",
+        "cycles": "等待周期",
+        "ready": "就绪",
+        "index": "字节索引",
+        "value": "数值",
+        "address": "地址寄存器",
+        "read": "读取",
+        "reason": "结束原因"
       }
     }
   }

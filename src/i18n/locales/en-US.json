@@ -431,7 +431,7 @@
       "field": {
         "data": "Data line",
         "model": "Model",
-        "tolerance": "Tolerance (%)"
+        "tolerance": "Tolerance"
       },
       "value": {
         "model": {
@@ -502,9 +502,9 @@
       "field": {
         "rx": "Receive line (RX)",
         "dominant_low": "Dominant low",
-        "bitrate": "Bit rate (bit/s)",
-        "fd_bitrate": "FD data bit rate (bit/s)",
-        "sample_point": "Sample point (%)",
+        "bitrate": "Bit rate",
+        "fd_bitrate": "FD data bit rate",
+        "sample_point": "Sample point",
         "fd": "Recognise FD frames"
       },
       "value": {},
@@ -551,7 +551,7 @@
       },
       "eventField": {
         "packet": "Packet",
-        "breakTicks": "Break length (ticks)",
+        "breakTicks": "Break length",
         "code": "Start code",
         "offset": "Offset",
         "values": "Values",
@@ -715,7 +715,7 @@
       "field": {
         "channel": "Receiver output",
         "polarity": "Polarity",
-        "tolerance": "Tolerance (%)"
+        "tolerance": "Tolerance"
       },
       "value": {
         "polarity": {
@@ -744,7 +744,7 @@
       "field": {
         "channel": "Receiver output",
         "polarity": "Polarity",
-        "tolerance": "Tolerance (%)"
+        "tolerance": "Tolerance"
       },
       "value": {
         "polarity": {
@@ -772,7 +772,7 @@
       "field": {
         "channel": "Receiver output",
         "polarity": "Polarity",
-        "tolerance": "Tolerance (%)"
+        "tolerance": "Tolerance"
       },
       "value": {
         "polarity": {
@@ -800,7 +800,7 @@
       "field": {
         "channel": "Receiver output",
         "polarity": "Polarity",
-        "tolerance": "Tolerance (%)"
+        "tolerance": "Tolerance"
       },
       "value": {
         "polarity": {
@@ -1061,7 +1061,7 @@
       "eventField": {
         "presence": "Presence",
         "value": "Value",
-        "lowTicks": "Low time (ticks)"
+        "lowTicks": "Low time"
       }
     },
     "onewire": {
@@ -1322,7 +1322,7 @@
       },
       "eventField": {
         "slope": "Slope",
-        "sincePrevious": "Since previous (ticks)"
+        "sincePrevious": "Since previous"
       }
     },
     "uart": {
@@ -1336,7 +1336,7 @@
         "stop_bits": "Stop bits",
         "bit_order": "Bit order",
         "inverted": "Inverted",
-        "sample_point": "Sample point (%)"
+        "sample_point": "Sample point"
       },
       "value": {
         "parity": {
@@ -1364,7 +1364,7 @@
         "value": "Value",
         "parity": "Parity",
         "framingOk": "Framing OK",
-        "ticks": "Duration (ticks)"
+        "ticks": "Duration"
       }
     },
     "usb-pd": {
@@ -1372,8 +1372,8 @@
       "summary": "USB Power Delivery packets on the CC line",
       "field": {
         "cc": "CC line",
-        "bit_rate": "Bit rate (bit/s)",
-        "tolerance": "Tolerance (%)"
+        "bit_rate": "Bit rate",
+        "tolerance": "Tolerance"
       },
       "value": {},
       "event": {
@@ -1413,12 +1413,12 @@
         "index": "Object index",
         "raw": "Raw",
         "supply": "Supply type",
-        "millivolts": "Voltage (mV)",
-        "milliamps": "Current (mA)",
+        "millivolts": "Voltage",
+        "milliamps": "Current",
         "flags": "Flags",
-        "maxMillivolts": "Max voltage (mV)",
-        "minMillivolts": "Min voltage (mV)",
-        "milliwatts": "Power (mW)",
+        "maxMillivolts": "Max voltage",
+        "minMillivolts": "Min voltage",
+        "milliwatts": "Power",
         "apdoType": "APDO type",
         "position": "Object position",
         "giveBack": "GiveBack flag",
@@ -1506,7 +1506,7 @@
         "length": "Length",
         "raw": "Raw bits",
         "reason": "Reason",
-        "ticks": "Duration (ticks)"
+        "ticks": "Duration"
       }
     },
     "wiegand": {
@@ -1515,9 +1515,9 @@
       "field": {
         "d0": "DATA0 line",
         "d1": "DATA1 line",
-        "frame_gap_us": "Frame gap (µs)",
-        "pulse_min_us": "Shortest pulse (µs)",
-        "pulse_max_us": "Longest pulse (µs)"
+        "frame_gap_us": "Frame gap",
+        "pulse_min_us": "Shortest pulse",
+        "pulse_max_us": "Longest pulse"
       },
       "value": {},
       "event": {
@@ -1538,8 +1538,8 @@
       "field": {
         "data": "Data line",
         "bits_per_led": "Bits per LED",
-        "threshold_ns": "Threshold (ns)",
-        "reset_us": "Reset time (µs)"
+        "threshold_ns": "Threshold",
+        "reset_us": "Reset time"
       },
       "value": {},
       "event": {
@@ -1624,7 +1624,7 @@
       "summary": "SWIM packets, parity and ACK, with observed entry and reset conditions",
       "field": {
         "data": "Data line",
-        "clock_hz": "SWIM clock (Hz)",
+        "clock_hz": "SWIM clock",
         "speed": "Initial speed",
         "start_active": "Start at a command boundary"
       },
@@ -1651,7 +1651,7 @@
         "address": "Address",
         "reason": "Reason",
         "partial": "Partial",
-        "clockHz": "Estimated clock (Hz)",
+        "clockHz": "Estimated clock",
         "lowTicks": "Synchronization low ticks",
         "after": "Following sequence"
       }

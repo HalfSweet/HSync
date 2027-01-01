@@ -22,7 +22,8 @@
       "name": "clock_hz",
       "kind": "integer",
       "min": 1,
-      "max": 100000000
+      "max": 100000000,
+      "quantity": { "unit": "Hz" }
     },
     {
       "name": "speed",
@@ -39,21 +40,13 @@
       "kind": "command",
       "role": "command",
       "fields": ["value", "parityOk", "ack"],
-      "errorWhen": [
-        {
-          "parityOk": false
-        }
-      ]
+      "errorWhen": [{ "parityOk": false }]
     },
     {
       "kind": "byte",
       "role": "data",
       "fields": ["direction", "field", "value", "parityOk", "ack", "address"],
-      "errorWhen": [
-        {
-          "parityOk": false
-        }
-      ]
+      "errorWhen": [{ "parityOk": false }]
     },
     {
       "kind": "reset",
@@ -68,7 +61,11 @@
     {
       "kind": "calibration",
       "role": "control",
-      "fields": ["clockHz", "lowTicks", "after"]
+      "fields": [
+        { "name": "clockHz", "quantity": { "unit": "Hz" } },
+        { "name": "lowTicks", "quantity": { "unit": "tick" } },
+        "after"
+      ]
     },
     {
       "kind": "error",

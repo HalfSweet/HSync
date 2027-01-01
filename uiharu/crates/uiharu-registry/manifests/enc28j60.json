@@ -24,42 +24,54 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "command",
       "role": "command",
-      "fields": ["tx", "opcode", "address", "read", "status"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "opcode",
+        "address",
+        "read",
+        "status"
+      ]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["tx", "offset", "address", "value", "read"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "address",
+        "value",
+        "read"
+      ]
     },
     {
       "kind": "operation",
       "role": "command",
-      "fields": ["tx", "operation"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "operation"]
     },
     {
       "kind": "field",
       "role": "data",
-      "fields": ["tx", "address", "field", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "address", "field", "value"]
     },
     {
       "kind": "register",
       "role": "command",
-      "fields": ["tx", "address", "bank", "name"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "address", "bank", "name"]
     },
     {
       "kind": "bank",
       "role": "data",
-      "fields": ["tx", "bank", "knownMask"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "bank", "knownMask"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ],
   "locales": {
@@ -69,37 +81,37 @@
       "fields": {
         "dummy_mode": "Register read dummy handling"
       },
-      "values": {
-        "dummy_mode": {
-          "auto": "Follow observed bank",
-          "ethernet": "Ethernet (no dummy byte)",
-          "mac-mii": "MAC/MII (one dummy byte)"
-        }
-      },
       "events": {
-        "bank": "Bank",
         "begin": "Begin",
         "command": "Command",
         "data": "Data",
-        "end": "End",
-        "field": "Field",
         "operation": "Operation",
-        "register": "Register"
+        "field": "Field",
+        "end": "End",
+        "register": "Register",
+        "bank": "Bank"
       },
       "eventFields": {
-        "address": "Address",
-        "bank": "Bank",
-        "field": "Field",
-        "knownMask": "Known bank-bit mask",
-        "name": "Register name",
-        "offset": "Offset",
-        "opcode": "Opcode",
-        "operation": "Operation",
-        "read": "Read",
-        "reason": "Reason",
-        "status": "Status",
         "tx": "Transaction",
-        "value": "Value"
+        "opcode": "Opcode",
+        "address": "Address",
+        "read": "Read",
+        "status": "Status",
+        "offset": "Offset",
+        "value": "Value",
+        "operation": "Operation",
+        "field": "Field",
+        "reason": "Reason",
+        "bank": "Bank",
+        "knownMask": "Known bank-bit mask",
+        "name": "Register name"
+      },
+      "values": {
+        "dummy_mode": {
+          "auto": "Follow observed bank",
+          "mac-mii": "MAC/MII (one dummy byte)",
+          "ethernet": "Ethernet (no dummy byte)"
+        }
       }
     },
     "zh-CN": {
@@ -108,37 +120,37 @@
       "fields": {
         "dummy_mode": "寄存器读取空字节模式"
       },
-      "values": {
-        "dummy_mode": {
-          "auto": "自动跟随已知分组",
-          "ethernet": "以太网（无空字节）",
-          "mac-mii": "MAC/MII（一个空字节）"
-        }
-      },
       "events": {
-        "bank": "寄存器分组",
         "begin": "开始",
         "command": "命令",
         "data": "数据通道",
-        "end": "结束",
-        "field": "字段",
         "operation": "操作",
-        "register": "寄存器"
+        "field": "字段",
+        "end": "结束",
+        "register": "寄存器",
+        "bank": "寄存器分组"
       },
       "eventFields": {
-        "address": "地址",
-        "bank": "寄存器分组",
-        "field": "字段",
-        "knownMask": "已知分组位掩码",
-        "name": "寄存器名称",
-        "offset": "偏移",
-        "opcode": "操作码",
-        "operation": "操作",
-        "read": "读取",
-        "reason": "结束原因",
-        "status": "状态",
         "tx": "事务号",
-        "value": "数值"
+        "opcode": "操作码",
+        "address": "地址",
+        "read": "读取",
+        "status": "状态",
+        "offset": "偏移",
+        "value": "数值",
+        "operation": "操作",
+        "field": "字段",
+        "reason": "结束原因",
+        "bank": "寄存器分组",
+        "knownMask": "已知分组位掩码",
+        "name": "寄存器名称"
+      },
+      "values": {
+        "dummy_mode": {
+          "auto": "自动跟随已知分组",
+          "mac-mii": "MAC/MII（一个空字节）",
+          "ethernet": "以太网（无空字节）"
+        }
       }
     }
   }

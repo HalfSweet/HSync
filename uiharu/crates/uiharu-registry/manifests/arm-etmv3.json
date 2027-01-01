@@ -59,7 +59,7 @@
     {
       "kind": "atom",
       "role": "control",
-      "fields": ["atom", "index", "header"]
+      "fields": ["atom", { "name": "index", "quantity": { "unit": "count" } }, "header"]
     },
     {
       "kind": "marker",
@@ -91,7 +91,7 @@
       "fields": [
         "address",
         "fragment",
-        "significantBits",
+        { "name": "significantBits", "quantity": { "unit": "count" } },
         "isa",
         "exception",
         "legacyException",
@@ -115,12 +115,24 @@
     {
       "kind": "data",
       "role": "data",
-      "fields": ["tag", "placeholder", "valueTraced", "value", "bytes", "address", "bigEndian"]
+      "fields": [
+        "tag",
+        "placeholder",
+        "valueTraced",
+        "value",
+        { "name": "bytes", "quantity": { "unit": "count" } },
+        "address",
+        "bigEndian"
+      ]
     },
     {
       "kind": "timestamp",
       "role": "control",
-      "fields": ["fragment", "significantBits", "clockChange"]
+      "fields": [
+        "fragment",
+        { "name": "significantBits", "quantity": { "unit": "count" } },
+        "clockChange"
+      ]
     },
     {
       "kind": "error",
@@ -133,120 +145,120 @@
       "name": "Arm ETMv3",
       "summary": "ETMv3 packet fields, atoms, observed branch addresses and data",
       "fields": {
-        "branch_encoding": "Branch address encoding",
+        "start_aligned": "Assume packet alignment",
         "context_bytes": "Context ID bytes",
         "cycle_accurate": "Cycle-accurate atom encoding",
-        "data_addresses": "Data address tracing enabled",
         "minor_version": "ETMv3 minor version",
-        "start_aligned": "Assume packet alignment",
+        "branch_encoding": "Branch address encoding",
+        "data_addresses": "Data address tracing enabled",
         "timestamp_bits": "Timestamp width"
       },
       "values": {
         "branch_encoding": {
-          "alternative": "Alternative encoding",
-          "original": "Original encoding"
+          "original": "Original encoding",
+          "alternative": "Alternative encoding"
         }
       },
       "events": {
+        "sync": "Alignment synchronization",
         "atom": "Instruction atom",
+        "marker": "Trace marker",
+        "cycle-count": "Cycle count",
+        "isync": "Instruction synchronization",
         "branch": "Branch",
         "context": "Context ID",
-        "cycle-count": "Cycle count",
+        "vmid": "VMID",
         "data": "Data",
-        "error": "Error",
-        "isync": "Instruction synchronization",
-        "marker": "Trace marker",
-        "sync": "Alignment synchronization",
         "timestamp": "Timestamp fragment",
-        "vmid": "VMID"
+        "error": "Error"
       },
       "eventFields": {
-        "address": "Observed address",
-        "altIsa": "Alternative ISA",
         "atom": "Atom",
-        "bigEndian": "BE-8 transfer",
-        "bytes": "Value bytes",
-        "cancel": "Previous instruction canceled",
-        "clockChange": "Clock changed",
-        "context": "Context",
-        "exception": "Exception",
-        "fragment": "Transmitted fragment",
-        "header": "Header",
-        "hyp": "Hypervisor",
         "index": "Atom index",
-        "isa": "Instruction set",
-        "legacyException": "Legacy exception encoding",
-        "loadStoreInProgress": "Load/store in progress",
+        "header": "Header",
         "marker": "Marker",
-        "nonsecure": "Non-secure",
-        "overflow": "Counter overflow",
-        "placeholder": "Outstanding data placeholder",
-        "reason": "Reason",
-        "resume": "Resume",
-        "significantBits": "Significant bits",
-        "tag": "Data tag",
         "value": "Value",
-        "valueTraced": "Value traced"
+        "overflow": "Counter overflow",
+        "address": "Observed address",
+        "context": "Context",
+        "reason": "Reason",
+        "isa": "Instruction set",
+        "altIsa": "Alternative ISA",
+        "nonsecure": "Non-secure",
+        "hyp": "Hypervisor",
+        "loadStoreInProgress": "Load/store in progress",
+        "fragment": "Transmitted fragment",
+        "significantBits": "Significant bits",
+        "exception": "Exception",
+        "legacyException": "Legacy exception encoding",
+        "cancel": "Previous instruction canceled",
+        "resume": "Resume",
+        "tag": "Data tag",
+        "placeholder": "Outstanding data placeholder",
+        "valueTraced": "Value traced",
+        "bytes": "Value bytes",
+        "bigEndian": "BE-8 transfer",
+        "clockChange": "Clock changed"
       }
     },
     "zh-CN": {
       "name": "Arm ETMv3",
       "summary": "ETMv3 数据包字段、执行原子、观察到的分支地址和数据",
       "fields": {
-        "branch_encoding": "分支地址编码",
+        "start_aligned": "假定数据包对齐",
         "context_bytes": "上下文标识字节数",
         "cycle_accurate": "周期精确原子编码",
-        "data_addresses": "已启用数据地址跟踪",
         "minor_version": "ETMv3 次版本",
-        "start_aligned": "假定数据包对齐",
+        "branch_encoding": "分支地址编码",
+        "data_addresses": "已启用数据地址跟踪",
         "timestamp_bits": "时间戳宽度"
       },
       "values": {
         "branch_encoding": {
-          "alternative": "替代编码",
-          "original": "原始编码"
+          "original": "原始编码",
+          "alternative": "替代编码"
         }
       },
       "events": {
+        "sync": "对齐同步",
         "atom": "指令原子",
+        "marker": "跟踪标记",
+        "cycle-count": "周期数",
+        "isync": "指令同步",
         "branch": "分支",
         "context": "上下文标识",
-        "cycle-count": "周期数",
+        "vmid": "VMID",
         "data": "数据",
-        "error": "错误",
-        "isync": "指令同步",
-        "marker": "跟踪标记",
-        "sync": "对齐同步",
         "timestamp": "时间戳片段",
-        "vmid": "VMID"
+        "error": "错误"
       },
       "eventFields": {
-        "address": "观察到的地址",
-        "altIsa": "替代指令集",
         "atom": "原子",
-        "bigEndian": "BE-8 传输",
-        "bytes": "值字节数",
-        "cancel": "前一指令已取消",
-        "clockChange": "时钟已变化",
-        "context": "上下文",
-        "exception": "异常",
-        "fragment": "传输片段",
-        "header": "头部",
-        "hyp": "管理程序",
         "index": "原子序号",
-        "isa": "指令集",
-        "legacyException": "旧式异常编码",
-        "loadStoreInProgress": "加载存储进行中",
+        "header": "头部",
         "marker": "标记",
-        "nonsecure": "非安全状态",
-        "overflow": "计数器溢出",
-        "placeholder": "待返回数据占位",
-        "reason": "原因",
-        "resume": "恢复",
-        "significantBits": "有效位数",
-        "tag": "数据标签",
         "value": "值",
-        "valueTraced": "已跟踪值"
+        "overflow": "计数器溢出",
+        "address": "观察到的地址",
+        "context": "上下文",
+        "reason": "原因",
+        "isa": "指令集",
+        "altIsa": "替代指令集",
+        "nonsecure": "非安全状态",
+        "hyp": "管理程序",
+        "loadStoreInProgress": "加载存储进行中",
+        "fragment": "传输片段",
+        "significantBits": "有效位数",
+        "exception": "异常",
+        "legacyException": "旧式异常编码",
+        "cancel": "前一指令已取消",
+        "resume": "恢复",
+        "tag": "数据标签",
+        "placeholder": "待返回数据占位",
+        "valueTraced": "已跟踪值",
+        "bytes": "值字节数",
+        "bigEndian": "BE-8 传输",
+        "clockChange": "时钟已变化"
       }
     }
   }

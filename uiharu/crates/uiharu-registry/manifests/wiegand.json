@@ -25,24 +25,32 @@
     {
       "name": "frame_gap_us",
       "kind": "integer",
-      "min": 1
+      "min": 1,
+      "quantity": { "unit": "s", "exponent": -6 }
     },
     {
       "name": "pulse_min_us",
       "kind": "integer",
-      "min": 1
+      "min": 1,
+      "quantity": { "unit": "s", "exponent": -6 }
     },
     {
       "name": "pulse_max_us",
       "kind": "integer",
-      "min": 1
+      "min": 1,
+      "quantity": { "unit": "s", "exponent": -6 }
     }
   ],
   "events": [
     {
       "kind": "frame",
       "role": "data",
-      "fields": ["frame", "bits", "data", "parityOk"],
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        { "name": "bits", "quantity": { "unit": "count" } },
+        "data",
+        "parityOk"
+      ],
       "errorWhen": [{ "parityOk": false }]
     },
     {

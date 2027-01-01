@@ -5,7 +5,7 @@
  * SPI commands, 64-byte payload bound, 5/7/5-byte DEMOD/RF/BB calibration
  * registers and common digital register/status fields. No over-air scrambling,
  * analog calibration meaning or unsupported clone register banks are inferred. */
-import type { bool, Provenance, Transaction, u8, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Transaction, u8, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type Command =
@@ -75,16 +75,16 @@ export type End = 'complete' | 'incomplete' | 'aborted' | 'too-long' | 'unsuppor
 export type Event =
   | {
       kind: 'command'
-      tx: u64
+      tx: Measure<u64, 'id'>
       command: Command
       register: Register
       address: u8 | undefined
       pipe: u8 | undefined
       status: u8
     }
-  | { kind: 'data'; tx: u64; offset: u8; value: u8; read: bool }
-  | { kind: 'field'; tx: u64; field: Field; value: u32 }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'data'; tx: Measure<u64, 'id'>; offset: Measure<u8, 'count'>; value: u8; read: bool }
+  | { kind: 'field'; tx: Measure<u64, 'id'>; field: Field; value: u32 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('xn297.events', 1).roles({
   command: 'command',
   data: 'data',

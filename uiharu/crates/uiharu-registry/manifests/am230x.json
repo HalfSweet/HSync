@@ -27,7 +27,8 @@
       "name": "tolerance",
       "kind": "integer",
       "min": 0,
-      "max": 40
+      "max": 40,
+      "quantity": { "unit": "ratio", "exponent": -2 }
     }
   ],
   "events": [

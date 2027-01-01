@@ -4,14 +4,14 @@
  * Manufacturer original: https://bitsavers.trailing-edge.com/components/xicor/1985_Xicor_Data_Book.pdf , X2444/X2444M chapter.
  * CE is active high; input is MSB first. Write-enable/recall latches, EEPROM
  * programming completion and external STORE/RECALL pins are not inferred. */
-import type { bool, Provenance, Transaction, u8, u16, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Transaction, u8, u16, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'extra-data'
 export type Event =
-  | { kind: 'begin'; tx: u64; opcode: u8; address: u8 }
-  | { kind: 'word'; tx: u64; read: bool; value: u16 }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'begin'; tx: Measure<u64, 'id'>; opcode: u8; address: u8 }
+  | { kind: 'word'; tx: Measure<u64, 'id'>; read: bool; value: u16 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('x2444m.events', 1).roles({
   begin: 'command',
   word: 'data',

@@ -21,7 +21,7 @@
  *   gap or by the end of the stream ends the operation `aborted`.
  */
 
-import type { Bounded, Provenance, Tick, Transaction, bool, u32, u64, u8 } from 'uiharu'
+import type { Bounded, Measure, Provenance, Tick, Transaction, bool, u32, u64, u8 } from 'uiharu'
 import { BusDecoder, batch, defineBusDecoder, eventSchema, max, at as placedAt, over } from 'uiharu'
 
 import { spiEvents, type SpiWord, type TxId } from './spi'
@@ -96,20 +96,26 @@ export type NorEnd =
 /** What travels on an SPI NOR event stream. */
 export type NorEvent =
   /** A command was recognised on SPI transaction `tx`. */
-  | { kind: 'begin'; op: OpId; tx: TxId; command: Command }
+  | { kind: 'begin'; op: Measure<OpId, 'id'>; tx: TxId; command: Command }
   /** The command's address, most significant byte first on the bus, of `bytes` bytes. */
-  | { kind: 'address'; op: OpId; address: u32; bytes: u8 }
+  | { kind: 'address'; op: Measure<OpId, 'id'>; address: u32; bytes: Measure<u8, 'count'> }
   /** Dummy bytes were clocked; their values mean nothing. */
-  | { kind: 'dummy'; op: OpId; bytes: u8 }
+  | { kind: 'dummy'; op: Measure<OpId, 'id'>; bytes: Measure<u8, 'count'> }
   /** Bytes read from or written to the flash, in order, `offset` counted from the operation's
    * first data byte. */
-  | { kind: 'data'; op: OpId; direction: Direction; offset: u32; bytes: Bounded<u8, 32> }
+  | {
+      kind: 'data'
+      op: Measure<OpId, 'id'>
+      direction: Direction
+      offset: Measure<u32, 'count'>
+      bytes: Bounded<u8, 32>
+    }
   /** A status register value was read, or written by the host when `written`. */
-  | { kind: 'status'; op: OpId; register: u8; value: u8; written: bool }
+  | { kind: 'status'; op: Measure<OpId, 'id'>; register: u8; value: u8; written: bool }
   /** Identification bytes the flash sent; a longer JEDEC ID read continues in the next one. */
-  | { kind: 'id'; op: OpId; scheme: IdScheme; bytes: Bounded<u8, 32> }
+  | { kind: 'id'; op: Measure<OpId, 'id'>; scheme: IdScheme; bytes: Bounded<u8, 32> }
   /** The operation ended. */
-  | { kind: 'end'; op: OpId; reason: NorEnd }
+  | { kind: 'end'; op: Measure<OpId, 'id'>; reason: NorEnd }
   /** A transaction started with an opcode the decoder does not know; its words were skipped. */
   | { kind: 'unknown-command'; tx: TxId; opcode: u8 }
 

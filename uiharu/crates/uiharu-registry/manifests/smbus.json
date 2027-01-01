@@ -65,62 +65,68 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx", "address", "mode", "pec"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "address", "mode", "pec"]
     },
     {
       "kind": "address",
       "role": "address",
-      "fields": ["tx", "address", "read", "ack"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "address", "read", "ack"]
     },
     {
       "kind": "byte",
       "role": "data",
-      "fields": ["tx", "read", "index", "value", "ack"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "read",
+        { "name": "index", "quantity": { "unit": "count" } },
+        "value",
+        "ack"
+      ]
     },
     {
       "kind": "command",
       "role": "command",
-      "fields": ["tx", "value"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "value"]
     },
     {
       "kind": "count",
       "role": "control",
-      "fields": ["tx", "read", "value", "valid"],
-      "errorWhen": [
-        {
-          "valid": false
-        }
-      ]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "read", "value", "valid"],
+      "errorWhen": [{ "valid": false }]
     },
     {
       "kind": "value",
       "role": "data",
-      "fields": ["tx", "read", "bytes", "low", "high"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "read",
+        { "name": "bytes", "quantity": { "unit": "count" } },
+        "low",
+        "high"
+      ]
     },
     {
       "kind": "notify",
       "role": "control",
-      "fields": ["tx", "device"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "device"]
     },
     {
       "kind": "pec",
       "role": "check",
-      "fields": ["tx", "value", "expected", "ok"],
-      "errorWhen": [
-        {
-          "ok": false
-        }
-      ]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "value", "expected", "ok"],
+      "errorWhen": [{ "ok": false }]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "mode", "reason", "lengthOk", "valid"],
-      "errorWhen": [
-        {
-          "valid": false
-        }
-      ]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "mode",
+        "reason",
+        "lengthOk",
+        "valid"
+      ],
+      "errorWhen": [{ "valid": false }]
     }
   ],
   "locales": {
@@ -129,61 +135,61 @@
       "summary": "Explicit byte, word, block and Host Notify profiles with optional PEC",
       "fields": {
         "address": "Target address filter",
-        "max_block_bytes": "Maximum block count",
-        "max_bytes": "Maximum message bytes",
         "mode": "Transaction profile",
-        "pec": "Final PEC byte"
+        "pec": "Final PEC byte",
+        "max_bytes": "Maximum message bytes",
+        "max_block_bytes": "Maximum block count"
       },
       "values": {
         "mode": {
-          "block-process-call": "Block process call",
-          "block-read": "Block read",
-          "block-write": "Block write",
-          "host-notify": "Host Notify",
-          "process-call": "Process call",
-          "quick": "Quick command",
           "raw": "Raw transaction",
-          "read-32": "Read 32 bits",
-          "read-64": "Read 64 bits",
+          "quick": "Quick command",
+          "send-byte": "Send byte",
+          "receive-byte": "Receive byte",
+          "write-byte": "Write byte",
+          "write-word": "Write word",
           "read-byte": "Read byte",
           "read-word": "Read word",
-          "receive-byte": "Receive byte",
-          "send-byte": "Send byte",
+          "process-call": "Process call",
+          "block-write": "Block write",
+          "block-read": "Block read",
+          "block-process-call": "Block process call",
+          "host-notify": "Host Notify",
           "write-32": "Write 32 bits",
+          "read-32": "Read 32 bits",
           "write-64": "Write 64 bits",
-          "write-byte": "Write byte",
-          "write-word": "Write word"
+          "read-64": "Read 64 bits"
         }
       },
       "events": {
-        "address": "Address",
         "begin": "Message",
+        "address": "Address",
         "byte": "Payload byte",
         "command": "Command",
         "count": "Block count",
-        "end": "Message end",
+        "value": "Scalar value",
         "notify": "Host Notify",
         "pec": "PEC",
-        "value": "Scalar value"
+        "end": "Message end"
       },
       "eventFields": {
-        "ack": "Acknowledged",
+        "tx": "Transaction",
         "address": "Address",
-        "bytes": "Width in bytes",
-        "device": "Notifying address",
-        "expected": "Expected PEC",
-        "high": "High 32 bits",
-        "index": "Byte index",
-        "lengthOk": "Length valid",
-        "low": "Low 32 bits",
         "mode": "Profile",
-        "ok": "PEC valid",
         "pec": "PEC enabled",
         "read": "Read",
+        "ack": "Acknowledged",
+        "index": "Byte index",
+        "value": "Value",
+        "bytes": "Width in bytes",
+        "low": "Low 32 bits",
+        "high": "High 32 bits",
+        "device": "Notifying address",
+        "expected": "Expected PEC",
+        "ok": "PEC valid",
         "reason": "End reason",
-        "tx": "Transaction",
-        "valid": "Transaction valid",
-        "value": "Value"
+        "lengthOk": "Length valid",
+        "valid": "Transaction valid"
       }
     },
     "zh-CN": {
@@ -191,61 +197,61 @@
       "summary": "显式字节、字、块和主机通知格式及可选PEC校验",
       "fields": {
         "address": "目标地址筛选",
-        "max_block_bytes": "块计数上限",
-        "max_bytes": "消息字节上限",
         "mode": "事务格式",
-        "pec": "末尾PEC字节"
+        "pec": "末尾PEC字节",
+        "max_bytes": "消息字节上限",
+        "max_block_bytes": "块计数上限"
       },
       "values": {
         "mode": {
-          "block-process-call": "块处理调用",
-          "block-read": "块读取",
-          "block-write": "块写入",
-          "host-notify": "主机通知",
-          "process-call": "处理调用",
-          "quick": "快速命令",
           "raw": "原始事务",
-          "read-32": "读32位",
-          "read-64": "读64位",
+          "quick": "快速命令",
+          "send-byte": "发送字节",
+          "receive-byte": "接收字节",
+          "write-byte": "写字节",
+          "write-word": "写字",
           "read-byte": "读字节",
           "read-word": "读字",
-          "receive-byte": "接收字节",
-          "send-byte": "发送字节",
+          "process-call": "处理调用",
+          "block-write": "块写入",
+          "block-read": "块读取",
+          "block-process-call": "块处理调用",
+          "host-notify": "主机通知",
           "write-32": "写32位",
+          "read-32": "读32位",
           "write-64": "写64位",
-          "write-byte": "写字节",
-          "write-word": "写字"
+          "read-64": "读64位"
         }
       },
       "events": {
-        "address": "地址",
         "begin": "消息",
+        "address": "地址",
         "byte": "数据字节",
         "command": "命令",
         "count": "块计数",
-        "end": "消息结束",
+        "value": "标量值",
         "notify": "主机通知",
         "pec": "PEC",
-        "value": "标量值"
+        "end": "消息结束"
       },
       "eventFields": {
-        "ack": "已应答",
+        "tx": "事务",
         "address": "地址",
-        "bytes": "字节宽度",
-        "device": "通知设备地址",
-        "expected": "预期PEC",
-        "high": "高32位",
-        "index": "字节索引",
-        "lengthOk": "长度有效",
-        "low": "低32位",
         "mode": "格式",
-        "ok": "PEC有效",
         "pec": "启用PEC",
         "read": "读取",
+        "ack": "已应答",
+        "index": "字节索引",
+        "value": "数值",
+        "bytes": "字节宽度",
+        "low": "低32位",
+        "high": "高32位",
+        "device": "通知设备地址",
+        "expected": "预期PEC",
+        "ok": "PEC有效",
         "reason": "结束原因",
-        "tx": "事务",
-        "valid": "事务有效",
-        "value": "数值"
+        "lengthOk": "长度有效",
+        "valid": "事务有效"
       }
     }
   }

@@ -26,11 +26,11 @@
       "kind": "note",
       "role": "data",
       "fields": [
-        "message",
-        "channel",
-        "note",
+        { "name": "message", "quantity": { "unit": "id" } },
+        { "name": "channel", "quantity": { "unit": "count" } },
+        { "name": "note", "quantity": { "unit": "count" } },
         "pitchClass",
-        "octave",
+        { "name": "octave", "quantity": { "unit": "count" } },
         "belowZero",
         "action",
         "value",
@@ -40,27 +40,53 @@
     {
       "kind": "controller",
       "role": "control",
-      "fields": ["message", "channel", "number", "controller", "lsb", "value"]
+      "fields": [
+        { "name": "message", "quantity": { "unit": "id" } },
+        { "name": "channel", "quantity": { "unit": "count" } },
+        { "name": "number", "quantity": { "unit": "count" } },
+        "controller",
+        "lsb",
+        "value"
+      ]
     },
     {
       "kind": "pitch-bend",
       "role": "data",
-      "fields": ["message", "channel", "value", "magnitude", "negative"]
+      "fields": [
+        { "name": "message", "quantity": { "unit": "id" } },
+        { "name": "channel", "quantity": { "unit": "count" } },
+        "value",
+        { "name": "magnitude", "quantity": { "unit": "count" } },
+        "negative"
+      ]
     },
     {
       "kind": "song-position",
       "role": "control",
-      "fields": ["message", "midiBeats", "midiClocks"]
+      "fields": [
+        { "name": "message", "quantity": { "unit": "id" } },
+        { "name": "midiBeats", "quantity": { "unit": "count" } },
+        { "name": "midiClocks", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "quarter-frame",
       "role": "control",
-      "fields": ["message", "piece", "value"]
+      "fields": [
+        { "name": "message", "quantity": { "unit": "id" } },
+        { "name": "piece", "quantity": { "unit": "count" } },
+        "value"
+      ]
     },
     {
       "kind": "manufacturer",
       "role": "address",
-      "fields": ["message", "identifier", "extended", "manufacturer"]
+      "fields": [
+        { "name": "message", "quantity": { "unit": "id" } },
+        "identifier",
+        "extended",
+        "manufacturer"
+      ]
     }
   ],
   "locales": {
@@ -71,34 +97,34 @@
         "percussion_channel": "Percussion channel (zero based)"
       },
       "events": {
-        "controller": "Controller",
-        "manufacturer": "Manufacturer ID",
         "note": "Note",
+        "controller": "Controller",
         "pitch-bend": "Pitch bend",
+        "song-position": "Song position",
         "quarter-frame": "Time code quarter frame",
-        "song-position": "Song position"
+        "manufacturer": "Manufacturer ID"
       },
       "eventFields": {
-        "action": "Action",
-        "belowZero": "Negative octave",
+        "message": "Message",
         "channel": "Channel",
-        "controller": "Controller name",
+        "note": "Note number",
+        "pitchClass": "Pitch class",
+        "octave": "Octave magnitude",
+        "belowZero": "Negative octave",
+        "action": "Action",
+        "value": "Value",
         "drum": "GM percussion",
-        "extended": "Extended identifier",
-        "identifier": "Identifier",
+        "number": "Controller number",
+        "controller": "Controller name",
         "lsb": "LSB controller",
         "magnitude": "Magnitude",
-        "manufacturer": "Manufacturer",
-        "message": "Message",
+        "negative": "Negative",
         "midiBeats": "MIDI beats",
         "midiClocks": "MIDI clocks",
-        "negative": "Negative",
-        "note": "Note number",
-        "number": "Controller number",
-        "octave": "Octave magnitude",
         "piece": "Quarter-frame piece",
-        "pitchClass": "Pitch class",
-        "value": "Value"
+        "identifier": "Identifier",
+        "extended": "Extended identifier",
+        "manufacturer": "Manufacturer"
       }
     },
     "zh-CN": {
@@ -108,34 +134,34 @@
         "percussion_channel": "打击乐通道（从0开始）"
       },
       "events": {
-        "controller": "控制器",
-        "manufacturer": "制造商标识",
         "note": "音符",
+        "controller": "控制器",
         "pitch-bend": "弯音",
+        "song-position": "乐曲位置",
         "quarter-frame": "时间码四分之一帧",
-        "song-position": "乐曲位置"
+        "manufacturer": "制造商标识"
       },
       "eventFields": {
-        "action": "动作",
-        "belowZero": "负八度",
+        "message": "消息",
         "channel": "通道",
-        "controller": "控制器名称",
+        "note": "音符编号",
+        "pitchClass": "音级",
+        "octave": "八度绝对值",
+        "belowZero": "负八度",
+        "action": "动作",
+        "value": "值",
         "drum": "GM打击乐",
-        "extended": "扩展标识",
-        "identifier": "标识",
+        "number": "控制器编号",
+        "controller": "控制器名称",
         "lsb": "低位控制器",
         "magnitude": "绝对值",
-        "manufacturer": "制造商",
-        "message": "消息",
+        "negative": "负方向",
         "midiBeats": "MIDI拍",
         "midiClocks": "MIDI时钟",
-        "negative": "负方向",
-        "note": "音符编号",
-        "number": "控制器编号",
-        "octave": "八度绝对值",
         "piece": "四分之一帧片段",
-        "pitchClass": "音级",
-        "value": "值"
+        "identifier": "标识",
+        "extended": "扩展标识",
+        "manufacturer": "制造商"
       }
     }
   }

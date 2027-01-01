@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Engineering values from Aosong AM2302 and classic integer-only DHT11 data frames. */
-import type { bool, u32 } from 'uiharu'
+import type { Measure, bool, u32 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema } from 'uiharu'
 import { am230xEvents, type Am230xEvent } from '../contracts/am230x'
 export type Model = 'am2302' | 'dht11'
@@ -11,8 +11,8 @@ export type Reason = 'checksum' | 'decimal' | 'range' | 'input-error'
 export type Event =
   | {
       kind: 'reading'
-      humidityMilliPercent: u32
-      temperatureMilliCelsius: u32
+      humidityMilliPercent: Measure<u32, 'ratio', -5>
+      temperatureMilliCelsius: Measure<u32, '°C', -3>
       negative: bool
       valid: bool
     }
@@ -78,8 +78,8 @@ export const am230xValues = defineStreamDecoder({
       values: { model: { am2302: 'AM2302 / DHT22', dht11: 'Classic DHT11' } },
       events: { reading: 'Sensor reading', error: 'Invalid reading' },
       eventFields: {
-        humidityMilliPercent: 'Humidity (milli-percent)',
-        temperatureMilliCelsius: 'Temperature (milli-Celsius)',
+        humidityMilliPercent: 'Humidity',
+        temperatureMilliCelsius: 'Temperature',
         negative: 'Negative temperature',
         valid: 'In range',
         reason: 'Error reason',
@@ -92,8 +92,8 @@ export const am230xValues = defineStreamDecoder({
       values: { model: { am2302: 'AM2302 / DHT22', dht11: '经典DHT11' } },
       events: { reading: '传感器读数', error: '无效读数' },
       eventFields: {
-        humidityMilliPercent: '湿度（千分之一百分比）',
-        temperatureMilliCelsius: '温度（毫摄氏度）',
+        humidityMilliPercent: '湿度',
+        temperatureMilliCelsius: '温度',
         negative: '负温度',
         valid: '范围有效',
         reason: '错误原因',

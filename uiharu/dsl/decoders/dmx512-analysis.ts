@@ -4,7 +4,7 @@
  * Every UART character is processed without a packet buffer. Alternate start
  * codes are identified, without claiming their application payload is decoded.
  */
-import type { Provenance, Range, Tick, bool, u8, u32, u64 } from 'uiharu'
+import type { Measure, Provenance, Range, Tick, bool, u8, u32, u64 } from 'uiharu'
 import {
   StreamDecoder,
   defineStreamDecoder,
@@ -15,11 +15,11 @@ import {
 } from 'uiharu'
 import { uartEvents, type UartEvent } from './uart'
 export interface Config {
-  minBreakUs: u32
-  minMabUs: u32
-  maxMarkUs: u32
-  minBreakIntervalUs: u32
-  maxResetIntervalUs: u32
+  minBreakUs: Measure<u32, 's', -6>
+  minMabUs: Measure<u32, 's', -6>
+  maxMarkUs: Measure<u32, 's', -6>
+  minBreakIntervalUs: Measure<u32, 's', -6>
+  maxResetIntervalUs: Measure<u32, 's', -6>
   showZero: bool
 }
 export type StartCode = 'dimmer' | 'text' | 'rdm' | 'system-information' | 'other'
@@ -35,17 +35,30 @@ export type Reason =
 export type Interval = 'mab' | 'inter-slot' | 'inter-packet' | 'break-to-break' | 'reset-to-reset'
 export type EndReason = 'break' | 'aborted'
 export type Event =
-  | { kind: 'begin'; packet: u64; breakTicks: u64 }
-  | { kind: 'start-code'; packet: u64; code: u8; profile: StartCode }
-  | { kind: 'slot'; packet: u64; slot: u32; code: u8; value: u8; channel: bool }
+  | { kind: 'begin'; packet: Measure<u64, 'id'>; breakTicks: Measure<u64, 'tick'> }
+  | { kind: 'start-code'; packet: Measure<u64, 'id'>; code: u8; profile: StartCode }
+  | {
+      kind: 'slot'
+      packet: Measure<u64, 'id'>
+      slot: Measure<u32, 'count'>
+      code: u8
+      value: u8
+      channel: bool
+    }
   | {
       kind: 'timing'
-      packet: u64
+      packet: Measure<u64, 'id'>
       interval: Interval
-      ticks: u64
+      ticks: Measure<u64, 'tick'>
     }
-  | { kind: 'error'; packet: u64; reason: Reason; slot: u32; ticks: u64 | undefined }
-  | { kind: 'end'; packet: u64; slots: u32; reason: EndReason }
+  | {
+      kind: 'error'
+      packet: Measure<u64, 'id'>
+      reason: Reason
+      slot: Measure<u32, 'count'>
+      ticks: Measure<u64, 'tick'> | undefined
+    }
+  | { kind: 'end'; packet: Measure<u64, 'id'>; slots: Measure<u32, 'count'>; reason: EndReason }
 export const events = eventSchema<Event>('dmx512-analysis.events', 1).roles({
   begin: 'framing',
   'start-code': 'command',
@@ -199,11 +212,11 @@ export const dmx512Analysis = defineStreamDecoder({
       summary:
         'Receiver timing checks, zero-channel filtering and alternate start-code identification',
       fields: {
-        minBreakUs: 'Minimum BREAK (µs)',
-        minMabUs: 'Minimum MAB (µs)',
-        maxMarkUs: 'Maximum MARK (µs)',
-        minBreakIntervalUs: 'Minimum BREAK interval (µs)',
-        maxResetIntervalUs: 'Maximum RESET interval (µs)',
+        minBreakUs: 'Minimum BREAK',
+        minMabUs: 'Minimum MAB',
+        maxMarkUs: 'Maximum MARK',
+        minBreakIntervalUs: 'Minimum BREAK interval',
+        maxResetIntervalUs: 'Maximum RESET interval',
         showZero: 'Show zero dimmer values',
       },
       events: {
@@ -232,11 +245,11 @@ export const dmx512Analysis = defineStreamDecoder({
       name: 'DMX512时序和槽位',
       summary: '接收端时序检查、零值通道过滤和备用起始码识别',
       fields: {
-        minBreakUs: '最短BREAK（µs）',
-        minMabUs: '最短MAB（µs）',
-        maxMarkUs: '最长MARK（µs）',
-        minBreakIntervalUs: '最短BREAK间隔（µs）',
-        maxResetIntervalUs: '最长RESET间隔（µs）',
+        minBreakUs: '最短BREAK',
+        minMabUs: '最短MAB',
+        maxMarkUs: '最长MARK',
+        minBreakIntervalUs: '最短BREAK间隔',
+        maxResetIntervalUs: '最长RESET间隔',
         showZero: '显示零值调光通道',
       },
       events: {

@@ -32,7 +32,15 @@
     {
       "kind": "frame",
       "role": "data",
-      "fields": ["clause", "op", "phy", "reg", "turnaround", "data", "preambleBits"]
+      "fields": [
+        { "name": "clause", "quantity": { "unit": "count" } },
+        "op",
+        "phy",
+        "reg",
+        "turnaround",
+        "data",
+        { "name": "preambleBits", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "error",

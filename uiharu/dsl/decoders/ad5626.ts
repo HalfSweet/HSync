@@ -5,14 +5,14 @@
  * Public specification: https://www.analog.com/media/en/technical-documentation/data-sheets/ad5626.pdf .
  * Exactly 12 clocks per selected frame are required. Partial frames are drained;
  * short, overlong and truncated frames never emit a completed semantic value. */
-import type { Provenance, Transaction, u16, u32, u64 } from 'uiharu'
+import type { Measure, Provenance, Transaction, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'invalid-length'
 export type DeviceEvent =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'dac'; tx: u64; code: u16; microvolts: u32 }
-  | { kind: 'end'; tx: u64; reason: End }
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | { kind: 'dac'; tx: Measure<u64, 'id'>; code: u16; microvolts: Measure<u32, 'V', -6> }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const deviceEvents = eventSchema<DeviceEvent>('ad5626.events', 1).roles({
   begin: 'framing',
   dac: 'data',
@@ -69,23 +69,23 @@ export const device = defineBusDecoder({
   locales: {
     'en-US': {
       name: 'AD5626',
-      summary: 'AD5626 12-bit DAC codes and nominal output microvolts',
+      summary: 'AD5626 12-bit DAC codes and nominal output voltage',
       fields: {},
       events: { begin: 'Begin', dac: 'Dac', end: 'End' },
       eventFields: {
         tx: 'Transaction',
         code: 'Code',
-        microvolts: 'Voltage (µV)',
+        microvolts: 'Voltage',
         reason: 'Reason',
       },
       values: {},
     },
     'zh-CN': {
       name: 'AD5626',
-      summary: '解析AD5626的12位DAC编码及标称输出微伏值',
+      summary: '解析AD5626的12位DAC编码及标称输出电压',
       fields: {},
       events: { begin: '开始', dac: 'DAC输出', end: '结束' },
-      eventFields: { tx: '事务号', code: '编码', microvolts: '电压（微伏）', reason: '结束原因' },
+      eventFields: { tx: '事务号', code: '编码', microvolts: '电压', reason: '结束原因' },
       values: {},
     },
   },

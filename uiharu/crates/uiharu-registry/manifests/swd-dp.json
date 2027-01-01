@@ -31,37 +31,66 @@
     {
       "kind": "access",
       "role": "command",
-      "fields": ["tx", "ap", "apIndex", "address", "register", "read", "value", "ack", "reason"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "ap",
+        "apIndex",
+        "address",
+        "register",
+        "read",
+        "value",
+        "ack",
+        "reason"
+      ]
     },
     {
       "kind": "posted-result",
       "role": "data",
-      "fields": ["tx", "responseTx", "register", "value"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "responseTx", "quantity": { "unit": "id" } },
+        "register",
+        "value"
+      ]
     },
     {
       "kind": "resend-result",
       "role": "data",
-      "fields": ["tx", "originalTx", "value", "matchesPrevious"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "originalTx", "quantity": { "unit": "id" } },
+        "value",
+        "matchesPrevious"
+      ]
     },
     {
       "kind": "memory-request",
       "role": "address",
-      "fields": ["tx", "apIndex", "plannedAddress", "sizeBits", "packed", "read", "rawData"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "apIndex",
+        "plannedAddress",
+        { "name": "sizeBits", "quantity": { "unit": "count" } },
+        "packed",
+        "read",
+        "rawData"
+      ]
     },
     {
       "kind": "memory-result",
       "role": "data",
-      "fields": ["tx", "responseTx", "plannedAddress", "rawData"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "responseTx", "quantity": { "unit": "id" } },
+        "plannedAddress",
+        "rawData"
+      ]
     },
     {
       "kind": "status",
       "role": "control",
-      "fields": ["tx", "value", "stickyFault"],
-      "errorWhen": [
-        {
-          "stickyFault": true
-        }
-      ]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "value", "stickyFault"],
+      "errorWhen": [{ "stickyFault": true }]
     },
     {
       "kind": "context-lost",
@@ -79,31 +108,31 @@
       },
       "events": {
         "access": "DP/AP access",
-        "context-lost": "Context lost",
-        "memory-request": "Planned memory access",
-        "memory-result": "Observed memory read result",
         "posted-result": "Posted read result",
         "resend-result": "Repeated read result",
-        "status": "DP status"
+        "memory-request": "Planned memory access",
+        "memory-result": "Observed memory read result",
+        "status": "DP status",
+        "context-lost": "Context lost"
       },
       "eventFields": {
-        "ack": "Acknowledge",
-        "address": "Register address",
+        "tx": "Transfer",
         "ap": "Access port",
         "apIndex": "AP index",
-        "matchesPrevious": "Matches previous result",
-        "originalTx": "Original read transfer",
-        "packed": "Packed increment",
-        "plannedAddress": "Planned address",
-        "rawData": "Raw data",
-        "read": "Read",
-        "reason": "End reason",
+        "address": "Register address",
         "register": "Register",
+        "read": "Read",
+        "value": "Value",
+        "ack": "Acknowledge",
+        "reason": "End reason",
         "responseTx": "Response transfer",
+        "originalTx": "Original read transfer",
+        "matchesPrevious": "Matches previous result",
+        "plannedAddress": "Planned address",
         "sizeBits": "Transfer bits",
-        "stickyFault": "Sticky fault",
-        "tx": "Transfer",
-        "value": "Value"
+        "packed": "Packed increment",
+        "rawData": "Raw data",
+        "stickyFault": "Sticky fault"
       }
     },
     "zh-CN": {
@@ -115,31 +144,31 @@
       },
       "events": {
         "access": "DP/AP访问",
-        "context-lost": "上下文丢失",
-        "memory-request": "候选内存访问",
-        "memory-result": "观测内存读取结果",
         "posted-result": "延迟读取结果",
         "resend-result": "重发读取结果",
-        "status": "DP状态"
+        "memory-request": "候选内存访问",
+        "memory-result": "观测内存读取结果",
+        "status": "DP状态",
+        "context-lost": "上下文丢失"
       },
       "eventFields": {
-        "ack": "应答",
-        "address": "寄存器地址",
+        "tx": "传输",
         "ap": "访问端口",
         "apIndex": "AP索引",
-        "matchesPrevious": "与上次结果一致",
-        "originalTx": "原始读取传输",
-        "packed": "打包自增",
-        "plannedAddress": "候选地址",
-        "rawData": "原始数据",
-        "read": "读取",
-        "reason": "结束原因",
+        "address": "寄存器地址",
         "register": "寄存器",
+        "read": "读取",
+        "value": "数值",
+        "ack": "应答",
+        "reason": "结束原因",
         "responseTx": "响应传输",
+        "originalTx": "原始读取传输",
+        "matchesPrevious": "与上次结果一致",
+        "plannedAddress": "候选地址",
         "sizeBits": "传输位数",
-        "stickyFault": "粘滞错误",
-        "tx": "传输",
-        "value": "数值"
+        "packed": "打包自增",
+        "rawData": "原始数据",
+        "stickyFault": "粘滞错误"
       }
     }
   }

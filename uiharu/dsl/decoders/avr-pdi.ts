@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** AVR XMEGA PDI: Microchip XMEGA A manual8077I §§29.3–29.6 and AVR1612.
  * Independent synchronous character/instruction parser. Fixed state, no repeat buffer. */
-import type { Channel, Range, Tick, Provenance, bool, u8, u32, u64 } from 'uiharu'
+import type { Channel, Measure, Range, Tick, Provenance, bool, u8, u32, u64 } from 'uiharu'
 import {
   LogicDecoder,
   defineLogicDecoder,
@@ -27,16 +27,30 @@ export type Event =
   | { kind: 'break' }
   | {
       kind: 'instruction'
-      op: u64
+      op: Measure<u64, 'id'>
       command: Command
       opcode: u8
-      repeat: u64
+      repeat: Measure<u64, 'count'>
       pointerMode: u8
       controlRegister: u8
     }
-  | { kind: 'operand-byte'; op: u64; iteration: u64; index: u8; role: Role; value: u8 }
-  | { kind: 'value'; op: u64; iteration: u64; role: Role; value: u32; address: u32 | undefined }
-  | { kind: 'end'; op: u64; reason: End }
+  | {
+      kind: 'operand-byte'
+      op: Measure<u64, 'id'>
+      iteration: Measure<u64, 'count'>
+      index: Measure<u8, 'count'>
+      role: Role
+      value: u8
+    }
+  | {
+      kind: 'value'
+      op: Measure<u64, 'id'>
+      iteration: Measure<u64, 'count'>
+      role: Role
+      value: u32
+      address: u32 | undefined
+    }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('avr-pdi.events', 1).roles({
   character: { role: 'data', errorWhen: [{ parityOk: false }, { stopOk: false }] },
   break: 'control',

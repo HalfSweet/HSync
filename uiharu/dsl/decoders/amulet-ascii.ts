@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Provenance, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, Provenance, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over, join } from 'uiharu'
 import { uartEvents, type UartEvent } from './uart'
 export type EndReason = 'complete' | 'incomplete' | 'aborted' | 'invalid' | 'unsupported'
@@ -11,10 +11,10 @@ function validate(config: DeviceConfig): string | undefined {
   return undefined
 }
 export type DeviceEvent =
-  | { kind: 'begin'; frame: u64; code: u8 }
-  | { kind: 'byte'; frame: u64; offset: u32; value: u8 }
-  | { kind: 'field'; frame: u64; field: Field; value: u32; valid: bool }
-  | { kind: 'end'; frame: u64; reason: EndReason }
+  | { kind: 'begin'; frame: Measure<u64, 'id'>; code: u8 }
+  | { kind: 'byte'; frame: Measure<u64, 'id'>; offset: Measure<u32, 'count'>; value: u8 }
+  | { kind: 'field'; frame: Measure<u64, 'id'>; field: Field; value: u32; valid: bool }
+  | { kind: 'end'; frame: Measure<u64, 'id'>; reason: EndReason }
 export const deviceEvents = eventSchema<DeviceEvent>('amulet-ascii.events', 1).roles({
   begin: 'command',
   byte: 'data',

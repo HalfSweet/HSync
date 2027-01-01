@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /* eslint-disable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- Empty DSL records and explicit integer-width casts carry IR meaning. */
 /** Original bounded consumer of the canonical native network contract. */
-import type { HexU64, Provenance, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { HexU64, Measure, Provenance, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
 import { onewireEvents, type OneWireEvent } from '../contracts/onewire'
 function crc8(crc: u8, byte: u8): u8 {
@@ -28,18 +28,18 @@ export type Reason = 'truncated' | 'family' | 'input-error'
 export type Event =
   | { kind: 'rom'; id: HexU64; crcOk: bool }
   | { kind: 'command'; code: u8; command: Command }
-  | { kind: 'data'; index: u8; value: u8 }
+  | { kind: 'data'; index: Measure<u8, 'count'>; value: u8 }
   | {
       kind: 'temperature'
       raw: u16
-      microCelsius: u32
+      microCelsius: Measure<u32, '°C', -6>
       negative: bool
-      resolution: u8
+      resolution: Measure<u8, 'count'>
       crcOk: bool
     }
   | { kind: 'pio'; a: bool; b: bool; latchA: bool; latchB: bool; valid: bool }
   | { kind: 'chain'; state: Chain; inverseOk: bool }
-  | { kind: 'status'; value: u8; count: u8 }
+  | { kind: 'status'; value: u8; count: Measure<u8, 'count'> }
   | { kind: 'check'; check: Check; ok: bool; value: u8 }
   | { kind: 'error'; reason: Reason }
 export const events = eventSchema<Event>('ds28ea00.events', 1).roles({
@@ -337,7 +337,7 @@ export const device = defineStreamDecoder({
         value: 'Value',
         negative: 'Negative temperature',
         raw: 'Raw',
-        microCelsius: 'Microcelsius',
+        microCelsius: 'Temperature magnitude',
         resolution: 'Resolution',
         a: 'A',
         b: 'B',
@@ -375,7 +375,7 @@ export const device = defineStreamDecoder({
         index: '字节索引',
         value: '数值',
         raw: '原始温度',
-        microCelsius: '温度绝对值（微摄氏度）',
+        microCelsius: '温度绝对值',
         resolution: '分辨率',
         a: 'PIOA电平',
         b: 'PIOB电平',

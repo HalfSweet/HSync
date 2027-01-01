@@ -18,24 +18,34 @@
     {
       "kind": "begin",
       "role": "address",
-      "fields": ["frame", "address", "function", "exception", "partial"],
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        "address",
+        "function",
+        "exception",
+        "partial"
+      ],
       "errorWhen": [{ "exception": true }]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["frame", "offset", "bytes"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        { "name": "offset", "quantity": { "unit": "count" } },
+        "bytes"
+      ]
     },
     {
       "kind": "crc",
       "role": "check",
-      "fields": ["frame", "value", "ok"],
+      "fields": [{ "name": "frame", "quantity": { "unit": "id" } }, "value", "ok"],
       "errorWhen": [{ "ok": false }]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["frame", "reason"]
+      "fields": [{ "name": "frame", "quantity": { "unit": "id" } }, "reason"]
     }
   ]
 }

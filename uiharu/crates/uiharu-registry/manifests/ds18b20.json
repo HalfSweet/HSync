@@ -18,38 +18,47 @@
     {
       "kind": "command",
       "role": "command",
-      "fields": ["tx", "code"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "code"]
     },
     {
       "kind": "scratchpad",
       "role": "data",
-      "fields": ["tx", "bytes", "crcOk", "temperatureRaw", "th", "tl", "config", "resolution"],
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "bytes",
+        "crcOk",
+        "temperatureRaw",
+        "th",
+        "tl",
+        "config",
+        { "name": "resolution", "quantity": { "unit": "count" } }
+      ],
       "errorWhen": [{ "crcOk": false }]
     },
     {
       "kind": "partial-scratchpad",
       "role": "data",
-      "fields": ["tx", "bytes", "temperatureRaw"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "bytes", "temperatureRaw"]
     },
     {
       "kind": "write-scratchpad",
       "role": "data",
-      "fields": ["tx", "th", "tl", "config"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "th", "tl", "config"]
     },
     {
       "kind": "power-supply",
       "role": "data",
-      "fields": ["tx", "parasite"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "parasite"]
     },
     {
       "kind": "unknown-command",
       "role": "error",
-      "fields": ["tx", "code"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "code"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     }
   ]
 }

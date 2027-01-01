@@ -4,7 +4,7 @@
  * Public manufacturer specification: https://www.st.com/resource/en/datasheet/st25r3916.pdf .
  * Each transfer is bounded state and streaming data. Partial CS frames are skipped;
  * missing required data closes incomplete/aborted rather than inventing bytes. */
-import type { bool, Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
+import type { Measure, bool, Provenance, Transaction, u8, u16, u32, u64 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type RegisterName =
@@ -235,23 +235,37 @@ export type Field =
   | 'fifo-underflow'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'unsupported'
 export type Event =
-  | { kind: 'begin'; tx: u64 }
-  | { kind: 'command'; tx: u64; opcode: u8; address: u16; read: bool; status: u8 | undefined }
+  | { kind: 'begin'; tx: Measure<u64, 'id'> }
+  | {
+      kind: 'command'
+      tx: Measure<u64, 'id'>
+      opcode: u8
+      address: u16
+      read: bool
+      status: u8 | undefined
+    }
   | {
       kind: 'register'
-      tx: u64
+      tx: Measure<u64, 'id'>
       space: Space
       address: u16
       register: RegisterName
       value: u8
       read: bool
     }
-  | { kind: 'data'; tx: u64; offset: u32; address: u16; value: u8; read: bool }
-  | { kind: 'direct'; tx: u64; command: Direct }
-  | { kind: 'space'; tx: u64; space: Space }
-  | { kind: 'operation'; tx: u64; operation: Operation }
-  | { kind: 'field'; tx: u64; address: u16; field: Field; value: u32 }
-  | { kind: 'end'; tx: u64; reason: End }
+  | {
+      kind: 'data'
+      tx: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
+      address: u16
+      value: u8
+      read: bool
+    }
+  | { kind: 'direct'; tx: Measure<u64, 'id'>; command: Direct }
+  | { kind: 'space'; tx: Measure<u64, 'id'>; space: Space }
+  | { kind: 'operation'; tx: Measure<u64, 'id'>; operation: Operation }
+  | { kind: 'field'; tx: Measure<u64, 'id'>; address: u16; field: Field; value: u32 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
 export const events = eventSchema<Event>('st25r39xx-spi.events', 1).roles({
   begin: 'framing',
   command: 'command',

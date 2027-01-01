@@ -41,17 +41,22 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx", "partial"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "partial"]
     },
     {
       "kind": "bit",
       "role": "data",
-      "fields": ["tx", "di", "do"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "di", "do"]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "bits", "reason", "do"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "bits", "quantity": { "unit": "count" } },
+        "reason",
+        "do"
+      ]
     }
   ]
 }

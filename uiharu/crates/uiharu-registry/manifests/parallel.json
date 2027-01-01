@@ -34,7 +34,7 @@
     {
       "kind": "word",
       "role": "data",
-      "fields": ["value", "bits", "initial"]
+      "fields": ["value", { "name": "bits", "quantity": { "unit": "count" } }, "initial"]
     }
   ]
 }

@@ -3,7 +3,7 @@
 /** Original PS/2 Set 2 and standard three-byte mouse consumer. Wire facts:
  * Microchip AVR313/AN1235; Holtek HT82K629B keyboard command table;
  * Infineon PS2D software module datasheet. No keyboard layout is inferred. */
-import type { Provenance, Range, Tick, bool, u8, u16 } from 'uiharu'
+import type { Measure, Provenance, Range, Tick, bool, u8, u16 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
 import { ps2Events, type Ps2Event } from '../contracts/ps2'
 export type Mode =
@@ -25,16 +25,16 @@ export type Event =
   | {
       kind: 'mouse'
       buttons: u8
-      x: u16
+      x: Measure<u16, 'count'>
       xNegative: bool
-      y: u16
+      y: Measure<u16, 'count'>
       yNegative: bool
       xOverflow: bool
       yOverflow: bool
     }
-  | { kind: 'wheel'; buttons: u8; magnitude: u8; negative: bool }
+  | { kind: 'wheel'; buttons: u8; magnitude: Measure<u8, 'count'>; negative: bool }
   | { kind: 'command'; value: u8; parameter: bool }
-  | { kind: 'reply'; command: u8 | undefined; index: u8; value: u8 }
+  | { kind: 'reply'; command: u8 | undefined; index: Measure<u8, 'count'>; value: u8 }
   | { kind: 'status'; value: u8 }
   | { kind: 'error'; reason: Reason }
 export const events = eventSchema<Event>('ps2-device.events', 1).roles({

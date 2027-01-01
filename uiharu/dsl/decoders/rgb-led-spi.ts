@@ -4,14 +4,21 @@
  * alignment starts at the first complete byte; a gap suspends alignment until
  * an observed clean CS assertion. CS-less captures therefore require a fresh
  * capture after a gap. Optional framed mode starts each clean selected frame. */
-import type { Provenance, Range, Tick, bool, u8, u32, u64 } from 'uiharu'
+import type { Measure, Provenance, Range, Tick, bool, u8, u32, u64 } from 'uiharu'
 import { StreamDecoder, at, defineStreamDecoder, eventSchema, join, oneOf } from 'uiharu'
 import { spiEvents, type SpiEvent } from './spi'
 export type Order = 'rgb' | 'rbg' | 'grb' | 'gbr' | 'brg' | 'bgr'
 export type End = 'complete' | 'incomplete' | 'aborted'
 export type Event =
-  | { kind: 'pixel'; tx: u64; index: u32; red: u8; green: u8; blue: u8 }
-  | { kind: 'end'; tx: u64; pixels: u32; reason: End }
+  | {
+      kind: 'pixel'
+      tx: Measure<u64, 'id'>
+      index: Measure<u32, 'count'>
+      red: u8
+      green: u8
+      blue: u8
+    }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; pixels: Measure<u32, 'count'>; reason: End }
 export const events = eventSchema<Event>('rgb-led-spi.events', 1).roles({
   pixel: 'data',
   end: 'framing',

@@ -18,7 +18,7 @@
  * - a gap or the end of the samples while chip select is asserted aborts the transaction.
  */
 
-import type { Channel, ItemOf, Levels, Range, Tick, bool, u64, u8 } from 'uiharu'
+import type { Channel, ItemOf, Levels, Measure, Range, Tick, bool, u64, u8 } from 'uiharu'
 import {
   LogicDecoder,
   MAX_CHANNELS,
@@ -49,11 +49,11 @@ export type SpiEvent =
   /** Chip select was asserted. `partial`: it was already asserted when the samples began (at
    * the start of the capture or after a gap), so earlier words of this transaction were not
    * seen. */
-  | { kind: 'begin'; tx: TxId; partial: bool }
+  | { kind: 'begin'; tx: Measure<TxId, 'id'>; partial: bool }
   /** A word was shifted on both lines; a line that is not connected reads `undefined`. */
-  | { kind: 'word'; tx: TxId; mosi: u8 | undefined; miso: u8 | undefined }
+  | { kind: 'word'; tx: Measure<TxId, 'id'>; mosi: u8 | undefined; miso: u8 | undefined }
   /** The transaction ended. */
-  | { kind: 'end'; tx: TxId; reason: EndReason }
+  | { kind: 'end'; tx: Measure<TxId, 'id'>; reason: EndReason }
 
 /** The schema of SPI event streams: framed by chip select, a transaction's items are its
  * words. */

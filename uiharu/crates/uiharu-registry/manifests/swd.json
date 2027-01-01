@@ -42,30 +42,36 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "request",
       "role": "command",
-      "fields": ["tx", "apndp", "rnw", "addr", "parityOk"],
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "apndp",
+        "rnw",
+        "addr",
+        "parityOk"
+      ],
       "errorWhen": [{ "parityOk": false }]
     },
     {
       "kind": "ack",
       "role": "handshake",
-      "fields": ["tx", "value"],
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "value"],
       "errorWhen": [{ "value": "fault" }]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["tx", "value", "parityOk", "fromTarget"],
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "value", "parityOk", "fromTarget"],
       "errorWhen": [{ "parityOk": false }]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason"]
     },
     {
       "kind": "line-reset",

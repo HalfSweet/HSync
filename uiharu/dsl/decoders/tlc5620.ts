@@ -5,7 +5,7 @@
  * LOAD falling latches the last eleven bits (leading byte padding is allowed).
  * LDAC low updates immediately; its falling edge updates all known DAC latches.
  * Per-DAC references are explicit integer microvolts. No analog settling claim. */
-import type { Channel, Levels, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
+import type { Channel, Levels, Measure, Range, Tick, bool, u8, u16, u32, u64 } from 'uiharu'
 import {
   LogicDecoder,
   at,
@@ -23,16 +23,16 @@ export type End = 'complete' | 'incomplete' | 'aborted'
 export type DeviceEvent =
   | {
       kind: 'dac'
-      tx: u64
-      channel: u8
+      tx: Measure<u64, 'id'>
+      channel: Measure<u8, 'count'>
       doubleRange: bool
       code: u8
-      microvolts: u32
+      microvolts: Measure<u32, 'V', -6>
       latched: bool
     }
-  | { kind: 'voltage-update'; channel: u8; microvolts: u32 }
+  | { kind: 'voltage-update'; channel: Measure<u8, 'count'>; microvolts: Measure<u32, 'V', -6> }
   | { kind: 'update-all'; knownMask: u8 }
-  | { kind: 'end'; tx: u64; reason: End; bits: u8 }
+  | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End; bits: Measure<u8, 'count'> }
 export const deviceEvents = eventSchema<DeviceEvent>('tlc5620.events', 1).roles({
   dac: 'data',
   'voltage-update': 'data',
@@ -46,10 +46,10 @@ export interface Config {
   ldac: Channel | undefined
   ldacLowWhenAbsent: bool
   wordAligned: bool
-  vrefAMicrovolts: u32
-  vrefBMicrovolts: u32
-  vrefCMicrovolts: u32
-  vrefDMicrovolts: u32
+  vrefAMicrovolts: Measure<u32, 'V', -6>
+  vrefBMicrovolts: Measure<u32, 'V', -6>
+  vrefCMicrovolts: Measure<u32, 'V', -6>
+  vrefDMicrovolts: Measure<u32, 'V', -6>
 }
 function highest(config: Config): u8 {
   return max(max(config.clk, config.data), max(config.load ?? 0, config.ldac ?? 0))
@@ -234,10 +234,10 @@ export const device = defineLogicDecoder({
         ldac: 'LDAC',
         ldacLowWhenAbsent: 'LDAC absent: low',
         wordAligned: 'Aligned start without LOAD',
-        vrefAMicrovolts: 'DAC A reference (µV)',
-        vrefBMicrovolts: 'DAC B reference (µV)',
-        vrefCMicrovolts: 'DAC C reference (µV)',
-        vrefDMicrovolts: 'DAC D reference (µV)',
+        vrefAMicrovolts: 'DAC A reference',
+        vrefBMicrovolts: 'DAC B reference',
+        vrefCMicrovolts: 'DAC C reference',
+        vrefDMicrovolts: 'DAC D reference',
       },
       events: {
         dac: 'Dac',
@@ -250,7 +250,7 @@ export const device = defineLogicDecoder({
         channel: 'Channel',
         doubleRange: 'Double Range',
         code: 'Code',
-        microvolts: 'Voltage (µV)',
+        microvolts: 'Voltage',
         latched: 'Latched',
         knownMask: 'Known Mask',
         reason: 'Reason',
@@ -268,10 +268,10 @@ export const device = defineLogicDecoder({
         ldac: 'LDAC',
         ldacLowWhenAbsent: '未接LDAC时按低电平',
         wordAligned: '未接LOAD时已对齐字',
-        vrefAMicrovolts: 'DAC A参考电压(µV)',
-        vrefBMicrovolts: 'DAC B参考电压(µV)',
-        vrefCMicrovolts: 'DAC C参考电压(µV)',
-        vrefDMicrovolts: 'DAC D参考电压(µV)',
+        vrefAMicrovolts: 'DAC A参考电压',
+        vrefBMicrovolts: 'DAC B参考电压',
+        vrefCMicrovolts: 'DAC C参考电压',
+        vrefDMicrovolts: 'DAC D参考电压',
       },
       events: {
         dac: 'DAC输出',
@@ -284,7 +284,7 @@ export const device = defineLogicDecoder({
         channel: '通道',
         doubleRange: '双倍量程',
         code: '编码',
-        microvolts: '电压（微伏）',
+        microvolts: '电压',
         latched: '已锁存',
         knownMask: '已知DAC掩码',
         reason: '结束原因',

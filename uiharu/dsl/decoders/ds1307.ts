@@ -4,7 +4,18 @@
  * Register pointers persist across STOP, but unknown pointers never become fabricated zeroes.
  * Bytes stream immediately; at most one unfinished two-byte semantic value is retained.
  */
-import type { ItemOf, Provenance, Tick, Transaction, bool, u16, u32, u64, u8 } from 'uiharu'
+import type {
+  ItemOf,
+  Measure,
+  Provenance,
+  Tick,
+  Transaction,
+  bool,
+  u16,
+  u32,
+  u64,
+  u8,
+} from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
@@ -24,11 +35,26 @@ export type Field =
   | 'clock-halted'
   | 'pm'
 export type DeviceEvent =
-  | { kind: 'begin'; op: u64; tx: u64; read: bool; ack: bool }
-  | { kind: 'pointer'; op: u64; register: u8; ack: bool }
-  | { kind: 'byte'; op: u64; register: u8 | undefined; value: u8; read: bool; ack: bool }
-  | { kind: 'field'; op: u64; register: u8; field: Field; value: u32; negative: bool; valid: bool }
-  | { kind: 'end'; op: u64; reason: OverlayEnd }
+  | { kind: 'begin'; op: Measure<u64, 'id'>; tx: Measure<u64, 'id'>; read: bool; ack: bool }
+  | { kind: 'pointer'; op: Measure<u64, 'id'>; register: u8; ack: bool }
+  | {
+      kind: 'byte'
+      op: Measure<u64, 'id'>
+      register: u8 | undefined
+      value: u8
+      read: bool
+      ack: bool
+    }
+  | {
+      kind: 'field'
+      op: Measure<u64, 'id'>
+      register: u8
+      field: Field
+      value: u32
+      negative: bool
+      valid: bool
+    }
+  | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
 export const deviceEvents = eventSchema<DeviceEvent>('ds1307.events', 1).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',

@@ -18,22 +18,34 @@
     {
       "kind": "frame-begin",
       "role": "framing",
-      "fields": ["frame"]
+      "fields": [{ "name": "frame", "quantity": { "unit": "id" } }]
     },
     {
       "kind": "led",
       "role": "data",
-      "fields": ["frame", "index", "brightness", "blue", "green", "red"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        { "name": "index", "quantity": { "unit": "count" } },
+        { "name": "brightness", "quantity": { "unit": "count" } },
+        "blue",
+        "green",
+        "red"
+      ]
     },
     {
       "kind": "frame-end",
       "role": "framing",
-      "fields": ["frame", "leds", "endBits", "reason"]
+      "fields": [
+        { "name": "frame", "quantity": { "unit": "id" } },
+        { "name": "leds", "quantity": { "unit": "count" } },
+        { "name": "endBits", "quantity": { "unit": "count" } },
+        "reason"
+      ]
     },
     {
       "kind": "error",
       "role": "error",
-      "fields": ["frame", "reason"]
+      "fields": [{ "name": "frame", "quantity": { "unit": "id" } }, "reason"]
     }
   ]
 }

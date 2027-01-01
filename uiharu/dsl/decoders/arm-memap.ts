@@ -8,7 +8,7 @@
  * JTAG's OK/FAULT acknowledgement cannot establish success. Events therefore distinguish
  * admitted requests, captured prior responses and planned addresses from proven memory data.
  */
-import type { Provenance, Range, Tick, bool, u32, u64, u8 } from 'uiharu'
+import type { Measure, Provenance, Range, Tick, bool, u32, u64, u8 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema } from 'uiharu'
 import { jtagDpEvents, type JtagDpEvent } from '../contracts/jtag-dp'
 
@@ -21,7 +21,7 @@ export type RegisterName =
 export type ArmMemapEvent =
   | {
       kind: 'request'
-      scan: u64
+      scan: Measure<u64, 'id'>
       ap: bool
       apIndex: u8 | undefined
       register: RegisterName
@@ -31,32 +31,32 @@ export type ArmMemapEvent =
     }
   | {
       kind: 'response'
-      scan: u64
-      responseScan: u64
+      scan: Measure<u64, 'id'>
+      responseScan: Measure<u64, 'id'>
       value: u32
       register: RegisterName
       okOrFault: bool
     }
   | {
       kind: 'memory-request'
-      scan: u64
+      scan: Measure<u64, 'id'>
       apIndex: u8
       plannedAddress: u32 | undefined
-      sizeBits: u8 | undefined
+      sizeBits: Measure<u8, 'count'> | undefined
       packed: bool
       read: bool
       rawData: u32
     }
   | {
       kind: 'memory-response'
-      scan: u64
-      responseScan: u64
+      scan: Measure<u64, 'id'>
+      responseScan: Measure<u64, 'id'>
       plannedAddress: u32 | undefined
       rawData: u32
       okOrFault: bool
     }
-  | { kind: 'status'; scan: u64; value: u32; stickyFault: bool }
-  | { kind: 'wait'; scan: u64 }
+  | { kind: 'status'; scan: Measure<u64, 'id'>; value: u32; stickyFault: bool }
+  | { kind: 'wait'; scan: Measure<u64, 'id'> }
   | { kind: 'context-lost' }
 export const armMemapEvents = eventSchema<ArmMemapEvent>('arm-memap.events', 1).roles({
   request: 'command',

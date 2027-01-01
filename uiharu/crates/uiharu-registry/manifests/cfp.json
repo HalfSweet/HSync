@@ -52,17 +52,17 @@
       },
       "events": {
         "address": "Register address",
-        "error": "Protocol error",
+        "register": "Register access",
         "identifier": "Module identifier",
-        "register": "Register access"
+        "error": "Protocol error"
       },
       "eventFields": {
         "address": "Address",
-        "module": "Module type",
         "read": "Read",
-        "reason": "Error reason",
+        "value": "Value",
         "region": "Register region",
-        "value": "Value"
+        "module": "Module type",
+        "reason": "Error reason"
       }
     },
     "zh-CN": {
@@ -73,17 +73,17 @@
       },
       "events": {
         "address": "寄存器地址",
-        "error": "协议错误",
+        "register": "寄存器访问",
         "identifier": "模块标识",
-        "register": "寄存器访问"
+        "error": "协议错误"
       },
       "eventFields": {
         "address": "地址",
-        "module": "模块类型",
         "read": "读取",
-        "reason": "错误原因",
+        "value": "数值",
         "region": "寄存器区域",
-        "value": "数值"
+        "module": "模块类型",
+        "reason": "错误原因"
       }
     }
   }

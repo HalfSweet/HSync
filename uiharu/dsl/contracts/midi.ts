@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Exact MIDI 1.0 transport contract; interpretation belongs to consumers. */
-import type { Bounded, bool, u8, u32, u64 } from 'uiharu'
+import type { Bounded, Measure, bool, u8, u32, u64 } from 'uiharu'
 import { eventSchema } from 'uiharu'
 export type ChannelStatus =
   | 'note-off'
@@ -20,8 +20,8 @@ export type ErrorReason =
 export type MidiEvent =
   | {
       kind: 'channel-message'
-      message: u64
-      channel: u8
+      message: Measure<u64, 'id'>
+      channel: Measure<u8, 'count'>
       status: ChannelStatus
       data1: u8
       data2: u8 | undefined
@@ -29,14 +29,24 @@ export type MidiEvent =
     }
   | {
       kind: 'system-common'
-      message: u64
+      message: Measure<u64, 'id'>
       status: CommonStatus
       data1: u8 | undefined
       data2: u8 | undefined
     }
   | { kind: 'realtime'; status: RealtimeStatus; byte: u8 }
-  | { kind: 'sysex'; message: u64; offset: u32; bytes: Bounded<u8, 32> }
-  | { kind: 'sysex-end'; message: u64; bytes: u32; reason: EndReason }
+  | {
+      kind: 'sysex'
+      message: Measure<u64, 'id'>
+      offset: Measure<u32, 'count'>
+      bytes: Bounded<u8, 32>
+    }
+  | {
+      kind: 'sysex-end'
+      message: Measure<u64, 'id'>
+      bytes: Measure<u32, 'count'>
+      reason: EndReason
+    }
   | { kind: 'error'; reason: ErrorReason; byte: u8 }
 export const midiEvents = eventSchema<MidiEvent>('midi.events', 1).roles({
   'channel-message': 'data',

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Original bounded consumer of the canonical native network contract. */
-import type { HexU64, Provenance, Range, Tick, bool, u8, u16 } from 'uiharu'
+import type { HexU64, Measure, Provenance, Range, Tick, bool, u8, u16 } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
 import { onewireEvents, type OneWireEvent } from '../contracts/onewire'
 function crc16(crc: u16, byte: u8): u16 {
@@ -28,7 +28,7 @@ export type Event =
   | { kind: 'rom'; id: HexU64; crcOk: bool; model: Model }
   | { kind: 'command'; code: u8; command: Command }
   | { kind: 'address'; address: u16 }
-  | { kind: 'data'; field: Field; index: u16; value: u8 }
+  | { kind: 'data'; field: Field; index: Measure<u16, 'count'>; value: u8 }
   | { kind: 'crc16'; value: u16; ok: bool }
   | { kind: 'status'; value: u8; success: bool }
   | { kind: 'error'; reason: Reason }

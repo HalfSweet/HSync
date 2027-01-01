@@ -5,7 +5,7 @@
  * https://hades.mech.northwestern.edu/images/c/c1/M4K_Software_Manual.pdf
  * and Microchip DS60001145 §20.2. No target memory effects are inferred.
  */
-import type { bool, u8, u16, u32, u64, Provenance, Tick, Range } from 'uiharu'
+import type { Measure, bool, u8, u16, u32, u64, Provenance, Tick, Range } from 'uiharu'
 import { StreamDecoder, defineStreamDecoder, eventSchema, over } from 'uiharu'
 import { jtagEvents, type JtagEvent } from './jtag-chain'
 export interface JtagEjtagConfig {
@@ -32,21 +32,33 @@ export type ErrorReason =
   | 'invalid-capture'
 export type JtagEjtagEvent =
   | { kind: 'reset' }
-  | { kind: 'instruction'; scan: u64; value: u8; register: RegisterName; captureOk: bool }
-  | { kind: 'register'; scan: u64; register: RegisterName; dataIn: u32; dataOut: u32 }
+  | {
+      kind: 'instruction'
+      scan: Measure<u64, 'id'>
+      value: u8
+      register: RegisterName
+      captureOk: bool
+    }
+  | {
+      kind: 'register'
+      scan: Measure<u64, 'id'>
+      register: RegisterName
+      dataIn: u32
+      dataOut: u32
+    }
   | {
       kind: 'idcode'
-      scan: u64
+      scan: Measure<u64, 'id'>
       value: u32
       version: u8
       part: u16
       manufacturer: u16
       lsbOk: bool
     }
-  | { kind: 'implementation'; scan: u64; value: u32; version: u8 }
+  | { kind: 'implementation'; scan: Measure<u64, 'id'>; value: u32; version: u8 }
   | {
       kind: 'control'
-      scan: u64
+      scan: Measure<u64, 'id'>
       dataIn: u32
       dataOut: u32
       pracc: bool
@@ -58,7 +70,7 @@ export type JtagEjtagEvent =
     }
   | {
       kind: 'processor-completion-request'
-      scan: u64
+      scan: Measure<u64, 'id'>
       address: u32 | undefined
       dataIn: u32 | undefined
       dataOut: u32 | undefined
@@ -66,15 +78,15 @@ export type JtagEjtagEvent =
     }
   | {
       kind: 'fastdata'
-      scan: u64
+      scan: Measure<u64, 'id'>
       completionRequested: bool
       successFlag: bool
       completed: bool
       dataIn: u32
       dataOut: u32
     }
-  | { kind: 'bypass'; scan: u64; dataIn: bool; dataOut: bool }
-  | { kind: 'error'; scan: u64; bits: u32; reason: ErrorReason }
+  | { kind: 'bypass'; scan: Measure<u64, 'id'>; dataIn: bool; dataOut: bool }
+  | { kind: 'error'; scan: Measure<u64, 'id'>; bits: Measure<u32, 'count'>; reason: ErrorReason }
 export const jtagEjtagEvents = eventSchema<JtagEjtagEvent>('jtag-ejtag.events', 1).roles({
   reset: 'framing',
   instruction: 'control',

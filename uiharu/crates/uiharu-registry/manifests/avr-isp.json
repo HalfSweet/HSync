@@ -18,18 +18,27 @@
     {
       "kind": "instruction",
       "role": "command",
-      "fields": ["op", "tx", "command", "address", "dataIn", "dataOut", "inSync", "bytes"],
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "command",
+        "address",
+        "dataIn",
+        "dataOut",
+        "inSync",
+        "bytes"
+      ],
       "errorWhen": [{ "inSync": false }]
     },
     {
       "kind": "unknown",
       "role": "error",
-      "fields": ["tx", "bytes"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "bytes"]
     },
     {
       "kind": "error",
       "role": "error",
-      "fields": ["tx", "reason", "bytes"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "reason", "bytes"]
     }
   ]
 }

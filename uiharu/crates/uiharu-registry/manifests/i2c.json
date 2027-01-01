@@ -27,28 +27,41 @@
     {
       "kind": "begin",
       "role": "framing",
-      "fields": ["tx", "partial"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "partial"]
     },
     {
       "kind": "address",
       "role": "address",
-      "fields": ["tx", "address", "tenBit", "read", "ack"],
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "address",
+        "tenBit",
+        "read",
+        "ack"
+      ],
       "errorWhen": [{ "ack": false }]
     },
     {
       "kind": "data",
       "role": "data",
-      "fields": ["tx", "byte", "ack"]
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "byte", "ack"]
     },
     {
       "kind": "restart",
       "role": "framing",
-      "fields": ["tx", "droppedBits"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        { "name": "droppedBits", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "end",
       "role": "framing",
-      "fields": ["tx", "reason", "droppedBits"]
+      "fields": [
+        { "name": "tx", "quantity": { "unit": "id" } },
+        "reason",
+        { "name": "droppedBits", "quantity": { "unit": "count" } }
+      ]
     }
   ]
 }
