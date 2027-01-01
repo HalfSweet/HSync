@@ -125,3 +125,152 @@ fn external_enum_constructors_require_the_single_payload_field() {
         "{messages:?}"
     );
 }
+
+#[test]
+fn recursive_records_and_unions_are_rejected_without_infinite_recursion() {
+    let mut direct = module();
+    direct["types"].as_array_mut().expect("types").push(json!({
+        "name": "Node",
+        "type": "record",
+        "fields": [{ "name": "next", "type": { "option": "Node" } }]
+    }));
+    let messages = diagnostics(direct);
+    assert!(
+        messages.iter().any(|m| m.contains("recursive")),
+        "{messages:?}"
+    );
+
+    let mut mutual = module();
+    let types = mutual["types"].as_array_mut().expect("types");
+    types.push(json!({
+        "name": "Left",
+        "type": "record",
+        "fields": [{ "name": "right", "type": "Right" }]
+    }));
+    types.push(json!({
+        "name": "Right",
+        "type": "union",
+        "variants": [{ "name": "branch", "fields": [{ "name": "left", "type": "Left" }] }]
+    }));
+    let messages = diagnostics(mutual);
+    assert!(
+        messages.iter().any(|m| m.contains("recursive")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn dead_branches_and_unreachable_awaits_do_not_satisfy_loop_progress() {
+    let base_decoder = |loop_body: Value| {
+        json!({
+            "ir": 1,
+            "name": "spin-check",
+            "types": [
+                { "name": "Cfg", "type": "record", "fields": [] },
+                { "name": "Ev", "type": "union", "variants": [{ "name": "tick", "fields": [] }] }
+            ],
+            "contracts": [{ "schema": { "name": "spin.events", "version": 1 }, "event": "Ev" }],
+            "decoder": {
+                "name": "spin-check",
+                "category": "line",
+                "config": { "type": "Cfg", "defaults": {} },
+                "input": { "kind": "logic" },
+                "output": { "schema": { "name": "spin.events", "version": 1 } },
+                "methods": [{
+                    "name": "run",
+                    "async": true,
+                    "body": [{ "stmt": "loop", "body": loop_body }]
+                }]
+            }
+        })
+    };
+
+    let false_break = base_decoder(json!([
+        {
+            "stmt": "if",
+            "cond": { "expr": "lit", "value": false },
+            "then": [{ "stmt": "break" }]
+        }
+    ]));
+    let messages = diagnostics(false_break);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("a loop waits, breaks or returns")),
+        "{messages:?}"
+    );
+
+    let dead_await = base_decoder(json!([
+        { "stmt": "continue" },
+        { "stmt": "expr", "expr": { "expr": "await", "op": { "op": "sample" } } }
+    ]));
+    let messages = diagnostics(dead_await);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("a loop waits, breaks or returns")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn block_breaks_u64_hex_literals_and_fixed_buf_validate() {
+    let valid = json!({
+        "ir": 1,
+        "name": "new-constructs",
+        "types": [
+            { "name": "Cfg", "type": "record", "fields": [] },
+            { "name": "Ev", "type": "union", "variants": [{ "name": "tick", "fields": [{ "name": "v", "type": "u64" }] }] }
+        ],
+        "contracts": [{ "schema": { "name": "nc.events", "version": 1 }, "event": "Ev" }],
+        "consts": [{ "name": "HIGH", "type": "u64", "value": "0xffffffffffffffff" }],
+        "functions": [{
+            "name": "calc",
+            "params": [{ "name": "x", "type": "u64" }],
+            "ret": "u64",
+            "body": [
+                {
+                    "stmt": "block",
+                    "label": "sw",
+                    "body": [
+                        {
+                            "stmt": "if",
+                            "cond": { "expr": "binary", "op": "eq", "left": { "expr": "local", "name": "x" }, "right": { "expr": "u64", "value": "0x8000000000000001" } },
+                            "then": [{ "stmt": "break", "label": "sw" }]
+                        }
+                    ]
+                },
+                { "stmt": "return", "value": { "expr": "local", "name": "HIGH" } }
+            ]
+        }],
+        "decoder": {
+            "name": "new-constructs",
+            "category": "line",
+            "config": { "type": "Cfg", "defaults": {} },
+            "input": { "kind": "logic" },
+            "output": { "schema": { "name": "nc.events", "version": 1 } },
+            "state": [{
+                "name": "buf",
+                "type": { "fixedBuf": "u8", "length": 8 },
+                "init": { "expr": "intrinsic", "name": "fixed-buf", "args": [{ "expr": "lit", "value": 8 }, { "expr": "lit", "value": 0 }] }
+            }],
+            "methods": [{
+                "name": "run",
+                "async": true,
+                "body": [{ "stmt": "loop", "body": [
+                    { "stmt": "expr", "expr": { "expr": "await", "op": { "op": "sample" } } }
+                ] }]
+            }]
+        }
+    });
+    assert_eq!(diagnostics(valid.clone()), Vec::<String>::new());
+
+    let mut bad_continue = valid;
+    bad_continue["functions"][0]["body"][0]["body"][0]["then"][0] =
+        json!({ "stmt": "continue", "label": "sw" });
+    let messages = diagnostics(bad_continue);
+    assert!(
+        messages.iter().any(|m| m.contains("outside a loop")),
+        "{messages:?}"
+    );
+}

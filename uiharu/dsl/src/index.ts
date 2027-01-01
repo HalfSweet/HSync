@@ -29,6 +29,14 @@ export type u16 = number & { readonly [width]?: 8 | 16 }
 export type u32 = number & { readonly [width]?: 8 | 16 | 32 }
 /** An unsigned 64-bit integer. */
 export type u64 = number & { readonly [width]?: 8 | 16 | 32 | 64 }
+/** Truncates or converts `value` (including `bigint` literals) to an 8-bit unsigned integer. */
+export declare function u8(value: number | bigint): u8
+/** Truncates or widens `value` (including `bigint` literals) to a 16-bit unsigned integer. */
+export declare function u16(value: number | bigint): u16
+/** Truncates or widens `value` (including `bigint` literals) to a 32-bit unsigned integer. */
+export declare function u32(value: number | bigint): u32
+/** Converts `value` (including full 64-bit `bigint` literals such as `0xffff_ffff_ffff_ffffn`) to `u64`. */
+export declare function u64(value: number | bigint): u64
 /** A u64 contract field serialized losslessly as hexadecimal text in JSON. */
 export type HexU64 = u64 & { readonly [hex]?: true }
 /** A validated numeric enum, with stable names for its generated Rust variants. */
@@ -48,6 +56,19 @@ export declare const MAX_CHANNELS: u8
  * items fit a bound at or above the batch's capacity. Exact arrays instead use homogeneous
  * tuples (`readonly [u8, u8, u8, u8]`), of length 1 through 32. */
 export type Bounded<T, N extends number> = readonly T[] & { readonly [bound]?: N }
+
+/** A mutable fixed-length buffer of `N` items held in decoder state or locals. */
+export interface FixedBuf<T, N extends number> {
+  readonly [bound]?: N
+  readonly length: u32
+  get(index: u64): T
+  set(index: u64, value: T): void
+  fill(value: T): void
+  [Symbol.iterator](): IterableIterator<T>
+}
+
+/** Creates a mutable fixed-length buffer of `length` items, all initialized to `fill`. */
+export declare function fixedBuf<T, N extends number>(length: N, fill: T): FixedBuf<T, N>
 
 // Provenance
 

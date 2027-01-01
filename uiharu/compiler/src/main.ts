@@ -36,5 +36,5 @@ for (const file of moduleFiles(project)) {
 }
 if (failed) process.exit(1)
 const fixtures = backendFixtures()
-await writeIrModules(outDir, modules)
-await writeIrModules(backendFixtureIr, fixtures)
+writeIrModules(outDir, modules)
+writeIrModules(backendFixtureIr, fixtures)

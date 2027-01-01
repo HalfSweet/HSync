@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! A module as the interpreter runs it: the instructions of its functions and methods, its
-//! types, its ports and configuration, and what the main loop needs to call its hooks.
+//! A module compiled into flat 3-address `u64`-slot register instructions, its layout table,
+//! its ports and configuration, and the hook indices through which the runtime drives it.
 
 use std::fmt;
 use std::sync::Arc;
@@ -9,10 +9,10 @@ use std::sync::Arc;
 use serde_json::Value as Json;
 use uiharu_core::SchemaId;
 use uiharu_core::dsl::Partial;
+use uiharu_ir::mir::{IntWidth, MirArithOp, MirCmpOp, TypeTable};
 use uiharu_ir::{Category, Diagnostic, Module, RequireKind};
 
-use crate::types::{Ty, TypeTable};
-use crate::value::{ArithOp, Width};
+use crate::layout::{LayoutId, LayoutTable};
 
 /// Why a module cannot be run.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -33,7 +33,7 @@ fn diagnostics(list: &[Diagnostic]) -> String {
         .join("; ")
 }
 
-/// A function or a method, by its index in [`Program::functions`].
+/// A function, method or thunk, by its index in [`Program::functions`].
 pub type FuncId = u32;
 
 /// The kind of decoder, by its input.
@@ -47,102 +47,39 @@ pub enum Kind {
     Bus,
 }
 
-/// A constant an instruction pushes.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Const {
-    Unit,
-    None,
-    Bool(bool),
-    Int(u64),
-    Enum(u16),
-    /// A unit variant of an externally tagged enum.
-    UnitVariant(u16),
-    Text(Arc<str>),
-}
-
-/// Where a place starts: a local of the frame or a field of the decoder's state.
+/// Base storage of an lvalue place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Base {
-    Local(u32),
-    Field(u32),
+pub enum PlaceRoot {
+    /// Frame-relative `u64` register offset.
+    Reg(u32),
+    /// Decoder-state `u64` slot offset.
+    State(u32),
 }
 
-/// A step into a place: a field by index, an item at a constant index, or an item at an
-/// index taken from the stack.
+/// Static slice place with no dynamic indexing or heap indirection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Field(u32),
-    At(u32),
-    Index,
+pub struct SimplePlace {
+    pub root: PlaceRoot,
+    pub slots: u32,
 }
 
-/// A place a value is read from or written to: a base and the steps into it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub base: Base,
-    pub steps: Vec<Step>,
-}
-
-impl Place {
-    pub fn local(slot: u32) -> Self {
-        Self {
-            base: Base::Local(slot),
-            steps: Vec::new(),
-        }
-    }
-
-    pub fn field(index: u32) -> Self {
-        Self {
-            base: Base::Field(index),
-            steps: Vec::new(),
-        }
-    }
-
-    /// How many indices the place takes from the stack.
-    pub fn dynamic_indices(&self) -> usize {
-        self.steps
-            .iter()
-            .filter(|step| matches!(step, Step::Index))
-            .count()
-    }
-}
-
-/// A comparison.
+/// One projection step along a dynamic or heap-indexed place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CmpOp {
-    Eq,
-    Ne,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-}
-
-/// A runtime helper, as an instruction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Intrinsic {
-    Min,
-    Max,
-    SaturatingSub,
-    CountOnes,
-    FromBool,
-    MulDiv,
-    MulDivCeil,
-    At,
-    One,
-    Over,
-    Join,
-    /// A mask of this many optional channels.
-    Mask(u32),
-    MaskHas,
-    MaskWith,
-    LevelsHigh,
-    Position,
-    Seek,
-    Consumed,
-    TxId,
-    TxPartial,
-    UnwrapOr,
+pub enum AccessStep {
+    /// Static inline slice offset (`offset`, `slots`) within a flat composite value.
+    Slice { offset: u32, slots: u32 },
+    /// Dynamic index read from `idx_reg` (`1` slot) into an inline `FixedArray` or `FixedBuf`.
+    InlineIndex {
+        idx_reg: u32,
+        len: u32,
+        item_slots: u32,
+    },
+    /// Dynamic index read from `idx_reg` (`1` slot) into a heap `Array` (`Bounded<T, N>`).
+    HeapArrayIndex {
+        idx_reg: u32,
+        item_slots: u32,
+        item_layout: Option<LayoutId>,
+    },
 }
 
 /// A question asked of a batch.
@@ -155,114 +92,368 @@ pub enum BatchQuery {
     At,
 }
 
-/// A runtime operation the body waits for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Op {
-    NextChange,
-    NextChangeBefore,
-    Sample,
-    Next,
-    Item,
-    ItemOrEnd,
-    Drain,
-    /// An event; `at` says whether its provenance is on the stack, under it.
-    Emit {
-        at: bool,
+/// Compiled segment of a formatted string message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompiledFormatPart {
+    Literal(Arc<str>),
+    Plain {
+        reg: u32,
+        slots: u32,
+        layout: LayoutId,
+    },
+    TextEnum {
+        reg: u32,
+        enum_idx: u32,
+    },
+    NumericEnum {
+        reg: u32,
+        enum_idx: u32,
     },
 }
 
-/// One instruction of a function. Expressions leave exactly one value on the stack;
-/// statements leave none.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Instr {
-    Const(Const),
-    LoadLocal(u32),
-    StoreLocal(u32),
-    /// Pushes the value at a place; the place's dynamic indices are popped first.
-    LoadPath(Place),
-    /// Pops a value into a place; the place's dynamic indices are under it.
-    StorePath(Place),
-    /// Moves the value out of a place, leaving nothing there.
-    TakePath(Place),
-    Pop,
-    Dup,
-    Swap,
-    /// Pops a record or union value and pushes its field.
-    GetField(u32),
-    /// Pops an index and an array and pushes the item.
-    Index,
-    MakeRecord(u32),
-    MakeVariant {
-        tag: u16,
-        fields: u32,
+/// Pure/synchronous runtime helper instruction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyncIntrinsic {
+    Min {
+        dst: u32,
+        lhs: u32,
+        rhs: u32,
     },
-    MakeArray(u32),
-    Binary {
-        op: ArithOp,
-        width: Width,
+    Max {
+        dst: u32,
+        lhs: u32,
+        rhs: u32,
     },
-    Compare(CmpOp),
-    Not,
-    BitNot(Width),
-    /// Truncates an integer to a width.
-    Narrow(Width),
-    /// Pops an enum value and pushes its name as text.
-    EnumName(u32),
-    Jump(u32),
-    JumpIfFalse(u32),
-    JumpIfTrue(u32),
-    /// Pops a value and pushes whether it is the missing value of an option.
-    IsNone,
-    /// Pops a union value and pushes whether it is this variant.
-    IsVariant(u16),
-    /// Pops a value and pushes whether it equals one of these.
-    IsIn(Vec<Const>),
-    /// Pops a record or union value and stores the fields named into locals.
-    Destructure(Vec<(u32, u32)>),
-    /// The next item of the array in `array`, counted by `index`, into `var`; jumps to `end`
-    /// when there is none.
-    ForEachNext {
-        array: u32,
-        index: u32,
-        var: u32,
+    SaturatingSub {
+        dst: u32,
+        lhs: u32,
+        rhs: u32,
+    },
+    CountOnes {
+        dst: u32,
+        src: u32,
+    },
+    MulDiv {
+        dst: u32,
+        a: u32,
+        b: u32,
+        c: u32,
+        ceil: bool,
+    },
+    At {
+        dst: u32,
+        tick: u32,
+    },
+    One {
+        dst: u32,
+        tick: u32,
+    },
+    Over {
+        dst: u32,
+        start: u32,
         end: u32,
+        settled: u32,
     },
-    /// Calls a function: its parameters are popped, its result is pushed, then the final
-    /// values of its mutable record parameters, in order.
-    Call(FuncId),
-    Ret,
-    /// Pops an option; a missing value cuts the body.
-    Required,
-    /// Pops this many values and pushes their text.
-    Format(u32),
-    Intrinsic(Intrinsic),
-    NewBatch(u32),
-    /// Pops the provenance, the item and the batch; pushes the batch.
-    BatchPush,
-    /// Pops the batch; pushes the batch, then what it held.
-    BatchTake,
-    /// Pops the batch; pushes it emptied.
-    BatchClear,
-    /// Pops the batch; pushes the answer.
-    BatchQuery(BatchQuery),
-    Await(Op),
+    Join {
+        dst: u32,
+        lhs: u32,
+        rhs: u32,
+    },
+    /// `args` are register offsets of `Option<u8>` (`2` slots each: `[is_some, ch]`).
+    Mask {
+        dst: u32,
+        args: Box<[u32]>,
+    },
+    MaskHas {
+        dst: u32,
+        mask: u32,
+        ch: u32,
+    },
+    MaskWith {
+        dst: u32,
+        mask: u32,
+        ch: u32,
+    },
+    LevelsHigh {
+        dst: u32,
+        levels: u32,
+        ch: u32,
+    },
+    Position {
+        dst: u32,
+    },
+    Seek {
+        tick: u32,
+    },
+    Consumed {
+        dst: u32,
+    },
+    TxId {
+        dst: u32,
+    },
+    TxPartial {
+        dst: u32,
+    },
 }
 
-/// A function or method, compiled.
-#[derive(Clone, Debug, PartialEq)]
+/// Mutable parameter copy-out metadata (`callee_param_off` -> `caller_dst_off`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyOut {
+    pub callee_off: u32,
+    pub caller_dst: u32,
+    pub slots: u32,
+    pub layout: Option<LayoutId>,
+}
+
+/// Argument copy descriptor for a synchronous or async call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallArgCopy {
+    pub caller_src: u32,
+    pub callee_off: u32,
+    pub slots: u32,
+    pub layout: Option<LayoutId>,
+}
+
+/// Awaited runtime operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AwaitOp {
+    NextChange {
+        dst: Option<u32>,
+        mask: u32,
+    },
+    NextChangeBefore {
+        dst: Option<u32>,
+        mask: u32,
+        until: u32,
+    },
+    Sample {
+        dst: Option<u32>,
+    },
+    Next {
+        dst: Option<u32>,
+        event_layout: LayoutId,
+        event_slots: u32,
+    },
+    Item {
+        dst: Option<u32>,
+        item_layout: LayoutId,
+        item_slots: u32,
+    },
+    ItemOrEnd {
+        dst: Option<u32>,
+        item_layout: LayoutId,
+        item_slots: u32,
+    },
+    Drain,
+    Emit {
+        event_reg: u32,
+        event_slots: u32,
+        at_reg: Option<u32>,
+    },
+}
+
+/// Flat 3-address register VM instruction operating on `u64` slots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RegInstr {
+    LoadImm {
+        dst: u32,
+        value: u64,
+    },
+    Zero {
+        dst: u32,
+        slots: u32,
+    },
+    LoadText {
+        dst: u32,
+        text: Arc<str>,
+    },
+    CopyReg {
+        dst: u32,
+        src: u32,
+        slots: u32,
+        layout: Option<LayoutId>,
+    },
+    LoadState {
+        dst: u32,
+        state_off: u32,
+        slots: u32,
+        layout: Option<LayoutId>,
+    },
+    StoreState {
+        state_off: u32,
+        src: u32,
+        slots: u32,
+        layout: Option<LayoutId>,
+    },
+    LoadPlace {
+        dst: u32,
+        root: PlaceRoot,
+        root_slots: u32,
+        steps: Box<[AccessStep]>,
+        leaf_slots: u32,
+        leaf_layout: Option<LayoutId>,
+    },
+    StorePlace {
+        root: PlaceRoot,
+        root_slots: u32,
+        steps: Box<[AccessStep]>,
+        src: u32,
+        leaf_slots: u32,
+        leaf_layout: Option<LayoutId>,
+    },
+    FillSlots {
+        dst: PlaceRoot,
+        src: u32,
+        item_slots: u32,
+        count: u32,
+        item_layout: Option<LayoutId>,
+    },
+    IndexInline {
+        dst: u32,
+        src: u32,
+        idx_reg: u32,
+        len: u32,
+        item_slots: u32,
+        item_layout: Option<LayoutId>,
+    },
+    MakeHeapArray {
+        dst: u32,
+        src: u32,
+        count: u32,
+        item_slots: u32,
+        item_layout: Option<LayoutId>,
+    },
+    IndexHeapArray {
+        dst: u32,
+        arr_reg: u32,
+        idx_reg: u32,
+        item_slots: u32,
+        item_layout: Option<LayoutId>,
+    },
+    HeapArrayLen {
+        dst: u32,
+        arr_reg: u32,
+    },
+    Arith {
+        dst: u32,
+        op: MirArithOp,
+        width: IntWidth,
+        lhs: u32,
+        rhs: u32,
+    },
+    ArithImm {
+        dst: u32,
+        op: MirArithOp,
+        width: IntWidth,
+        lhs: u32,
+        rhs: u64,
+    },
+    UnaryNot {
+        dst: u32,
+        src: u32,
+    },
+    BitNot {
+        dst: u32,
+        src: u32,
+        width: IntWidth,
+    },
+    Narrow {
+        dst: u32,
+        src: u32,
+        width: IntWidth,
+    },
+    CmpInt {
+        dst: u32,
+        op: MirCmpOp,
+        lhs: u32,
+        rhs: u32,
+    },
+    CmpEqVal {
+        dst: u32,
+        eq: bool,
+        lhs: u32,
+        rhs: u32,
+        slots: u32,
+        layout: LayoutId,
+    },
+    IsIn {
+        dst: u32,
+        src: u32,
+        values: Box<[u64]>,
+    },
+    Jump(u32),
+    JumpIfFalse {
+        cond: u32,
+        target: u32,
+    },
+    JumpIfTrue {
+        cond: u32,
+        target: u32,
+    },
+    Required {
+        dst: u32,
+        src: u32,
+        inner_slots: u32,
+        inner_layout: Option<LayoutId>,
+    },
+    Format {
+        dst: u32,
+        parts: Box<[CompiledFormatPart]>,
+    },
+    Intrinsic(SyncIntrinsic),
+    NewBatch {
+        dst: u32,
+        capacity: u32,
+        item_slots: u32,
+    },
+    BatchPush {
+        batch: SimplePlace,
+        item_reg: u32,
+        item_slots: u32,
+        item_layout: Option<LayoutId>,
+        at_reg: u32,
+    },
+    BatchClear {
+        batch: SimplePlace,
+    },
+    BatchTake {
+        dst: u32,
+        batch: SimplePlace,
+        item_slots: u32,
+    },
+    BatchQuery {
+        dst: u32,
+        batch_reg: u32,
+        query: BatchQuery,
+    },
+    Call {
+        func: FuncId,
+        args: Box<[CallArgCopy]>,
+        ret_dst: Option<(u32, u32)>,
+        copy_outs: Box<[CopyOut]>,
+    },
+    Ret {
+        src: Option<(u32, u32)>,
+    },
+    Await(AwaitOp),
+}
+
+/// A compiled function, method or initializer/port thunk.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
     pub name: String,
-    pub code: Vec<Instr>,
-    /// The parameters, in the first slots.
-    pub params: u32,
-    /// The slots a frame needs.
-    pub locals: u32,
-    /// The slots of the mutable record parameters, pushed after the result on return.
-    pub outs: Vec<u32>,
+    pub code: Vec<RegInstr>,
+    /// Total `u64` register slots required by a frame of this function.
+    pub frame_slots: u32,
+    /// Slot count of the return value.
+    pub ret_slots: u32,
+    /// `(slot_offset, layout_id)` roots inside this frame that may hold [`crate::layout::Heap`]
+    /// handles (empty for pure-`u64` functions).
+    pub gc_roots: Vec<(u32, LayoutId)>,
     pub is_async: bool,
 }
 
-/// The hooks of a decoder, by function.
+/// The hooks of a decoder, by compiled function index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hooks {
     pub run: Option<FuncId>,
@@ -274,33 +465,34 @@ pub struct Hooks {
     pub on_progress: Option<FuncId>,
 }
 
-/// A field of the decoder's state and the function computing its initial value.
+/// A field of the decoder's state and the thunk computing its initial value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StateField {
     pub name: String,
-    pub ty: Ty,
+    pub offset: u32,
+    pub slots: u32,
+    pub layout: LayoutId,
     pub init: FuncId,
 }
 
-/// A property the output declares: its key, the function computing its value from the
-/// configuration, and the value's type.
+/// A property the output declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prop {
     pub key: String,
     pub value: FuncId,
-    pub ty: Ty,
+    pub layout: LayoutId,
+    pub slots: u32,
 }
 
-/// A requirement on the lower stream, its values computed from the configuration.
+/// A requirement on the lower stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Require {
     pub key: String,
     pub kind: RequireKind,
-    pub values: Vec<(FuncId, Ty)>,
+    pub values: Vec<(FuncId, LayoutId, u32)>,
 }
 
-/// How the lower stream of a bus decoder frames its traffic, as data: the item type the
-/// cursor hands out is the record `item_record` or the union `item_union` of the types.
+/// How the lower stream of a bus decoder frames its traffic.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FramingData {
     pub begin: String,
@@ -311,8 +503,8 @@ pub struct FramingData {
     pub reason: String,
     pub normal: Vec<String>,
     pub unframed: Option<u64>,
-    /// The item type, as `<Event>Item`.
-    pub item: Ty,
+    pub item_layout: LayoutId,
+    pub item_slots: u32,
 }
 
 /// The input port of the decoder.
@@ -321,12 +513,11 @@ pub enum Input {
     Logic,
     Stream {
         schema: SchemaId,
-        /// The lower event union.
-        event: String,
+        event_layout: LayoutId,
+        event_slots: u32,
     },
     Bus {
         schema: SchemaId,
-        event: String,
         framing: Box<FramingData>,
     },
 }
@@ -341,26 +532,30 @@ pub struct Recovery {
     pub end: u16,
 }
 
-/// A module, loaded: everything the interpreter needs to make and run its decoder.
+/// A module, loaded: everything the interpreter needs to build and run its decoder.
 pub struct Program {
     pub(crate) name: String,
     pub(crate) category: Category,
     pub(crate) kind: Kind,
     pub(crate) types: TypeTable,
+    pub(crate) layouts: LayoutTable,
     pub(crate) functions: Vec<Function>,
     pub(crate) hooks: Hooks,
-    /// The configuration record, its defaults and its check.
     pub(crate) config_ty: String,
+    pub(crate) config_layout: LayoutId,
+    pub(crate) config_slots: u32,
+    pub(crate) rate_offset: u32,
+    pub(crate) total_state_slots: u32,
+    pub(crate) state_gc_roots: Vec<(u32, LayoutId)>,
     pub(crate) defaults: Json,
     pub(crate) validate: Option<FuncId>,
     pub(crate) state: Vec<StateField>,
-    /// The properties the output declares.
     pub(crate) props: Vec<Prop>,
     pub(crate) requires: Vec<Require>,
     pub(crate) input: Input,
     pub(crate) output: SchemaId,
-    /// The event union of the output.
-    pub(crate) event: String,
+    pub(crate) event_ty: String,
+    pub(crate) event_layout: LayoutId,
     pub(crate) partial: Partial,
     pub(crate) recovery: Option<Recovery>,
 }
@@ -376,7 +571,8 @@ impl fmt::Debug for Program {
 }
 
 impl Program {
-    /// Loads `module`: checks it against the engine's rules and compiles it.
+    /// Loads `module`: checks it against the engine's rules, lowers it to Typed ANF MIR, and
+    /// compiles it to flat register instructions.
     pub fn load(module: &Module) -> Result<Self, LoadError> {
         let diagnostics = uiharu_ir::validate(module);
         if !diagnostics.is_empty() {
@@ -416,7 +612,7 @@ impl Program {
     /// The `kind` tags of the events, in the order the contract declares them.
     pub fn event_kinds(&self) -> Vec<String> {
         self.types
-            .union(&self.event)
+            .union(&self.event_ty)
             .map(|(_, def)| def.variants.iter().map(|v| v.name.clone()).collect())
             .unwrap_or_default()
     }

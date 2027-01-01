@@ -12,6 +12,7 @@ export type Type =
   | { array: Type; bound: number }
   | { batch: Type; bound: number }
   | { fixedArray: Type; length: number }
+  | { fixedBuf: Type; length: number }
 
 export interface Field {
   name: string
@@ -210,9 +211,18 @@ export type Stmt =
   | { stmt: 'if-some'; value: Expr; bind: string; borrow?: true; then: Stmt[]; else?: Stmt[] }
   | { stmt: 'let-some'; bind: string; value: Expr; borrow?: true; else: Stmt[] }
   | { stmt: 'match'; value: Expr; arms: Arm[] }
+  | { stmt: 'block'; label?: string; body: Stmt[] }
   | { stmt: 'loop'; label?: string; body: Stmt[] }
   | { stmt: 'while'; label?: string; cond: Expr; body: Stmt[] }
-  | { stmt: 'for'; label?: string; var: string; from: Expr; to: Expr; body: Stmt[] }
+  | {
+      stmt: 'for'
+      label?: string
+      var: string
+      from: Expr
+      to: Expr
+      inclusive?: true
+      body: Stmt[]
+    }
   | { stmt: 'for-each'; label?: string; var: string; array: Expr; body: Stmt[] }
   | { stmt: 'break'; label?: string }
   | { stmt: 'continue'; label?: string }
@@ -221,6 +231,7 @@ export type Stmt =
 
 export type Expr =
   | { expr: 'lit'; value: boolean | number }
+  | { expr: 'u64'; value: string }
   | { expr: 'text'; value: string }
   | { expr: 'format'; parts: Expr[] }
   | { expr: 'none' }

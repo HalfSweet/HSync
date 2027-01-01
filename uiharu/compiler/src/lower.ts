@@ -11,7 +11,7 @@ import ts from 'typescript'
 
 import type { Arm, BinaryOp, Expr, Literal, Op, Stmt, Type, TypeDef } from './ir.ts'
 import { CompileError } from './program.ts'
-import { integerLiteral, type Types } from './types.ts'
+import { bigIntLiteral, integerLiteral, type Types } from './types.ts'
 
 /** What the lowering knows about the decoder a method belongs to. */
 export interface DecoderShape {
@@ -45,6 +45,14 @@ const INTRINSICS: Record<string, string> = {
   join: 'join',
   mask: 'mask',
   batch: 'batch',
+  fixedBuf: 'fixed-buf',
+}
+
+const WIDTH_CASTS: Record<string, { to: 'u8' | 'u16' | 'u32' | 'u64'; mask: bigint }> = {
+  u8: { to: 'u8', mask: 0xffn },
+  u16: { to: 'u16', mask: 0xffffn },
+  u32: { to: 'u32', mask: 0xffff_ffffn },
+  u64: { to: 'u64', mask: 0xffff_ffff_ffff_ffffn },
 }
 
 const BATCH_PROPERTIES: Record<string, string> = {
@@ -590,6 +598,14 @@ export class Lowerer {
         ) {
           return { kind: 'variant', place: left.expression, name: right.text, is: equal }
         }
+        if (
+          ts.isStringLiteral(left) &&
+          ts.isPropertyAccessExpression(right) &&
+          right.name.text === 'kind' &&
+          this.types.isTaggedUnion(this.types.declaredType(right.expression))
+        ) {
+          return { kind: 'variant', place: right.expression, name: left.text, is: equal }
+        }
       }
     }
     return { kind: 'bool', expr: bare }
@@ -758,9 +774,9 @@ export class Lowerer {
     const exitLabel = this.controlLabels.get(node)
     return exitLabel
       ? {
-          stmt: 'loop',
+          stmt: 'block',
           label: exitLabel,
-          body: [match, { stmt: 'break' }],
+          body: [match],
         }
       : match
   }
@@ -816,13 +832,13 @@ export class Lowerer {
     if (typeof counterType === 'string' && ['u8', 'u16', 'u32', 'u64'].includes(counterType)) {
       from = { expr: 'cast', value: from, to: counterType }
     }
-    let to = this.expr(cond.right)
-    if (cond.operatorToken.kind === ts.SyntaxKind.LessThanEqualsToken) {
-      to = { expr: 'binary', op: 'add', left: to, right: { expr: 'lit', value: 1 } }
-    }
+    const to = this.expr(cond.right)
+    const inclusive = cond.operatorToken.kind === ts.SyntaxKind.LessThanEqualsToken
     return this.inScope(() => {
       this.addLocal(counter)
-      return { stmt: 'for', var: counter, from, to, body: this.block(node.statement) }
+      const stmt: Stmt = { stmt: 'for', var: counter, from, to, body: this.block(node.statement) }
+      if (inclusive) stmt.inclusive = true
+      return stmt
     })
   }
 
@@ -849,6 +865,13 @@ export class Lowerer {
     if (bare !== node) return this.expr(bare)
     if (ts.isNumericLiteral(bare))
       return this.number(bare, this.types.checker.getContextualType(bare))
+    if (ts.isBigIntLiteral(bare)) {
+      const value = bigIntLiteral(bare)
+      if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+        return { expr: 'u64', value: `0x${value.toString(16)}` }
+      }
+      return { expr: 'cast', value: { expr: 'lit', value: Number(value) }, to: 'u64' }
+    }
     if (bare.kind === ts.SyntaxKind.TrueKeyword) return { expr: 'lit', value: true }
     if (bare.kind === ts.SyntaxKind.FalseKeyword) return { expr: 'lit', value: false }
     if (ts.isStringLiteral(bare) || ts.isNoSubstitutionTemplateLiteral(bare)) {
@@ -1017,6 +1040,12 @@ export class Lowerer {
       if (!intrinsic) throw new CompileError(node, `a batch has no ${name}`)
       return { expr: 'intrinsic', name: intrinsic, args: [this.expr(receiver)] }
     }
+    if (lib === 'FixedBuf') {
+      if (name === 'length') {
+        return { expr: 'intrinsic', name: 'buf-length', args: [this.expr(receiver)] }
+      }
+      throw new CompileError(node, `a fixed buffer has no ${name}`)
+    }
     if (lib === 'Transaction') {
       if (name === 'id') return { expr: 'intrinsic', name: 'tx-id', args: [this.expr(receiver)] }
       if (name === 'partial')
@@ -1088,6 +1117,31 @@ export class Lowerer {
     if (ts.isIdentifier(callee)) {
       const lib = this.types.libName(callee)
       if (lib !== undefined) {
+        const castSpec = WIDTH_CASTS[lib]
+        if (castSpec !== undefined) {
+          if (node.arguments.length !== 1) {
+            throw new CompileError(node, `${lib} takes exactly 1 argument`)
+          }
+          const raw = unparen(node.arguments[0] as ts.Expression)
+          if (ts.isBigIntLiteral(raw)) {
+            const masked = bigIntLiteral(raw) & castSpec.mask
+            if (castSpec.to === 'u64' && masked > BigInt(Number.MAX_SAFE_INTEGER)) {
+              return plain({ expr: 'u64', value: `0x${masked.toString(16)}` })
+            }
+            return plain({
+              expr: 'cast',
+              value: { expr: 'lit', value: Number(masked) },
+              to: castSpec.to,
+            })
+          }
+          if (this.types.numericEnumOf(this.types.declaredType(raw))) {
+            throw new CompileError(
+              raw,
+              'numeric enums are constructed from declared literals, not casts',
+            )
+          }
+          return plain({ expr: 'cast', value: this.expr(raw), to: castSpec.to })
+        }
         const intrinsic = INTRINSICS[lib]
         if (!intrinsic) throw new CompileError(callee, `${lib} is not called in a decoder`)
         return plain({ expr: 'intrinsic', name: intrinsic, args: args() })
@@ -1171,6 +1225,15 @@ export class Lowerer {
           return plain({
             expr: 'intrinsic',
             name: `batch-${name}`,
+            args: [this.expr(receiver), ...args()],
+          })
+        }
+        break
+      case 'FixedBuf':
+        if (name === 'get' || name === 'set' || name === 'fill') {
+          return plain({
+            expr: 'intrinsic',
+            name: `buf-${name}`,
             args: [this.expr(receiver), ...args()],
           })
         }

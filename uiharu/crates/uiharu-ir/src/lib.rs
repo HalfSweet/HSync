@@ -20,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod mir;
 mod model;
 mod validate;
 
@@ -28,7 +29,7 @@ pub use model::{
     ExternalEnumVariant, Field, FieldJson, Framing, Function, Import, Input, Literal, Locale,
     Module, NumericEnumVariant, Op, Output, Param, Partial, Pattern, PropSpec, Recovery,
     RequireKind, RequireSpec, Role, SchemaRef, StateField, Stmt, Type, TypeDef, TypeKind, UnaryOp,
-    UnionVariant,
+    UnionVariant, parse_hex_u64,
 };
 pub use validate::{Diagnostic, validate};
 

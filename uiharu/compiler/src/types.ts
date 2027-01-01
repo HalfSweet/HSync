@@ -299,6 +299,21 @@ export class Types {
           // The bound is the batch's capacity, which the initializer says.
           return itemType === undefined ? undefined : { batch: itemType, bound: 0 }
         }
+        if (symbol.name === 'FixedBuf') {
+          const [item, len] = this.checker.getTypeArguments(bare as ts.TypeReference)
+          const itemType = item === undefined ? undefined : this.map(item)
+          if (
+            itemType === undefined ||
+            len === undefined ||
+            !len.isNumberLiteral() ||
+            !Number.isSafeInteger(len.value) ||
+            len.value < 1 ||
+            len.value > 65_536
+          ) {
+            return undefined
+          }
+          return { fixedBuf: itemType, length: len.value }
+        }
         return undefined
       }
       if (this.isUser(bare.aliasSymbol)) return bare.aliasSymbol?.name
@@ -523,8 +538,18 @@ export function integerLiteral(node: ts.NumericLiteral): number {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new CompileError(
       node,
-      'an integer literal must be an unsigned safe integer; assemble wider u64 values with shifts',
+      'an integer literal must be an unsigned safe integer; use u64(0x...n) for wider 64-bit values',
     )
+  }
+  return value
+}
+
+/** Parses an unsigned 64-bit BigInt literal (`0n` .. `0xffff_ffff_ffff_ffffn`). */
+export function bigIntLiteral(node: ts.BigIntLiteral): bigint {
+  const raw = node.text.endsWith('n') ? node.text.slice(0, -1) : node.text
+  const value = BigInt(raw.replace(/_/g, ''))
+  if (value < 0n || value > 0xffff_ffff_ffff_ffffn) {
+    throw new CompileError(node, 'a bigint literal must fit in u64 (0 .. 0xffffffffffffffffn)')
   }
   return value
 }

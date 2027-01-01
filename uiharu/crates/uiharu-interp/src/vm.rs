@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The machine: a decoder's state and the loop that runs its instructions over the runtime's
-//! handles. Every wait is one of the runtime's operations, awaited where the instruction is;
-//! what the operation finds becomes a value on the stack. The main loops of
-//! `uiharu_core::dsl` drive the hooks through the drivers of [`crate::node`], so that what
-//! happens around the body — progress held back, cuts, recovery — is the runtime's own.
+//! Flat `u64`-slot register virtual machine for [`uiharu_interp`].
+//!
+//! State (`Vec<u64>`) and the variable-length side [`Heap`] are borrowed once per synchronous
+//! instruction burst and dropped before every `.await` suspension point, eliminating
+//! per-instruction `RefCell` traffic and per-value `Rc` allocations. Backward jumps consume a
+//! per-yield step budget so data-dependent loops in dynamically loaded IR cannot freeze the
+//! host thread.
 
 use std::cell::{Cell, RefCell};
+use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
@@ -15,20 +18,24 @@ use uiharu_core::dsl::{
     BusIo, Cut, LogicDecoder, LogicIo, Read, ReadError, StreamDecoder, StreamIo, Timed,
     Transaction, mul_div, mul_div_ceil,
 };
-use uiharu_core::{ChannelMask, Provenance, Tick, TickRange};
+use uiharu_core::{ChannelMask, Levels, Provenance, Tick, TickRange};
+use uiharu_ir::mir::MirCmpOp;
 
 use crate::event::DynEvent;
 use crate::framer::DynFramer;
 use crate::json;
+use crate::layout::{FrameItem, Heap, LayoutId, LayoutTable, arith};
 use crate::node::{LogicDriver, StreamDriver};
 use crate::program::{
-    Base, BatchQuery, CmpOp, Const, FuncId, Input, Instr, Intrinsic, Op, Place, Program, Step,
+    AccessStep, AwaitOp, BatchQuery, CompiledFormatPart, CopyOut, FuncId, PlaceRoot, Program,
+    RegInstr, SimplePlace, SyncIntrinsic,
 };
-use crate::types::Ty;
-use crate::value::{Batch, Value, arith};
 
-/// What stops a function: a cut of the body, which the main loop closes, or a fault of the
-/// interpreter, which ends decoding.
+/// Maximum backward jumps permitted within a single synchronous burst between `.await` yields.
+const MAX_SYNC_BACKJUMPS: u32 = 4_000_000;
+
+/// What stops a function: a cut of the body, which the main loop closes, or an internal/budget
+/// fault of the interpreter, which ends decoding.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Fault {
     Cut(Cut),
@@ -51,19 +58,18 @@ fn internal(message: impl Into<String>) -> Fault {
     Fault::Internal(message.into())
 }
 
-/// Where an interpreted decoder reports a fault of its own — a construct the module's checks
-/// let through, an operation without its input — which ends its decoding: what it emitted
-/// before stays, nothing follows but the pass-through of its stream. Clones share the state.
+/// Shared fault sink where an interpreted decoder reports runtime faults (such as state
+/// mutation inside `hold()` or exceeding the synchronous loop step budget).
 #[derive(Clone, Debug, Default)]
 pub struct FaultHandle(Rc<RefCell<Option<String>>>);
 
 impl FaultHandle {
-    /// The first fault, if there was one.
+    /// The first fault reported, if any.
     pub fn get(&self) -> Option<String> {
         self.0.borrow().clone()
     }
 
-    /// Reports `message`, unless a fault was reported already.
+    /// Records `message` unless an earlier fault was already recorded.
     pub fn report(&self, message: String) {
         let mut fault = self.0.borrow_mut();
         if fault.is_none() {
@@ -72,8 +78,7 @@ impl FaultHandle {
     }
 }
 
-/// The runtime's handles an execution has: none for a synchronous function, or the handles
-/// of the decoder's kind, with the transaction cursor while a frame is read.
+/// Runtime I/O context available to an execution.
 pub(crate) enum Cx<'a, 'b> {
     None,
     Logic {
@@ -90,49 +95,67 @@ pub(crate) enum Cx<'a, 'b> {
     },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Frame {
     func: FuncId,
     pc: usize,
     base: usize,
+    /// Where to copy the callee's return value in the caller's frame (`(caller_dst, slots)`).
+    caller_ret: Option<(u32, u32)>,
+    /// Mutable parameter copy-outs back into the caller's frame upon `Ret`.
+    caller_outs: Box<[CopyOut]>,
 }
 
-/// A decoder's state and the loop that runs its functions.
+enum BurstExit {
+    Finished,
+    Await(AwaitOp),
+}
+
+/// Decoder state and register execution engine.
 pub(crate) struct Machine {
     pub(crate) program: Arc<Program>,
-    /// The configuration, the rate, then the declared fields.
-    fields: RefCell<Vec<Value>>,
+    state: RefCell<Vec<u64>>,
+    heap: RefCell<Heap>,
     pub(crate) framer: Option<DynFramer>,
     fault: FaultHandle,
     faulted: Cell<bool>,
 }
 
 impl Machine {
-    /// A machine over `fields`, reporting faults through `fault`.
     pub(crate) fn new(
         program: Arc<Program>,
-        fields: Vec<Value>,
+        state: Vec<u64>,
+        heap: Heap,
         framer: Option<DynFramer>,
         fault: FaultHandle,
     ) -> Self {
         Self {
             program,
-            fields: RefCell::new(fields),
+            state: RefCell::new(state),
+            heap: RefCell::new(heap),
             framer,
             fault,
             faulted: Cell::new(false),
         }
     }
 
-    /// A machine without state, for the functions over the configuration alone.
-    pub(crate) fn detached(program: Arc<Program>) -> Self {
-        Self::new(program, Vec::new(), None, FaultHandle::default())
+    /// Creates a detached machine without decoder state for `validate`, `props` and `requires`.
+    pub(crate) fn detached(program: Arc<Program>, heap: Heap) -> Self {
+        Self::new(program, Vec::new(), heap, None, FaultHandle::default())
     }
 
-    pub(crate) fn set_field(&self, index: usize, value: Value) {
-        if let Some(slot) = self.fields.borrow_mut().get_mut(index) {
-            *slot = value;
-        }
+    pub(crate) fn borrow_heap(&self) -> std::cell::Ref<'_, Heap> {
+        self.heap.borrow()
+    }
+
+    pub(crate) fn into_heap(self) -> Heap {
+        self.heap.into_inner()
+    }
+
+    pub(crate) fn write_state_slice(&self, offset: u32, values: &[u64]) {
+        let start = offset as usize;
+        let end = start + values.len();
+        self.state.borrow_mut()[start..end].copy_from_slice(values);
     }
 
     pub(crate) fn record(&self, fault: Fault) {
@@ -142,26 +165,27 @@ impl Machine {
         }
     }
 
-    /// Runs a synchronous function to its result.
-    pub(crate) fn execute_sync(&self, func: FuncId, args: Vec<Value>) -> Result<Value, Fault> {
+    /// Executes a synchronous function on flat `args` into `out`.
+    pub(crate) fn execute_sync(
+        &self,
+        func: FuncId,
+        args: &[u64],
+        out: &mut [u64],
+    ) -> Result<(), Fault> {
         let mut cx = Cx::None;
-        let future = std::pin::pin!(self.execute(&mut cx, func, args));
+        let future = std::pin::pin!(self.execute(&mut cx, func, args, out));
         match future.poll(&mut Context::from_waker(Waker::noop())) {
             Poll::Ready(result) => result,
             Poll::Pending => Err(internal("a synchronous function waited")),
         }
     }
 
-    /// The `hold` hook: from which tick on the decoder holds what it has not reported.
+    /// Calls the synchronous `hold()` hook (`Option<u64>` -> `[is_some, tick]`).
     pub(crate) fn hold(&self) -> Option<u64> {
         let hook = self.program.hooks.hold?;
-        match self.execute_sync(hook, Vec::new()) {
-            Ok(Value::Int(tick)) => Some(tick),
-            Ok(Value::None) => None,
-            Ok(other) => {
-                self.record(internal(format!("hold returned {}", other.describe())));
-                None
-            }
+        let mut out = [0u64; 2];
+        match self.execute_sync(hook, &[], &mut out) {
+            Ok(()) => (out[0] != 0).then_some(out[1]),
             Err(fault) => {
                 self.record(fault);
                 None
@@ -169,13 +193,12 @@ impl Machine {
         }
     }
 
-    /// Runs a hook with the runtime's handles: a cut of the body goes to the main loop, a
-    /// fault ends decoding, after which every hook does nothing.
+    /// Runs an async lifecycle hook with runtime I/O handles.
     pub(crate) async fn hook(
         &self,
         cx: &mut Cx<'_, '_>,
         func: Option<FuncId>,
-        args: Vec<Value>,
+        args: &[u64],
     ) -> Result<(), Cut> {
         let Some(func) = func else {
             return Ok(());
@@ -183,8 +206,9 @@ impl Machine {
         if self.faulted.get() {
             return Ok(());
         }
-        match self.execute(cx, func, args).await {
-            Ok(_) => Ok(()),
+        let mut discard = [];
+        match self.execute(cx, func, args, &mut discard).await {
+            Ok(()) => Ok(()),
             Err(Fault::Cut(cut)) => Err(cut),
             Err(fault) => {
                 self.record(fault);
@@ -193,809 +217,1196 @@ impl Machine {
         }
     }
 
-    /// Runs `func` on `args` to its result.
     pub(crate) async fn execute(
         &self,
         cx: &mut Cx<'_, '_>,
         func: FuncId,
-        args: Vec<Value>,
-    ) -> Result<Value, Fault> {
-        let program = Arc::clone(&self.program);
-        let mut stack: Vec<Value> = Vec::with_capacity(16);
-        let mut locals: Vec<Value> = Vec::with_capacity(32);
+        args: &[u64],
+        out: &mut [u64],
+    ) -> Result<(), Fault> {
+        let writable = !matches!(cx, Cx::None);
+        let entry = self.program.function(func);
+        let mut regs = vec![0u64; entry.frame_slots as usize];
+        if !args.is_empty() {
+            regs[..args.len()].copy_from_slice(args);
+        }
         let mut frames: Vec<Frame> = Vec::new();
         let mut frame = Frame {
             func,
             pc: 0,
             base: 0,
+            caller_ret: None,
+            caller_outs: Box::new([]),
         };
-        locals.resize(program.function(func).locals as usize, Value::Unit);
-        for (slot, arg) in args.into_iter().enumerate() {
-            if let Some(local) = locals.get_mut(slot) {
-                *local = arg;
+        let mut fuel: u32 = MAX_SYNC_BACKJUMPS;
+
+        loop {
+            let exit = {
+                let mut state = self.state.borrow_mut();
+                let mut heap = self.heap.borrow_mut();
+                self.run_burst(
+                    cx,
+                    writable,
+                    &mut state,
+                    &mut heap,
+                    &mut regs,
+                    &mut frames,
+                    &mut frame,
+                    &mut fuel,
+                    out,
+                )?
+            };
+            match exit {
+                BurstExit::Finished => return Ok(()),
+                BurstExit::Await(op) => {
+                    if self.heap.borrow().should_collect() {
+                        self.collect_garbage(&regs, &frames, &frame);
+                    }
+                    fuel = MAX_SYNC_BACKJUMPS;
+                    self.perform_await(cx, op, &mut regs, frame.base).await?;
+                }
             }
         }
+    }
+
+    fn collect_garbage(&self, regs: &[u64], frames: &[Frame], current: &Frame) {
+        let state = self.state.borrow();
+        let mut heap = self.heap.borrow_mut();
+        let layouts = &self.program.layouts;
+        let mut roots: Vec<(LayoutId, &[u64])> = Vec::new();
+        for &(off, lid) in &self.program.state_gc_roots {
+            let slots = layouts.get(lid).slots as usize;
+            let start = off as usize;
+            if let Some(sub) = state.get(start..start + slots) {
+                roots.push((lid, sub));
+            }
+        }
+        for f in frames.iter().chain(std::iter::once(current)) {
+            let fn_obj = self.program.function(f.func);
+            for &(off, lid) in &fn_obj.gc_roots {
+                let slots = layouts.get(lid).slots as usize;
+                let start = f.base + off as usize;
+                if let Some(sub) = regs.get(start..start + slots) {
+                    roots.push((lid, sub));
+                }
+            }
+        }
+        heap.collect(layouts, roots);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_burst(
+        &self,
+        cx: &mut Cx<'_, '_>,
+        writable: bool,
+        state: &mut [u64],
+        heap: &mut Heap,
+        regs: &mut Vec<u64>,
+        frames: &mut Vec<Frame>,
+        frame: &mut Frame,
+        fuel: &mut u32,
+        top_out: &mut [u64],
+    ) -> Result<BurstExit, Fault> {
+        let program = &*self.program;
+        let layouts = &program.layouts;
+
         loop {
             let function = program.function(frame.func);
-            let Some(instr) = function.code.get(frame.pc) else {
+            let cur_pc = frame.pc;
+            let Some(instr) = function.code.get(cur_pc) else {
                 return Err(internal(format!("{} ran off its code", function.name)));
             };
-            frame.pc += 1;
+            frame.pc = cur_pc + 1;
+            let base = frame.base;
+
             match instr {
-                Instr::Const(value) => stack.push(constant(value)),
-                Instr::LoadLocal(slot) => stack.push(local(&locals, frame.base, *slot)?.clone()),
-                Instr::StoreLocal(slot) => {
-                    let value = pop(&mut stack)?;
-                    *local_mut(&mut locals, frame.base, *slot)? = value;
+                RegInstr::LoadImm { dst, value } => {
+                    regs[base + *dst as usize] = *value;
                 }
-                Instr::LoadPath(place) => {
-                    let indices = indices(&mut stack, place)?;
-                    let value = self.load_path(&locals, frame.base, place, &indices)?;
-                    stack.push(value);
+                RegInstr::Zero { dst, slots } => {
+                    let s = base + *dst as usize;
+                    regs[s..s + *slots as usize].fill(0);
                 }
-                Instr::StorePath(place) => {
-                    let value = pop(&mut stack)?;
-                    let indices = indices(&mut stack, place)?;
-                    let writable = !matches!(cx, Cx::None);
-                    self.store_path(writable, &mut locals, frame.base, place, &indices, value)?;
+                RegInstr::LoadText { dst, text } => {
+                    regs[base + *dst as usize] = heap.alloc_text(Arc::clone(text));
                 }
-                Instr::TakePath(place) => {
-                    let indices = indices(&mut stack, place)?;
-                    let writable = !matches!(cx, Cx::None);
-                    let value =
-                        self.take_path(writable, &mut locals, frame.base, place, &indices)?;
-                    stack.push(value);
-                }
-                Instr::Pop => {
-                    pop(&mut stack)?;
-                }
-                Instr::Dup => {
-                    let top = stack
-                        .last()
-                        .cloned()
-                        .ok_or_else(|| internal("an empty stack"))?;
-                    stack.push(top);
-                }
-                Instr::Swap => {
-                    let a = pop(&mut stack)?;
-                    let b = pop(&mut stack)?;
-                    stack.push(a);
-                    stack.push(b);
-                }
-                Instr::GetField(index) => {
-                    let value = pop(&mut stack)?;
-                    stack.push(field_of(&value, *index)?);
-                }
-                Instr::Index => {
-                    let at = pop_int(&mut stack)?;
-                    let of = pop(&mut stack)?;
-                    stack.push(item_of(&of, at)?);
-                }
-                Instr::MakeRecord(count) => {
-                    let fields = split(&mut stack, *count)?;
-                    stack.push(Value::record(fields));
-                }
-                Instr::MakeVariant { tag, fields } => {
-                    let fields = split(&mut stack, *fields)?;
-                    stack.push(Value::variant(*tag, fields));
-                }
-                Instr::MakeArray(count) => {
-                    let items = split(&mut stack, *count)?;
-                    stack.push(Value::Array(Rc::new(items)));
-                }
-                Instr::Binary { op, width } => {
-                    let b = pop_int(&mut stack)?;
-                    let a = pop_int(&mut stack)?;
-                    stack.push(Value::Int(arith(*op, *width, a, b)));
-                }
-                Instr::Compare(op) => {
-                    let b = pop(&mut stack)?;
-                    let a = pop(&mut stack)?;
-                    stack.push(Value::Bool(compare(*op, &a, &b)?));
-                }
-                Instr::Not => {
-                    let value = pop_bool(&mut stack)?;
-                    stack.push(Value::Bool(!value));
-                }
-                Instr::BitNot(width) => {
-                    let value = pop_int(&mut stack)?;
-                    stack.push(Value::Int(width.wrap(!value)));
-                }
-                Instr::Narrow(width) => {
-                    let value = pop_int(&mut stack)?;
-                    stack.push(Value::Int(width.wrap(value)));
-                }
-                Instr::EnumName(index) => {
-                    let value = pop(&mut stack)?;
-                    let Value::Enum(variant) = value else {
-                        return Err(internal(format!(
-                            "{} is not an enum value",
-                            value.describe()
-                        )));
-                    };
-                    let name = program
-                        .types
-                        .enums
-                        .get(*index as usize)
-                        .and_then(|def| match &def.numbers {
-                            Some(numbers) => {
-                                numbers.get(usize::from(variant)).map(ToString::to_string)
-                            }
-                            None => def.variants.get(usize::from(variant)).cloned(),
-                        })
-                        .unwrap_or_default();
-                    stack.push(Value::Text(name.into()));
-                }
-                Instr::Jump(target) => frame.pc = *target as usize,
-                Instr::JumpIfFalse(target) => {
-                    if !pop_bool(&mut stack)? {
-                        frame.pc = *target as usize;
-                    }
-                }
-                Instr::JumpIfTrue(target) => {
-                    if pop_bool(&mut stack)? {
-                        frame.pc = *target as usize;
-                    }
-                }
-                Instr::IsNone => {
-                    let value = pop(&mut stack)?;
-                    stack.push(Value::Bool(value == Value::None));
-                }
-                Instr::IsVariant(tag) => {
-                    let value = pop(&mut stack)?;
-                    stack.push(Value::Bool(
-                        matches!(value, Value::Variant(have, _) if have == *tag),
-                    ));
-                }
-                Instr::IsIn(consts) => {
-                    let value = pop(&mut stack)?;
-                    stack.push(Value::Bool(consts.iter().any(|c| const_eq(c, &value))));
-                }
-                Instr::Destructure(pairs) => {
-                    let value = pop(&mut stack)?;
-                    let fields = match &value {
-                        Value::Record(fields) | Value::Variant(_, fields) => fields,
-                        other => {
-                            return Err(internal(format!("{} has no fields", other.describe())));
-                        }
-                    };
-                    for (field, slot) in pairs {
-                        let field = fields
-                            .get(*field as usize)
-                            .cloned()
-                            .ok_or_else(|| internal("a field that is not there"))?;
-                        *local_mut(&mut locals, frame.base, *slot)? = field;
-                    }
-                }
-                Instr::ForEachNext {
-                    array,
-                    index,
-                    var,
-                    end,
+                RegInstr::CopyReg {
+                    dst,
+                    src,
+                    slots,
+                    layout,
                 } => {
-                    let at = local(&locals, frame.base, *index)?
-                        .as_int()
-                        .ok_or_else(|| internal("an index that is not an integer"))?;
-                    let item = match local(&locals, frame.base, *array)? {
-                        Value::Array(items) => items
-                            .get(usize::try_from(at).unwrap_or(usize::MAX))
-                            .cloned(),
-                        other => {
-                            return Err(internal(format!("iteration over {}", other.describe())));
+                    let n = *slots as usize;
+                    let s = base + *src as usize;
+                    let d = base + *dst as usize;
+                    if s != d && n > 0 {
+                        regs.copy_within(s..s + n, d);
+                        if let Some(lid) = layout {
+                            heap.mark_shared(layouts, *lid, &regs[d..d + n]);
+                        }
+                    }
+                }
+                RegInstr::LoadState {
+                    dst,
+                    state_off,
+                    slots,
+                    layout,
+                } => {
+                    let n = *slots as usize;
+                    let s = *state_off as usize;
+                    let d = base + *dst as usize;
+                    regs[d..d + n].copy_from_slice(&state[s..s + n]);
+                    if let Some(lid) = layout {
+                        heap.mark_shared(layouts, *lid, &regs[d..d + n]);
+                    }
+                }
+                RegInstr::StoreState {
+                    state_off,
+                    src,
+                    slots,
+                    layout,
+                } => {
+                    if !writable {
+                        return Err(internal("the decoder's state is changed outside its body"));
+                    }
+                    let n = *slots as usize;
+                    let s = base + *src as usize;
+                    let d = *state_off as usize;
+                    state[d..d + n].copy_from_slice(&regs[s..s + n]);
+                    if let Some(lid) = layout {
+                        heap.mark_shared(layouts, *lid, &state[d..d + n]);
+                    }
+                }
+                RegInstr::LoadPlace {
+                    dst,
+                    root,
+                    root_slots,
+                    steps,
+                    leaf_slots,
+                    leaf_layout,
+                } => {
+                    let idx_vals = gather_step_indices(regs, base, steps);
+                    let src_slice: &[u64] = match root {
+                        PlaceRoot::Reg(off) => {
+                            let s = base + *off as usize;
+                            &regs[s..s + *root_slots as usize]
+                        }
+                        PlaceRoot::State(off) => {
+                            let s = *off as usize;
+                            &state[s..s + *root_slots as usize]
                         }
                     };
-                    match item {
-                        Some(item) => {
-                            *local_mut(&mut locals, frame.base, *var)? = item;
-                            *local_mut(&mut locals, frame.base, *index)? = Value::Int(at + 1);
+                    let leaf = read_steps(heap, src_slice, steps, &idx_vals)?;
+                    let d = base + *dst as usize;
+                    let n = *leaf_slots as usize;
+                    let temp_copy = leaf.to_vec();
+                    regs[d..d + n].copy_from_slice(&temp_copy);
+                    if let Some(lid) = leaf_layout {
+                        heap.mark_shared(layouts, *lid, &regs[d..d + n]);
+                    }
+                }
+                RegInstr::StorePlace {
+                    root,
+                    root_slots,
+                    steps,
+                    src,
+                    leaf_slots,
+                    leaf_layout,
+                } => {
+                    if matches!(root, PlaceRoot::State(_)) && !writable {
+                        return Err(internal("the decoder's state is changed outside its body"));
+                    }
+                    let idx_vals = gather_step_indices(regs, base, steps);
+                    let s = base + *src as usize;
+                    let value = regs[s..s + *leaf_slots as usize].to_vec();
+                    match root {
+                        PlaceRoot::Reg(off) => {
+                            let r = base + *off as usize;
+                            write_steps(
+                                layouts,
+                                heap,
+                                &mut regs[r..r + *root_slots as usize],
+                                steps,
+                                &idx_vals,
+                                &value,
+                                *leaf_layout,
+                            )?;
                         }
-                        None => frame.pc = *end as usize,
+                        PlaceRoot::State(off) => {
+                            let r = *off as usize;
+                            write_steps(
+                                layouts,
+                                heap,
+                                &mut state[r..r + *root_slots as usize],
+                                steps,
+                                &idx_vals,
+                                &value,
+                                *leaf_layout,
+                            )?;
+                        }
                     }
                 }
-                Instr::Call(id) => {
-                    let callee = program.function(*id);
-                    let base = locals.len();
-                    locals.resize(base + callee.locals as usize, Value::Unit);
-                    for slot in (0..callee.params as usize).rev() {
-                        locals[base + slot] = pop(&mut stack)?;
+                RegInstr::FillSlots {
+                    dst,
+                    src,
+                    item_slots,
+                    count,
+                    item_layout,
+                } => {
+                    if matches!(dst, PlaceRoot::State(_)) && !writable {
+                        return Err(internal("the decoder's state is changed outside its body"));
                     }
-                    frames.push(frame);
-                    frame = Frame {
-                        func: *id,
-                        pc: 0,
-                        base,
+                    let step = *item_slots as usize;
+                    if step > 0 && *count > 0 {
+                        let s = base + *src as usize;
+                        let item = regs[s..s + step].to_vec();
+                        let target = match dst {
+                            PlaceRoot::Reg(off) => {
+                                let d = base + *off as usize;
+                                &mut regs[d..d + step * (*count as usize)]
+                            }
+                            PlaceRoot::State(off) => {
+                                let d = *off as usize;
+                                &mut state[d..d + step * (*count as usize)]
+                            }
+                        };
+                        for i in 0..*count as usize {
+                            let sub = &mut target[i * step..(i + 1) * step];
+                            sub.copy_from_slice(&item);
+                            if let Some(lid) = item_layout {
+                                heap.mark_shared(layouts, *lid, sub);
+                            }
+                        }
+                    }
+                }
+                RegInstr::IndexInline {
+                    dst,
+                    src,
+                    idx_reg,
+                    len,
+                    item_slots,
+                    item_layout,
+                } => {
+                    let idx = regs[base + *idx_reg as usize];
+                    if idx >= u64::from(*len) {
+                        return Err(internal(format!(
+                            "index {idx} is out of range for length {len}"
+                        )));
+                    }
+                    let step = *item_slots as usize;
+                    if step > 0 {
+                        let s = base + *src as usize + (idx as usize) * step;
+                        let d = base + *dst as usize;
+                        if s != d {
+                            regs.copy_within(s..s + step, d);
+                        }
+                        if let Some(lid) = item_layout {
+                            heap.mark_shared(layouts, *lid, &regs[d..d + step]);
+                        }
+                    }
+                }
+                RegInstr::MakeHeapArray {
+                    dst,
+                    src,
+                    count,
+                    item_slots,
+                    item_layout,
+                } => {
+                    let total = (*count as usize) * (*item_slots as usize);
+                    let data = if total == 0 {
+                        Vec::new()
+                    } else {
+                        let s = base + *src as usize;
+                        let slice = regs[s..s + total].to_vec();
+                        if let Some(lid) = item_layout {
+                            let step = *item_slots as usize;
+                            for chunk in slice.chunks_exact(step) {
+                                heap.mark_shared(layouts, *lid, chunk);
+                            }
+                        }
+                        slice
                     };
+                    regs[base + *dst as usize] = heap.alloc_array(*count, *item_slots, data);
                 }
-                Instr::Ret => {
-                    locals.truncate(frame.base);
-                    match frames.pop() {
-                        Some(caller) => frame = caller,
-                        None => return Ok(stack.pop().unwrap_or(Value::Unit)),
+                RegInstr::IndexHeapArray {
+                    dst,
+                    arr_reg,
+                    idx_reg,
+                    item_slots,
+                    item_layout,
+                } => {
+                    let h = regs[base + *arr_reg as usize];
+                    let idx = regs[base + *idx_reg as usize];
+                    let Some(arr) = heap.array(h) else {
+                        return Err(internal("invalid array handle"));
+                    };
+                    if idx >= u64::from(arr.len) {
+                        return Err(internal(format!(
+                            "index {idx} is out of range for length {}",
+                            arr.len
+                        )));
+                    }
+                    let step = *item_slots as usize;
+                    if step > 0 {
+                        let start = (idx as usize) * step;
+                        let item = arr.data[start..start + step].to_vec();
+                        let d = base + *dst as usize;
+                        regs[d..d + step].copy_from_slice(&item);
+                        if let Some(lid) = item_layout {
+                            heap.mark_shared(layouts, *lid, &regs[d..d + step]);
+                        }
                     }
                 }
-                Instr::Required => {
-                    let value = pop(&mut stack)?;
-                    if value == Value::None {
+                RegInstr::HeapArrayLen { dst, arr_reg } => {
+                    let h = regs[base + *arr_reg as usize];
+                    let len = heap.array(h).map_or(0, |a| u64::from(a.len));
+                    regs[base + *dst as usize] = len;
+                }
+                RegInstr::Arith {
+                    dst,
+                    op,
+                    width,
+                    lhs,
+                    rhs,
+                } => {
+                    let a = regs[base + *lhs as usize];
+                    let b = regs[base + *rhs as usize];
+                    regs[base + *dst as usize] = arith(*op, *width, a, b);
+                }
+                RegInstr::ArithImm {
+                    dst,
+                    op,
+                    width,
+                    lhs,
+                    rhs,
+                } => {
+                    let a = regs[base + *lhs as usize];
+                    regs[base + *dst as usize] = arith(*op, *width, a, *rhs);
+                }
+                RegInstr::UnaryNot { dst, src } => {
+                    regs[base + *dst as usize] = u64::from(regs[base + *src as usize] == 0);
+                }
+                RegInstr::BitNot { dst, src, width } => {
+                    regs[base + *dst as usize] = width.wrap(!regs[base + *src as usize]);
+                }
+                RegInstr::Narrow { dst, src, width } => {
+                    regs[base + *dst as usize] = width.wrap(regs[base + *src as usize]);
+                }
+                RegInstr::CmpInt { dst, op, lhs, rhs } => {
+                    let a = regs[base + *lhs as usize];
+                    let b = regs[base + *rhs as usize];
+                    let ans = match op {
+                        MirCmpOp::Eq => a == b,
+                        MirCmpOp::Ne => a != b,
+                        MirCmpOp::Lt => a < b,
+                        MirCmpOp::Le => a <= b,
+                        MirCmpOp::Gt => a > b,
+                        MirCmpOp::Ge => a >= b,
+                    };
+                    regs[base + *dst as usize] = u64::from(ans);
+                }
+                RegInstr::CmpEqVal {
+                    dst,
+                    eq,
+                    lhs,
+                    rhs,
+                    slots,
+                    layout,
+                } => {
+                    let n = *slots as usize;
+                    let a = &regs[base + *lhs as usize..base + *lhs as usize + n];
+                    let b = &regs[base + *rhs as usize..base + *rhs as usize + n];
+                    let same = heap.values_equal(layouts, *layout, a, b);
+                    regs[base + *dst as usize] = u64::from(if *eq { same } else { !same });
+                }
+                RegInstr::IsIn { dst, src, values } => {
+                    let v = regs[base + *src as usize];
+                    regs[base + *dst as usize] = u64::from(values.contains(&v));
+                }
+                RegInstr::Jump(target) => {
+                    let tgt = *target as usize;
+                    if tgt <= cur_pc {
+                        consume_fuel(fuel)?;
+                    }
+                    frame.pc = tgt;
+                }
+                RegInstr::JumpIfFalse { cond, target } => {
+                    if regs[base + *cond as usize] == 0 {
+                        let tgt = *target as usize;
+                        if tgt <= cur_pc {
+                            consume_fuel(fuel)?;
+                        }
+                        frame.pc = tgt;
+                    }
+                }
+                RegInstr::JumpIfTrue { cond, target } => {
+                    if regs[base + *cond as usize] != 0 {
+                        let tgt = *target as usize;
+                        if tgt <= cur_pc {
+                            consume_fuel(fuel)?;
+                        }
+                        frame.pc = tgt;
+                    }
+                }
+                RegInstr::Required {
+                    dst,
+                    src,
+                    inner_slots,
+                    inner_layout,
+                } => {
+                    let s = base + *src as usize;
+                    if regs[s] == 0 {
                         return Err(Fault::Cut(Cut::Missing));
                     }
-                    stack.push(value);
-                }
-                Instr::Format(count) => {
-                    let parts = split(&mut stack, *count)?;
-                    let text: String = parts.iter().map(ToString::to_string).collect();
-                    stack.push(Value::Text(text.into()));
-                }
-                Instr::Intrinsic(intrinsic) => self.intrinsic(cx, *intrinsic, &mut stack)?,
-                Instr::NewBatch(capacity) => {
-                    stack.push(Value::Batch(Rc::new(Batch::new(*capacity))))
-                }
-                Instr::BatchPush => {
-                    let at = pop_provenance(&mut stack)?;
-                    let item = pop(&mut stack)?;
-                    let mut batch = pop_batch(&mut stack)?;
-                    Rc::make_mut(&mut batch).push(item, at);
-                    stack.push(Value::Batch(batch));
-                }
-                Instr::BatchTake => {
-                    let mut batch = pop_batch(&mut stack)?;
-                    let (items, at) = Rc::make_mut(&mut batch).take();
-                    stack.push(Value::Batch(batch));
-                    stack.push(Value::record(vec![
-                        Value::Array(Rc::new(items)),
-                        at.map_or(Value::None, Value::Provenance),
-                    ]));
-                }
-                Instr::BatchClear => {
-                    let mut batch = pop_batch(&mut stack)?;
-                    Rc::make_mut(&mut batch).clear();
-                    stack.push(Value::Batch(batch));
-                }
-                Instr::BatchQuery(query) => {
-                    let batch = pop_batch(&mut stack)?;
-                    stack.push(match query {
-                        BatchQuery::Length => Value::Int(u64::from(batch.len())),
-                        BatchQuery::Capacity => Value::Int(u64::from(batch.capacity())),
-                        BatchQuery::IsEmpty => Value::Bool(batch.is_empty()),
-                        BatchQuery::IsFull => Value::Bool(batch.is_full()),
-                        BatchQuery::At => batch.at().map_or(Value::None, Value::Provenance),
-                    });
-                }
-                Instr::Await(op) => {
-                    let value = self.operation(cx, *op, &mut stack).await?;
-                    stack.push(value);
-                }
-            }
-        }
-    }
-
-    // Places
-
-    fn load_path(
-        &self,
-        locals: &[Value],
-        base: usize,
-        place: &Place,
-        indices: &[u64],
-    ) -> Result<Value, Fault> {
-        let mut value = match place.base {
-            Base::Local(slot) => local(locals, base, slot)?.clone(),
-            Base::Field(index) => self
-                .fields
-                .borrow()
-                .get(index as usize)
-                .cloned()
-                .ok_or_else(|| internal("a field that is not there"))?,
-        };
-        let mut next = 0;
-        for step in &place.steps {
-            value = match step {
-                Step::Field(index) => field_of(&value, *index)?,
-                Step::At(at) => item_of(&value, u64::from(*at))?,
-                Step::Index => {
-                    let at = indices.get(next).copied().unwrap_or(u64::MAX);
-                    next += 1;
-                    item_of(&value, at)?
-                }
-            };
-        }
-        Ok(value)
-    }
-
-    fn store_path(
-        &self,
-        writable: bool,
-        locals: &mut [Value],
-        base: usize,
-        place: &Place,
-        indices: &[u64],
-        value: Value,
-    ) -> Result<(), Fault> {
-        match place.base {
-            Base::Local(slot) => {
-                set_path(local_mut(locals, base, slot)?, &place.steps, indices, value)
-            }
-            Base::Field(index) => {
-                if !writable {
-                    return Err(internal("the decoder's state is changed outside its body"));
-                }
-                let mut fields = self.fields.borrow_mut();
-                let slot = fields
-                    .get_mut(index as usize)
-                    .ok_or_else(|| internal("a field that is not there"))?;
-                set_path(slot, &place.steps, indices, value)
-            }
-        }
-    }
-
-    fn take_path(
-        &self,
-        writable: bool,
-        locals: &mut [Value],
-        base: usize,
-        place: &Place,
-        indices: &[u64],
-    ) -> Result<Value, Fault> {
-        match place.base {
-            Base::Local(slot) => take_leaf(local_mut(locals, base, slot)?, &place.steps, indices),
-            Base::Field(index) => {
-                if !writable {
-                    return Err(internal("the decoder's state is changed outside its body"));
-                }
-                let mut fields = self.fields.borrow_mut();
-                let slot = fields
-                    .get_mut(index as usize)
-                    .ok_or_else(|| internal("a field that is not there"))?;
-                take_leaf(slot, &place.steps, indices)
-            }
-        }
-    }
-
-    // Helpers and operations
-
-    fn intrinsic(
-        &self,
-        cx: &mut Cx<'_, '_>,
-        intrinsic: Intrinsic,
-        stack: &mut Vec<Value>,
-    ) -> Result<(), Fault> {
-        let value = match intrinsic {
-            Intrinsic::Min => {
-                let b = pop_int(stack)?;
-                let a = pop_int(stack)?;
-                Value::Int(a.min(b))
-            }
-            Intrinsic::Max => {
-                let b = pop_int(stack)?;
-                let a = pop_int(stack)?;
-                Value::Int(a.max(b))
-            }
-            Intrinsic::SaturatingSub => {
-                let b = pop_int(stack)?;
-                let a = pop_int(stack)?;
-                Value::Int(a.saturating_sub(b))
-            }
-            Intrinsic::CountOnes => Value::Int(u64::from(pop_int(stack)?.count_ones())),
-            Intrinsic::FromBool => Value::Int(u64::from(pop_bool(stack)?)),
-            Intrinsic::MulDiv | Intrinsic::MulDivCeil => {
-                let c = pop_int(stack)?;
-                let b = pop_int(stack)?;
-                let a = pop_int(stack)?;
-                Value::Int(if intrinsic == Intrinsic::MulDiv {
-                    mul_div(a, b, c)
-                } else {
-                    mul_div_ceil(a, b, c)
-                })
-            }
-            Intrinsic::At => Value::Provenance(Provenance::at(Tick(pop_int(stack)?))),
-            Intrinsic::One => Value::Provenance(Provenance::one(Tick(pop_int(stack)?))),
-            Intrinsic::Over => {
-                let settled = pop_int(stack)?;
-                let end = pop_int(stack)?;
-                let start = pop_int(stack)?;
-                Value::Provenance(Provenance::over(
-                    TickRange::new(Tick(start), Tick(end)),
-                    Tick(settled),
-                ))
-            }
-            Intrinsic::Join => {
-                let b = pop_provenance(stack)?;
-                let a = pop_provenance(stack)?;
-                Value::Provenance(a.join(b))
-            }
-            Intrinsic::Mask(count) => {
-                let channels = split(stack, count)?;
-                let mut mask = ChannelMask::EMPTY;
-                for channel in channels {
-                    match channel {
-                        Value::None => {}
-                        Value::Int(channel) => mask = mask.with(channel_of(channel)),
-                        other => {
-                            return Err(internal(format!("{} is not a channel", other.describe())));
+                    let n = *inner_slots as usize;
+                    if n > 0 {
+                        let d = base + *dst as usize;
+                        regs.copy_within(s + 1..s + 1 + n, d);
+                        if let Some(lid) = inner_layout {
+                            heap.mark_shared(layouts, *lid, &regs[d..d + n]);
                         }
                     }
                 }
-                Value::Mask(mask)
-            }
-            Intrinsic::MaskHas => {
-                let channel = channel_of(pop_int(stack)?);
-                Value::Bool(pop_mask(stack)?.has(channel))
-            }
-            Intrinsic::MaskWith => {
-                let channel = channel_of(pop_int(stack)?);
-                Value::Mask(pop_mask(stack)?.with(channel))
-            }
-            Intrinsic::LevelsHigh => {
-                let channel = channel_of(pop_int(stack)?);
-                let levels = match pop(stack)? {
-                    Value::Levels(levels) => levels,
-                    other => return Err(internal(format!("{} are not levels", other.describe()))),
-                };
-                Value::Bool(levels.high(channel))
-            }
-            Intrinsic::Position => match cx {
-                Cx::Logic { io, .. } => Value::Int(io.signal.position().0),
-                _ => return Err(internal("position without logic samples")),
-            },
-            Intrinsic::Seek => {
-                let tick = pop_int(stack)?;
-                match cx {
-                    Cx::Logic { io, .. } => io.signal.seek(Tick(tick)),
-                    _ => return Err(internal("seek without logic samples")),
+                RegInstr::Format { dst, parts } => {
+                    let mut text = String::new();
+                    for part in parts {
+                        match part {
+                            CompiledFormatPart::Literal(lit) => text.push_str(lit),
+                            CompiledFormatPart::Plain { reg, slots, layout } => {
+                                let s = base + *reg as usize;
+                                json::format_plain(
+                                    layouts,
+                                    *layout,
+                                    &regs[s..s + *slots as usize],
+                                    heap,
+                                    &mut text,
+                                );
+                            }
+                            CompiledFormatPart::TextEnum { reg, enum_idx } => {
+                                let tag = regs[base + *reg as usize] as usize;
+                                if let Some(def) = program.types.enums.get(*enum_idx as usize)
+                                    && let Some(name) = def.variants.get(tag)
+                                {
+                                    text.push_str(name);
+                                }
+                            }
+                            CompiledFormatPart::NumericEnum { reg, enum_idx } => {
+                                let tag = regs[base + *reg as usize] as usize;
+                                if let Some(def) = program.types.enums.get(*enum_idx as usize)
+                                    && let Some(nums) = &def.numbers
+                                    && let Some(num) = nums.get(tag)
+                                {
+                                    let _ = write!(text, "{num}");
+                                }
+                            }
+                        }
+                    }
+                    regs[base + *dst as usize] = heap.alloc_text(text.into());
                 }
-                Value::Unit
-            }
-            Intrinsic::Consumed => match cx {
-                Cx::Bus { io, .. } => Value::Provenance(io.consumed()),
-                _ => return Err(internal("consumed without a bus")),
-            },
-            Intrinsic::TxId => {
-                pop(stack)?;
-                match cx {
-                    Cx::Bus { tx: Some(tx), .. } => Value::Int(tx.id()),
-                    _ => return Err(internal("the transaction's id outside its body")),
+                RegInstr::Intrinsic(intr) => {
+                    run_sync_intrinsic(cx, intr, regs, base)?;
+                }
+                RegInstr::NewBatch {
+                    dst,
+                    capacity,
+                    item_slots,
+                } => {
+                    regs[base + *dst as usize] = heap.alloc_batch(*capacity, *item_slots);
+                }
+                RegInstr::BatchPush {
+                    batch,
+                    item_reg,
+                    item_slots,
+                    item_layout,
+                    at_reg,
+                } => {
+                    let handle = read_simple_u64(*batch, writable, regs, base, state)?;
+                    let item_start = base + *item_reg as usize;
+                    let item_slice = regs[item_start..item_start + *item_slots as usize].to_vec();
+                    if let Some(lid) = item_layout {
+                        heap.mark_shared(layouts, *lid, &item_slice);
+                    }
+                    let at = read_provenance(regs, base + *at_reg as usize);
+                    let (new_handle, b) = heap
+                        .batch_mut(handle)
+                        .ok_or_else(|| internal("invalid batch handle"))?;
+                    b.push(&item_slice, at);
+                    write_simple_u64(*batch, new_handle, regs, base, state);
+                }
+                RegInstr::BatchClear { batch } => {
+                    let handle = read_simple_u64(*batch, writable, regs, base, state)?;
+                    let (new_handle, b) = heap
+                        .batch_mut(handle)
+                        .ok_or_else(|| internal("invalid batch handle"))?;
+                    b.clear();
+                    write_simple_u64(*batch, new_handle, regs, base, state);
+                }
+                RegInstr::BatchTake {
+                    dst,
+                    batch,
+                    item_slots,
+                } => {
+                    let handle = read_simple_u64(*batch, writable, regs, base, state)?;
+                    let (new_handle, b) = heap
+                        .batch_mut(handle)
+                        .ok_or_else(|| internal("invalid batch handle"))?;
+                    let (len, items_data, at) = b.take();
+                    write_simple_u64(*batch, new_handle, regs, base, state);
+                    let arr_handle = heap.alloc_array(len, *item_slots, items_data);
+                    let d = base + *dst as usize;
+                    regs[d] = arr_handle;
+                    match at {
+                        Some(prov) => {
+                            regs[d + 1] = 1;
+                            write_provenance(regs, d + 2, prov);
+                        }
+                        None => {
+                            regs[d + 1..d + 5].fill(0);
+                        }
+                    }
+                }
+                RegInstr::BatchQuery {
+                    dst,
+                    batch_reg,
+                    query,
+                } => {
+                    let handle = regs[base + *batch_reg as usize];
+                    let b = heap
+                        .batch(handle)
+                        .ok_or_else(|| internal("invalid batch handle"))?;
+                    let d = base + *dst as usize;
+                    match query {
+                        BatchQuery::Length => regs[d] = u64::from(b.len),
+                        BatchQuery::Capacity => regs[d] = u64::from(b.capacity),
+                        BatchQuery::IsEmpty => regs[d] = u64::from(b.is_empty()),
+                        BatchQuery::IsFull => regs[d] = u64::from(b.is_full()),
+                        BatchQuery::At => match b.at {
+                            Some(prov) => {
+                                regs[d] = 1;
+                                write_provenance(regs, d + 1, prov);
+                            }
+                            None => regs[d..d + 4].fill(0),
+                        },
+                    }
+                }
+                RegInstr::Call {
+                    func: callee_id,
+                    args,
+                    ret_dst,
+                    copy_outs,
+                } => {
+                    let callee = program.function(*callee_id);
+                    let new_base = regs.len();
+                    regs.resize(new_base + callee.frame_slots as usize, 0);
+                    for arg in args {
+                        let n = arg.slots as usize;
+                        let s = base + arg.caller_src as usize;
+                        let d = new_base + arg.callee_off as usize;
+                        regs.copy_within(s..s + n, d);
+                        if let Some(lid) = arg.layout {
+                            heap.mark_shared(layouts, lid, &regs[d..d + n]);
+                        }
+                    }
+                    let mut pushed = Frame {
+                        func: *callee_id,
+                        pc: 0,
+                        base: new_base,
+                        caller_ret: *ret_dst,
+                        caller_outs: copy_outs.clone(),
+                    };
+                    std::mem::swap(frame, &mut pushed);
+                    frames.push(pushed);
+                }
+                RegInstr::Ret { src } => match frames.pop() {
+                    Some(caller) => {
+                        if let (Some((src_off, src_slots)), Some((dst_off, dst_slots))) =
+                            (*src, frame.caller_ret)
+                        {
+                            let n = src_slots.min(dst_slots) as usize;
+                            if n > 0 {
+                                regs.copy_within(
+                                    base + src_off as usize..base + src_off as usize + n,
+                                    caller.base + dst_off as usize,
+                                );
+                            }
+                        }
+                        for co in &frame.caller_outs {
+                            let n = co.slots as usize;
+                            if n > 0 {
+                                let s = base + co.callee_off as usize;
+                                let d = caller.base + co.caller_dst as usize;
+                                regs.copy_within(s..s + n, d);
+                                if let Some(lid) = co.layout {
+                                    heap.mark_shared(layouts, lid, &regs[d..d + n]);
+                                }
+                            }
+                        }
+                        regs.truncate(base);
+                        *frame = caller;
+                    }
+                    None => {
+                        if let Some((src_off, src_slots)) = *src {
+                            let n = (src_slots as usize).min(top_out.len());
+                            if n > 0 {
+                                top_out[..n].copy_from_slice(
+                                    &regs[base + src_off as usize..base + src_off as usize + n],
+                                );
+                            }
+                        }
+                        return Ok(BurstExit::Finished);
+                    }
+                },
+                RegInstr::Await(op) => {
+                    return Ok(BurstExit::Await(op.clone()));
                 }
             }
-            Intrinsic::TxPartial => {
-                pop(stack)?;
-                match cx {
-                    Cx::Bus { tx: Some(tx), .. } => Value::Bool(tx.is_partial()),
-                    _ => return Err(internal("the transaction's state outside its body")),
-                }
-            }
-            Intrinsic::UnwrapOr => {
-                let default = pop(stack)?;
-                let value = pop(stack)?;
-                if value == Value::None { default } else { value }
-            }
-        };
-        stack.push(value);
-        Ok(())
+        }
     }
 
-    async fn operation(
+    async fn perform_await(
         &self,
         cx: &mut Cx<'_, '_>,
-        op: Op,
-        stack: &mut Vec<Value>,
-    ) -> Result<Value, Fault> {
+        op: AwaitOp,
+        regs: &mut [u64],
+        base: usize,
+    ) -> Result<(), Fault> {
         match op {
-            Op::NextChange => {
-                let mask = pop_mask(stack)?;
+            AwaitOp::NextChange { dst, mask } => {
+                let mask_val = ChannelMask(regs[base + mask as usize]);
                 let Cx::Logic { decoder, io } = cx else {
                     return Err(internal("next-change without logic samples"));
                 };
-                let edge = decoder.next_change(io, mask).await?;
-                Ok(Value::record(vec![
-                    Value::Int(edge.tick),
-                    Value::Mask(edge.changed),
-                    Value::Levels(edge.levels),
-                ]))
+                let edge = decoder.next_change(io, mask_val).await?;
+                if let Some(d_off) = dst {
+                    let d = base + d_off as usize;
+                    regs[d] = edge.tick;
+                    regs[d + 1] = edge.changed.0;
+                    regs[d + 2] = edge.levels.0;
+                }
+                Ok(())
             }
-            Op::NextChangeBefore => {
-                let until = pop_int(stack)?;
-                let mask = pop_mask(stack)?;
+            AwaitOp::NextChangeBefore { dst, mask, until } => {
+                let mask_val = ChannelMask(regs[base + mask as usize]);
+                let until_val = regs[base + until as usize];
                 let Cx::Logic { decoder, io } = cx else {
                     return Err(internal("next-change-before without logic samples"));
                 };
-                Ok(match decoder.next_change_before(io, mask, until).await? {
-                    Timed::Edge {
-                        tick,
-                        changed,
-                        levels,
-                    } => Value::variant(
-                        0,
-                        vec![
-                            Value::Int(tick),
-                            Value::Mask(changed),
-                            Value::Levels(levels),
-                        ],
-                    ),
-                    Timed::Quiet { tick } => Value::variant(1, vec![Value::Int(tick)]),
-                })
+                let timed = decoder.next_change_before(io, mask_val, until_val).await?;
+                if let Some(d_off) = dst {
+                    let d = base + d_off as usize;
+                    match timed {
+                        Timed::Edge {
+                            tick,
+                            changed,
+                            levels,
+                        } => {
+                            regs[d] = 0;
+                            regs[d + 1] = tick;
+                            regs[d + 2] = changed.0;
+                            regs[d + 3] = levels.0;
+                        }
+                        Timed::Quiet { tick } => {
+                            regs[d] = 1;
+                            regs[d + 1] = tick;
+                            regs[d + 2] = 0;
+                            regs[d + 3] = 0;
+                        }
+                    }
+                }
+                Ok(())
             }
-            Op::Sample => {
+            AwaitOp::Sample { dst } => {
                 let Cx::Logic { decoder, io } = cx else {
                     return Err(internal("sample without logic samples"));
                 };
-                Ok(Value::Levels(decoder.sample(io).await?))
+                let levels = decoder.sample(io).await?;
+                if let Some(d_off) = dst {
+                    regs[base + d_off as usize] = levels.0;
+                }
+                Ok(())
             }
-            Op::Next => {
+            AwaitOp::Next {
+                dst,
+                event_layout,
+                event_slots,
+            } => {
                 let Cx::Stream { decoder, io } = cx else {
                     return Err(internal("next without a lower stream"));
                 };
                 let received = decoder.next(io).await?;
-                let Input::Stream { event, .. } = &self.program.input else {
-                    return Err(internal("next without a lower stream"));
-                };
-                let event = json::from_json(
-                    &self.program.types,
-                    &Ty::Named(event.clone()),
-                    &received.event.0,
-                )
-                .map_err(|message| {
-                    internal(format!(
-                        "a lower event does not fit its contract: {message}"
-                    ))
-                })?;
-                Ok(Value::record(vec![event, Value::Provenance(received.at)]))
+                if let Some(d_off) = dst {
+                    let d = base + d_off as usize;
+                    let ev_end = d + event_slots as usize;
+                    let mut heap = self.heap.borrow_mut();
+                    json::from_json(
+                        &self.program.types,
+                        &self.program.layouts,
+                        event_layout,
+                        &received.event.0,
+                        &mut regs[d..ev_end],
+                        &mut heap,
+                    )
+                    .map_err(|message| {
+                        internal(format!(
+                            "a lower event does not fit its contract: {message}"
+                        ))
+                    })?;
+                    write_provenance(regs, ev_end, received.at);
+                }
+                Ok(())
             }
-            Op::Item | Op::ItemOrEnd | Op::Drain => {
+            AwaitOp::Item {
+                dst,
+                item_layout,
+                item_slots,
+            } => {
                 let Cx::Bus { io, tx: Some(tx) } = cx else {
                     return Err(internal("a read of the frame outside a transaction"));
                 };
                 io.sink.hold(self.hold().map(Tick));
-                Ok(match op {
-                    Op::Item => tx.item().await?,
-                    Op::ItemOrEnd => match tx.item_or_end().await? {
-                        Read::Item(item) => item,
-                        Read::End => Value::None,
-                    },
-                    _ => {
-                        tx.drain().await?;
-                        Value::Unit
-                    }
-                })
+                let item = tx.item().await?;
+                if let Some(d_off) = dst {
+                    self.write_frame_item(
+                        item,
+                        item_layout,
+                        item_slots as usize,
+                        &mut regs[base + d_off as usize..],
+                    );
+                }
+                Ok(())
             }
-            Op::Emit { at } => {
-                let event = pop(stack)?;
-                let at = if at {
-                    pop_provenance(stack)?
-                } else {
-                    match cx {
+            AwaitOp::ItemOrEnd {
+                dst,
+                item_layout,
+                item_slots,
+            } => {
+                let Cx::Bus { io, tx: Some(tx) } = cx else {
+                    return Err(internal("a read of the frame outside a transaction"));
+                };
+                io.sink.hold(self.hold().map(Tick));
+                let read = tx.item_or_end().await?;
+                if let Some(d_off) = dst {
+                    let d = base + d_off as usize;
+                    let n = item_slots as usize;
+                    match read {
+                        Read::Item(item) => {
+                            regs[d] = 1;
+                            self.write_frame_item(item, item_layout, n, &mut regs[d + 1..]);
+                        }
+                        Read::End => {
+                            regs[d..d + 1 + n].fill(0);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            AwaitOp::Drain => {
+                let Cx::Bus { io, tx: Some(tx) } = cx else {
+                    return Err(internal("a read of the frame outside a transaction"));
+                };
+                io.sink.hold(self.hold().map(Tick));
+                tx.drain().await?;
+                Ok(())
+            }
+            AwaitOp::Emit {
+                event_reg,
+                event_slots,
+                at_reg,
+            } => {
+                let at = match at_reg {
+                    Some(r) => read_provenance(regs, base + r as usize),
+                    None => match cx {
                         Cx::Bus { io, .. } => io.consumed(),
                         _ => {
                             return Err(internal(
                                 "an event without provenance outside a bus decoder",
                             ));
                         }
-                    }
+                    },
                 };
-                let json = json::to_json(
-                    &self.program.types,
-                    &Ty::Named(self.program.event.clone()),
-                    &event,
-                );
-                let payload = DynEvent(json);
+                let ev_start = base + event_reg as usize;
+                let ev_end = ev_start + event_slots as usize;
+                let payload = {
+                    let heap = self.heap.borrow();
+                    DynEvent(json::to_json(
+                        &self.program.types,
+                        &self.program.layouts,
+                        self.program.event_layout,
+                        &regs[ev_start..ev_end],
+                        &heap,
+                    ))
+                };
                 match cx {
                     Cx::Logic { io, .. } => io.out.emit(at, payload).await,
                     Cx::Stream { io, .. } => io.out.emit(at, payload).await,
                     Cx::Bus { io, .. } => io.out.emit(at, payload).await,
                     Cx::None => return Err(internal("an event emitted outside the body")),
                 }
-                Ok(Value::Unit)
+                Ok(())
             }
+        }
+    }
+
+    fn write_frame_item(
+        &self,
+        item: FrameItem,
+        item_layout: LayoutId,
+        slots: usize,
+        dst: &mut [u64],
+    ) {
+        if slots == 0 {
+            return;
+        }
+        dst[..slots].copy_from_slice(&item.slots.as_slice()[..slots]);
+        if let Some(detached) = item.heap {
+            self.heap.borrow_mut().import_detached(
+                &self.program.layouts,
+                item_layout,
+                &mut dst[..slots],
+                &detached,
+            );
         }
     }
 }
 
-fn constant(value: &Const) -> Value {
-    match value {
-        Const::Unit => Value::Unit,
-        Const::None => Value::None,
-        Const::Bool(b) => Value::Bool(*b),
-        Const::Int(n) => Value::Int(*n),
-        Const::Enum(index) => Value::Enum(*index),
-        Const::UnitVariant(index) => Value::variant(*index, Vec::new()),
-        Const::Text(text) => Value::Text(Arc::clone(text)),
+fn consume_fuel(fuel: &mut u32) -> Result<(), Fault> {
+    if *fuel == 0 {
+        return Err(internal("loop exceeded step budget without yielding"));
     }
-}
-
-fn const_eq(constant: &Const, value: &Value) -> bool {
-    match (constant, value) {
-        (Const::Unit, Value::Unit) | (Const::None, Value::None) => true,
-        (Const::Bool(a), Value::Bool(b)) => a == b,
-        (Const::Int(a), Value::Int(b)) => a == b,
-        (Const::Enum(a), Value::Enum(b)) => a == b,
-        (Const::UnitVariant(a), Value::Variant(b, fields)) => a == b && fields.is_empty(),
-        (Const::Text(a), Value::Text(b)) => **a == **b,
-        _ => false,
-    }
-}
-
-fn channel_of(value: u64) -> u8 {
-    u8::try_from(value).unwrap_or(u8::MAX)
-}
-
-fn pop(stack: &mut Vec<Value>) -> Result<Value, Fault> {
-    stack.pop().ok_or_else(|| internal("an empty stack"))
-}
-
-fn pop_int(stack: &mut Vec<Value>) -> Result<u64, Fault> {
-    match pop(stack)? {
-        Value::Int(value) => Ok(value),
-        other => Err(internal(format!("{} is not an integer", other.describe()))),
-    }
-}
-
-fn pop_bool(stack: &mut Vec<Value>) -> Result<bool, Fault> {
-    match pop(stack)? {
-        Value::Bool(value) => Ok(value),
-        other => Err(internal(format!("{} is not a boolean", other.describe()))),
-    }
-}
-
-fn pop_mask(stack: &mut Vec<Value>) -> Result<ChannelMask, Fault> {
-    match pop(stack)? {
-        Value::Mask(mask) => Ok(mask),
-        other => Err(internal(format!("{} is not a mask", other.describe()))),
-    }
-}
-
-fn pop_provenance(stack: &mut Vec<Value>) -> Result<Provenance, Fault> {
-    match pop(stack)? {
-        Value::Provenance(at) => Ok(at),
-        other => Err(internal(format!(
-            "{} is not a provenance",
-            other.describe()
-        ))),
-    }
-}
-
-fn pop_batch(stack: &mut Vec<Value>) -> Result<Rc<Batch>, Fault> {
-    match pop(stack)? {
-        Value::Batch(batch) => Ok(batch),
-        other => Err(internal(format!("{} is not a batch", other.describe()))),
-    }
-}
-
-/// The last `count` values, in order.
-fn split(stack: &mut Vec<Value>, count: u32) -> Result<Vec<Value>, Fault> {
-    let count = count as usize;
-    if stack.len() < count {
-        return Err(internal("an empty stack"));
-    }
-    Ok(stack.split_off(stack.len() - count))
-}
-
-/// The dynamic indices of `place`, popped from the stack, in order.
-fn indices(stack: &mut Vec<Value>, place: &Place) -> Result<Vec<u64>, Fault> {
-    let count = place.dynamic_indices();
-    let mut out = vec![0; count];
-    for slot in out.iter_mut().rev() {
-        *slot = pop_int(stack)?;
-    }
-    Ok(out)
-}
-
-fn local(locals: &[Value], base: usize, slot: u32) -> Result<&Value, Fault> {
-    locals
-        .get(base + slot as usize)
-        .ok_or_else(|| internal("a local that is not there"))
-}
-
-fn local_mut(locals: &mut [Value], base: usize, slot: u32) -> Result<&mut Value, Fault> {
-    locals
-        .get_mut(base + slot as usize)
-        .ok_or_else(|| internal("a local that is not there"))
-}
-
-/// Field `index` of a record, a union value or one of the runtime's own values.
-fn field_of(value: &Value, index: u32) -> Result<Value, Fault> {
-    match (value, index) {
-        (Value::Record(fields) | Value::Variant(_, fields), _) => fields
-            .get(index as usize)
-            .cloned()
-            .ok_or_else(|| internal("a field that is not there")),
-        (Value::Provenance(at), 0) => Ok(Value::Range(at.span)),
-        (Value::Provenance(at), 1) => Ok(Value::Int(at.settled.0)),
-        (Value::Range(range), 0) => Ok(Value::Int(range.start.0)),
-        (Value::Range(range), 1) => Ok(Value::Int(range.end.0)),
-        (other, _) => Err(internal(format!(
-            "{} has no field {index}",
-            other.describe()
-        ))),
-    }
-}
-
-fn item_of(value: &Value, at: u64) -> Result<Value, Fault> {
-    match value {
-        Value::Array(items) => items
-            .get(usize::try_from(at).unwrap_or(usize::MAX))
-            .cloned()
-            .ok_or_else(|| internal(format!("index {at} is past the end of the array"))),
-        other => Err(internal(format!("{} is not an array", other.describe()))),
-    }
-}
-
-/// Writes `value` into `slot` at `steps`, copying what is shared on the way.
-fn set_path(slot: &mut Value, steps: &[Step], indices: &[u64], value: Value) -> Result<(), Fault> {
-    let child = child_mut(slot, steps, indices)?;
-    *child = value;
+    *fuel -= 1;
     Ok(())
 }
 
-/// Moves the value at `steps` out of `slot`.
-fn take_leaf(slot: &mut Value, steps: &[Step], indices: &[u64]) -> Result<Value, Fault> {
-    let child = child_mut(slot, steps, indices)?;
-    Ok(std::mem::replace(child, Value::Unit))
+fn channel_of(n: u64) -> u8 {
+    u8::try_from(n).unwrap_or(u8::MAX)
 }
 
-fn child_mut<'v>(
-    slot: &'v mut Value,
-    steps: &[Step],
-    indices: &[u64],
-) -> Result<&'v mut Value, Fault> {
-    let Some((step, rest)) = steps.split_first() else {
-        return Ok(slot);
-    };
-    match step {
-        Step::Field(index) => match slot {
-            Value::Record(fields) | Value::Variant(_, fields) => {
-                let fields = Rc::make_mut(fields);
-                let child = fields
-                    .get_mut(*index as usize)
-                    .ok_or_else(|| internal("a field that is not there"))?;
-                child_mut(child, rest, indices)
+fn read_provenance(regs: &[u64], off: usize) -> Provenance {
+    Provenance::over(
+        TickRange::new(Tick(regs[off]), Tick(regs[off + 1])),
+        Tick(regs[off + 2]),
+    )
+}
+
+fn write_provenance(regs: &mut [u64], off: usize, prov: Provenance) {
+    regs[off] = prov.span.start.0;
+    regs[off + 1] = prov.span.end.0;
+    regs[off + 2] = prov.settled.0;
+}
+
+fn read_simple_u64(
+    place: SimplePlace,
+    writable: bool,
+    regs: &[u64],
+    base: usize,
+    state: &[u64],
+) -> Result<u64, Fault> {
+    match place.root {
+        PlaceRoot::Reg(off) => Ok(regs[base + off as usize]),
+        PlaceRoot::State(off) => {
+            if !writable {
+                return Err(internal("the decoder's state is changed outside its body"));
             }
-            other => Err(internal(format!(
-                "{} has no field {index}",
-                other.describe()
-            ))),
-        },
-        Step::At(_) | Step::Index => {
-            let (at, indices) = match step {
-                Step::At(at) => (u64::from(*at), indices),
-                _ => {
-                    let (first, rest) = indices
-                        .split_first()
-                        .ok_or_else(|| internal("an index that is not there"))?;
-                    (*first, rest)
-                }
-            };
-            match slot {
-                Value::Array(items) => {
-                    let items = Rc::make_mut(items);
-                    let child = items
-                        .get_mut(usize::try_from(at).unwrap_or(usize::MAX))
-                        .ok_or_else(|| {
-                            internal(format!("index {at} is past the end of the array"))
-                        })?;
-                    child_mut(child, rest, indices)
-                }
-                other => Err(internal(format!("{} is not an array", other.describe()))),
-            }
+            Ok(state[off as usize])
         }
     }
 }
 
-fn compare(op: CmpOp, a: &Value, b: &Value) -> Result<bool, Fault> {
-    match op {
-        CmpOp::Eq => Ok(a == b),
-        CmpOp::Ne => Ok(a != b),
-        _ => {
-            let (Value::Int(a), Value::Int(b)) = (a, b) else {
-                return Err(internal(format!(
-                    "{} and {} are not ordered",
-                    a.describe(),
-                    b.describe()
-                )));
+fn write_simple_u64(
+    place: SimplePlace,
+    value: u64,
+    regs: &mut [u64],
+    base: usize,
+    state: &mut [u64],
+) {
+    match place.root {
+        PlaceRoot::Reg(off) => regs[base + off as usize] = value,
+        PlaceRoot::State(off) => state[off as usize] = value,
+    }
+}
+
+fn run_sync_intrinsic(
+    cx: &mut Cx<'_, '_>,
+    intr: &SyncIntrinsic,
+    regs: &mut [u64],
+    base: usize,
+) -> Result<(), Fault> {
+    match intr {
+        SyncIntrinsic::Min { dst, lhs, rhs } => {
+            regs[base + *dst as usize] = regs[base + *lhs as usize].min(regs[base + *rhs as usize]);
+        }
+        SyncIntrinsic::Max { dst, lhs, rhs } => {
+            regs[base + *dst as usize] = regs[base + *lhs as usize].max(regs[base + *rhs as usize]);
+        }
+        SyncIntrinsic::SaturatingSub { dst, lhs, rhs } => {
+            regs[base + *dst as usize] =
+                regs[base + *lhs as usize].saturating_sub(regs[base + *rhs as usize]);
+        }
+        SyncIntrinsic::CountOnes { dst, src } => {
+            regs[base + *dst as usize] = u64::from(regs[base + *src as usize].count_ones());
+        }
+        SyncIntrinsic::MulDiv { dst, a, b, c, ceil } => {
+            let av = regs[base + *a as usize];
+            let bv = regs[base + *b as usize];
+            let cv = regs[base + *c as usize];
+            regs[base + *dst as usize] = if *ceil {
+                mul_div_ceil(av, bv, cv)
+            } else {
+                mul_div(av, bv, cv)
             };
-            Ok(match op {
-                CmpOp::Lt => a < b,
-                CmpOp::Le => a <= b,
-                CmpOp::Gt => a > b,
-                _ => a >= b,
-            })
+        }
+        SyncIntrinsic::At { dst, tick } => {
+            let prov = Provenance::at(Tick(regs[base + *tick as usize]));
+            write_provenance(regs, base + *dst as usize, prov);
+        }
+        SyncIntrinsic::One { dst, tick } => {
+            let prov = Provenance::one(Tick(regs[base + *tick as usize]));
+            write_provenance(regs, base + *dst as usize, prov);
+        }
+        SyncIntrinsic::Over {
+            dst,
+            start,
+            end,
+            settled,
+        } => {
+            let prov = Provenance::over(
+                TickRange::new(
+                    Tick(regs[base + *start as usize]),
+                    Tick(regs[base + *end as usize]),
+                ),
+                Tick(regs[base + *settled as usize]),
+            );
+            write_provenance(regs, base + *dst as usize, prov);
+        }
+        SyncIntrinsic::Join { dst, lhs, rhs } => {
+            let a = read_provenance(regs, base + *lhs as usize);
+            let b = read_provenance(regs, base + *rhs as usize);
+            write_provenance(regs, base + *dst as usize, a.join(b));
+        }
+        SyncIntrinsic::Mask { dst, args } => {
+            let mut mask = ChannelMask::EMPTY;
+            for &reg in args {
+                let s = base + reg as usize;
+                if regs[s] != 0 {
+                    mask = mask.with(channel_of(regs[s + 1]));
+                }
+            }
+            regs[base + *dst as usize] = mask.0;
+        }
+        SyncIntrinsic::MaskHas { dst, mask, ch } => {
+            let m = ChannelMask(regs[base + *mask as usize]);
+            let c = channel_of(regs[base + *ch as usize]);
+            regs[base + *dst as usize] = u64::from(m.has(c));
+        }
+        SyncIntrinsic::MaskWith { dst, mask, ch } => {
+            let m = ChannelMask(regs[base + *mask as usize]);
+            let c = channel_of(regs[base + *ch as usize]);
+            regs[base + *dst as usize] = m.with(c).0;
+        }
+        SyncIntrinsic::LevelsHigh { dst, levels, ch } => {
+            let l = Levels(regs[base + *levels as usize]);
+            let c = channel_of(regs[base + *ch as usize]);
+            regs[base + *dst as usize] = u64::from(l.high(c));
+        }
+        SyncIntrinsic::Position { dst } => match cx {
+            Cx::Logic { io, .. } => regs[base + *dst as usize] = io.signal.position().0,
+            _ => return Err(internal("position without logic samples")),
+        },
+        SyncIntrinsic::Seek { tick } => {
+            let t = regs[base + *tick as usize];
+            match cx {
+                Cx::Logic { io, .. } => io.signal.seek(Tick(t)),
+                _ => return Err(internal("seek without logic samples")),
+            }
+        }
+        SyncIntrinsic::Consumed { dst } => match cx {
+            Cx::Bus { io, .. } => write_provenance(regs, base + *dst as usize, io.consumed()),
+            _ => return Err(internal("consumed without a bus")),
+        },
+        SyncIntrinsic::TxId { dst } => match cx {
+            Cx::Bus { tx: Some(tx), .. } => regs[base + *dst as usize] = tx.id(),
+            _ => return Err(internal("the transaction's id outside its body")),
+        },
+        SyncIntrinsic::TxPartial { dst } => match cx {
+            Cx::Bus { tx: Some(tx), .. } => {
+                regs[base + *dst as usize] = u64::from(tx.is_partial());
+            }
+            _ => return Err(internal("the transaction's state outside its body")),
+        },
+    }
+    Ok(())
+}
+
+fn gather_step_indices(regs: &[u64], base: usize, steps: &[AccessStep]) -> Vec<u64> {
+    let mut out = Vec::new();
+    for step in steps {
+        match step {
+            AccessStep::Slice { .. } => {}
+            AccessStep::InlineIndex { idx_reg, .. }
+            | AccessStep::HeapArrayIndex { idx_reg, .. } => {
+                out.push(regs[base + *idx_reg as usize]);
+            }
+        }
+    }
+    out
+}
+
+fn read_steps<'a>(
+    heap: &'a Heap,
+    mut cur: &'a [u64],
+    steps: &[AccessStep],
+    indices: &[u64],
+) -> Result<&'a [u64], Fault> {
+    let mut idx_pos = 0;
+    for step in steps {
+        match step {
+            AccessStep::Slice { offset, slots } => {
+                let s = *offset as usize;
+                let e = s + *slots as usize;
+                cur = cur
+                    .get(s..e)
+                    .ok_or_else(|| internal("slice step out of bounds"))?;
+            }
+            AccessStep::InlineIndex {
+                len, item_slots, ..
+            } => {
+                let idx = indices[idx_pos];
+                idx_pos += 1;
+                if idx >= u64::from(*len) {
+                    return Err(internal(format!(
+                        "index {idx} is out of range for length {len}"
+                    )));
+                }
+                let s = (idx as usize) * (*item_slots as usize);
+                let e = s + *item_slots as usize;
+                cur = cur
+                    .get(s..e)
+                    .ok_or_else(|| internal("inline index out of bounds"))?;
+            }
+            AccessStep::HeapArrayIndex { item_slots, .. } => {
+                let idx = indices[idx_pos];
+                idx_pos += 1;
+                let h = *cur
+                    .first()
+                    .ok_or_else(|| internal("missing array handle"))?;
+                let arr = heap
+                    .array(h)
+                    .ok_or_else(|| internal("invalid array handle"))?;
+                if idx >= u64::from(arr.len) {
+                    return Err(internal(format!(
+                        "index {idx} is out of range for length {}",
+                        arr.len
+                    )));
+                }
+                let s = (idx as usize) * (*item_slots as usize);
+                let e = s + *item_slots as usize;
+                cur = arr
+                    .data
+                    .get(s..e)
+                    .ok_or_else(|| internal("heap array index out of bounds"))?;
+            }
+        }
+    }
+    Ok(cur)
+}
+
+fn write_steps(
+    layouts: &LayoutTable,
+    heap: &mut Heap,
+    container: &mut [u64],
+    steps: &[AccessStep],
+    indices: &[u64],
+    value: &[u64],
+    leaf_layout: Option<LayoutId>,
+) -> Result<(), Fault> {
+    let Some((first, rest)) = steps.split_first() else {
+        container.copy_from_slice(value);
+        if let Some(lid) = leaf_layout {
+            heap.mark_shared(layouts, lid, container);
+        }
+        return Ok(());
+    };
+    match first {
+        AccessStep::Slice { offset, slots } => {
+            let s = *offset as usize;
+            let e = s + *slots as usize;
+            let sub = container
+                .get_mut(s..e)
+                .ok_or_else(|| internal("slice step out of bounds"))?;
+            write_steps(layouts, heap, sub, rest, indices, value, leaf_layout)
+        }
+        AccessStep::InlineIndex {
+            len, item_slots, ..
+        } => {
+            let idx = indices[0];
+            if idx >= u64::from(*len) {
+                return Err(internal(format!(
+                    "index {idx} is out of range for length {len}"
+                )));
+            }
+            let s = (idx as usize) * (*item_slots as usize);
+            let e = s + *item_slots as usize;
+            let sub = container
+                .get_mut(s..e)
+                .ok_or_else(|| internal("inline index out of bounds"))?;
+            write_steps(layouts, heap, sub, rest, &indices[1..], value, leaf_layout)
+        }
+        AccessStep::HeapArrayIndex {
+            item_slots,
+            item_layout,
+            ..
+        } => {
+            let idx = indices[0];
+            let handle = container[0];
+            let step_size = *item_slots as usize;
+            if rest.is_empty() {
+                if let Some(lid) = leaf_layout {
+                    heap.mark_shared(layouts, lid, value);
+                }
+                let (new_handle, arr) = heap
+                    .array_mut(handle, layouts, *item_layout)
+                    .ok_or_else(|| internal("invalid array handle"))?;
+                if idx >= u64::from(arr.len) {
+                    return Err(internal(format!(
+                        "index {idx} is out of range for length {}",
+                        arr.len
+                    )));
+                }
+                let s = (idx as usize) * step_size;
+                arr.data[s..s + step_size].copy_from_slice(value);
+                container[0] = new_handle;
+                Ok(())
+            } else {
+                let (new_handle, mut elem_copy) = {
+                    let (new_handle, arr) = heap
+                        .array_mut(handle, layouts, *item_layout)
+                        .ok_or_else(|| internal("invalid array handle"))?;
+                    if idx >= u64::from(arr.len) {
+                        return Err(internal(format!(
+                            "index {idx} is out of range for length {}",
+                            arr.len
+                        )));
+                    }
+                    let s = (idx as usize) * step_size;
+                    (new_handle, arr.data[s..s + step_size].to_vec())
+                };
+                container[0] = new_handle;
+                write_steps(
+                    layouts,
+                    heap,
+                    &mut elem_copy,
+                    rest,
+                    &indices[1..],
+                    value,
+                    leaf_layout,
+                )?;
+                let (_, arr) = heap
+                    .array_mut(new_handle, layouts, *item_layout)
+                    .ok_or_else(|| internal("invalid array handle"))?;
+                let s = (idx as usize) * step_size;
+                arr.data[s..s + step_size].copy_from_slice(&elem_copy);
+                Ok(())
+            }
         }
     }
 }

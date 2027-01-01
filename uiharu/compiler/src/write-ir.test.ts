@@ -10,7 +10,7 @@ import { expect, test } from 'vitest'
 import type { Module } from './ir.ts'
 import { writeIrModules } from './write-ir.ts'
 
-test('a clean checkout can generate IR and discard modules removed from TypeScript', async () => {
+test('a clean checkout can generate IR and discard modules removed from TypeScript', () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'uiharu-ir-'))
   const directory = path.join(temporary, 'ir')
   const module = JSON.parse(
@@ -20,12 +20,12 @@ test('a clean checkout can generate IR and discard modules removed from TypeScri
     ),
   ) as Module
   try {
-    await writeIrModules(directory, [module])
+    writeIrModules(directory, [module])
     expect(JSON.parse(fs.readFileSync(path.join(directory, 'pwm.json'), 'utf8'))).toEqual(module)
     fs.writeFileSync(path.join(directory, 'README.md'), 'Local generation notes')
 
     const renamed = { ...module, name: 'renamed-pwm' }
-    await writeIrModules(directory, [renamed])
+    writeIrModules(directory, [renamed])
     expect(fs.existsSync(path.join(directory, 'pwm.json'))).toBe(false)
     expect(JSON.parse(fs.readFileSync(path.join(directory, 'renamed-pwm.json'), 'utf8'))).toEqual(
       renamed,

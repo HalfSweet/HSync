@@ -134,8 +134,10 @@ class ModuleLowerer {
         decoder.config.validate = validate.name
       }
     }
-    this.mutableParams(functions, decoder.methods)
-    for (const method of decoder.methods) this.markBorrows(method, decoder)
+    const mutable = this.mutableParams(functions, decoder.methods)
+    for (const method of decoder.methods) {
+      this.markBorrows(method, decoder, functions, decoder.methods, mutable)
+    }
     const module: Module = { ir: 1, name: definition.name, decoder }
     if (this.typeDefs.length) module.types = this.typeDefs
     if (this.contracts.length) module.contracts = this.contracts
@@ -215,6 +217,48 @@ class ModuleLowerer {
         if (this.definition) throw new CompileError(decl, 'a module defines one decoder')
         this.definition = this.readDefinition(init, lib)
         return
+      }
+      if (
+        (lib === 'u8' || lib === 'u16' || lib === 'u32' || lib === 'u64') &&
+        init.arguments.length === 1 &&
+        init.arguments[0]
+      ) {
+        let arg = init.arguments[0]
+        while (ts.isParenthesizedExpression(arg)) arg = arg.expression
+        let val: number | string | undefined
+        if (ts.isNumericLiteral(arg)) {
+          const n = integerLiteral(arg)
+          const max =
+            lib === 'u8'
+              ? 0xff
+              : lib === 'u16'
+                ? 0xffff
+                : lib === 'u32'
+                  ? 0xffff_ffff
+                  : Number.MAX_SAFE_INTEGER
+          if (n > max) throw new CompileError(arg, `${n} does not fit a ${lib}`)
+          val = n
+        } else if (ts.isBigIntLiteral(arg)) {
+          const big = BigInt(arg.text.slice(0, -1).replaceAll('_', ''))
+          const max =
+            lib === 'u8'
+              ? 0xffn
+              : lib === 'u16'
+                ? 0xffffn
+                : lib === 'u32'
+                  ? 0xffff_ffffn
+                  : 0xffff_ffff_ffff_ffffn
+          if (big < 0n || big > max) {
+            throw new CompileError(arg, `${arg.text} does not fit a ${lib}`)
+          }
+          val = big <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(big) : `0x${big.toString(16)}`
+        }
+        if (val !== undefined) {
+          const type: Type = decl.type ? this.types.mapNode(decl.type) : lib
+          this.consts.push({ name: decl.name.text, type, value: val })
+          this.shape.consts.add(decl.name.text)
+          return
+        }
       }
     }
     // A constant: a literal with its type.
@@ -444,6 +488,7 @@ class ModuleLowerer {
       else if ('option' in type) visitType(type.option)
       else if ('array' in type) visitType(type.array)
       else if ('fixedArray' in type) visitType(type.fixedArray)
+      else if ('fixedBuf' in type) visitType(type.fixedBuf)
       else visitType(type.batch)
     }
     visit(contract.event)
@@ -793,7 +838,7 @@ class ModuleLowerer {
   // Passes
 
   /** Marks the parameters a function writes through, or passes to one that does. */
-  private mutableParams(functions: Function[], methods: Function[]) {
+  private mutableParams(functions: Function[], methods: Function[]): Map<string, Set<string>> {
     const all = [
       ...functions.map((fn) => ({ key: `fn:${fn.name}`, fn })),
       ...methods.map((fn) => ({ key: `method:${fn.name}`, fn })),
@@ -831,11 +876,34 @@ class ModuleLowerer {
       const set = mutable.get(key) as Set<string>
       for (const param of fn.params ?? []) if (set.has(param.name)) param.mutable = true
     }
+    return mutable
   }
 
   /** Turns a `let` of a record field of the decoder that is written through into a borrow,
    * and marks the bindings of such fields that are written through. */
-  private markBorrows(fn: Function, decoder: Decoder) {
+  private markBorrows(
+    fn: Function,
+    decoder: Decoder,
+    functions: Function[],
+    methods: Function[],
+    mutable: Map<string, Set<string>>,
+  ) {
+    const all = [
+      ...functions.map((item) => ({ key: `fn:${item.name}`, fn: item })),
+      ...methods.map((item) => ({ key: `method:${item.name}`, fn: item })),
+    ]
+    const passedMutably = (expr: Expr, index: number): boolean => {
+      const target =
+        expr.expr === 'call'
+          ? `fn:${expr.name}`
+          : expr.expr === 'method'
+            ? `method:${expr.name}`
+            : undefined
+      if (target === undefined) return false
+      const params = all.find((entry) => entry.key === target)?.fn.params ?? []
+      const name = params[index]?.name
+      return name !== undefined && (mutable.get(target)?.has(name) ?? false)
+    }
     const stateType = new Map((decoder.state ?? []).map((field) => [field.name, field.type]))
     const isRecordPlace = (expr: Expr): boolean => {
       const type = this.placeType(expr, stateType)
@@ -850,7 +918,7 @@ class ModuleLowerer {
             if (
               isSelfPlace(stmt.value) &&
               isRecordPlace(stmt.value) &&
-              writesThrough(rest, stmt.name, () => false)
+              writesThrough(rest, stmt.name, passedMutably)
             ) {
               block[i] = { stmt: 'let-ref', name: stmt.name, place: stmt.value }
             }
@@ -859,7 +927,7 @@ class ModuleLowerer {
             if (
               isSelfPlace(stmt.value) &&
               isRecordPlace(stmt.value) &&
-              writesThrough(stmt.then, stmt.bind, () => false)
+              writesThrough(stmt.then, stmt.bind, passedMutably)
             ) {
               stmt.borrow = true
             }
@@ -870,7 +938,7 @@ class ModuleLowerer {
             if (
               isSelfPlace(stmt.value) &&
               isRecordPlace(stmt.value) &&
-              writesThrough(rest, stmt.bind, () => false)
+              writesThrough(rest, stmt.bind, passedMutably)
             ) {
               stmt.borrow = true
             }
@@ -883,6 +951,7 @@ class ModuleLowerer {
           case 'match':
             for (const arm of stmt.arms) visit(arm.body)
             break
+          case 'block':
           case 'loop':
           case 'while':
           case 'for':
@@ -937,10 +1006,11 @@ function writesThrough(
           ) || expr.args.some(inExpr)
         )
       case 'intrinsic':
-        if (['batch-push', 'batch-take', 'batch-clear', 'mask-with'].includes(expr.name)) {
+        if (
+          ['batch-push', 'batch-take', 'batch-clear', 'buf-set', 'buf-fill'].includes(expr.name)
+        ) {
           const first = expr.args[0]
-          if (first?.expr === 'local' && first.name === name && expr.name !== 'mask-with')
-            return true
+          if (first?.expr === 'local' && first.name === name) return true
         }
         return expr.args.some(inExpr)
       case 'await':
@@ -964,9 +1034,11 @@ function writesThrough(
       case 'ternary':
         return inExpr(expr.cond) || inExpr(expr.then) || inExpr(expr.else)
       case 'if-some':
-        return inExpr(expr.value) || inExpr(expr.some) || inExpr(expr.none)
-      case 'if-variant':
-        return inExpr(expr.value) || inExpr(expr.then) || inExpr(expr.else)
+        return inExpr(expr.value) || (expr.bind !== name && inExpr(expr.some)) || inExpr(expr.none)
+      case 'if-variant': {
+        const shadowed = Object.values(expr.binds ?? {}).includes(name)
+        return inExpr(expr.value) || (!shadowed && inExpr(expr.then)) || inExpr(expr.else)
+      }
       default:
         return false
     }
@@ -991,39 +1063,76 @@ function writesThrough(
       return inExpr(op['mask'] as Expr) || inExpr(op['until'] as Expr)
     return false
   }
-  const inStmts = (stmts: Stmt[]): boolean =>
-    stmts.some((stmt) => {
+  const inStmts = (stmts: Stmt[]): boolean => {
+    for (const stmt of stmts) {
       switch (stmt.stmt) {
         case 'assign':
-          return rooted(stmt.target) || inExpr(stmt.value)
+          if (rooted(stmt.target) || inExpr(stmt.value)) return true
+          break
         case 'let':
-          return inExpr(stmt.value)
+          if (inExpr(stmt.value)) return true
+          // A subsequent lexical declaration with the same name shadows the outer binding.
+          if (stmt.name === name) return false
+          break
         case 'let-ref':
-          return false
+          if (stmt.name === name) return false
+          break
         case 'expr':
-          return inExpr(stmt.expr)
+          if (inExpr(stmt.expr)) return true
+          break
         case 'return':
-          return stmt.value !== undefined && inExpr(stmt.value)
+          if (stmt.value !== undefined && inExpr(stmt.value)) return true
+          break
         case 'if':
-          return inExpr(stmt.cond) || inStmts(stmt.then) || inStmts(stmt.else ?? [])
+          if (inExpr(stmt.cond) || inStmts(stmt.then) || inStmts(stmt.else ?? [])) return true
+          break
         case 'if-some':
-          return inExpr(stmt.value) || inStmts(stmt.then) || inStmts(stmt.else ?? [])
+          if (
+            inExpr(stmt.value) ||
+            (stmt.bind !== name && inStmts(stmt.then)) ||
+            inStmts(stmt.else ?? [])
+          ) {
+            return true
+          }
+          break
         case 'let-some':
-          return inExpr(stmt.value) || inStmts(stmt.else)
+          if (inExpr(stmt.value) || inStmts(stmt.else)) return true
+          if (stmt.bind === name) return false
+          break
         case 'match':
-          return inExpr(stmt.value) || stmt.arms.some((arm) => inStmts(arm.body))
+          if (
+            inExpr(stmt.value) ||
+            stmt.arms.some((arm) => {
+              const shadowed =
+                arm.pattern.pattern === 'variant' &&
+                Object.values(arm.pattern.binds ?? {}).includes(name)
+              return !shadowed && inStmts(arm.body)
+            })
+          ) {
+            return true
+          }
+          break
+        case 'block':
         case 'loop':
-          return inStmts(stmt.body)
+          if (inStmts(stmt.body)) return true
+          break
         case 'while':
-          return inExpr(stmt.cond) || inStmts(stmt.body)
+          if (inExpr(stmt.cond) || inStmts(stmt.body)) return true
+          break
         case 'for':
-          return inExpr(stmt.from) || inExpr(stmt.to) || inStmts(stmt.body)
+          if (inExpr(stmt.from) || inExpr(stmt.to) || (stmt.var !== name && inStmts(stmt.body))) {
+            return true
+          }
+          break
         case 'for-each':
-          return inExpr(stmt.array) || inStmts(stmt.body)
+          if (inExpr(stmt.array) || (stmt.var !== name && inStmts(stmt.body))) return true
+          break
         default:
-          return false
+          break
       }
-    })
+    }
+    return false
+  }
   return inStmts(block)
 }
 

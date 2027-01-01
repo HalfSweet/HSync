@@ -22,14 +22,15 @@ use crate::event::DynEvent;
 use crate::framer::DynFramer;
 use crate::intern::intern;
 use crate::json;
+use crate::layout::Heap;
 use crate::program::{Input, Kind, Program};
-use crate::value::Value;
 use crate::vm::{Cx, FaultHandle, Machine};
 
 /// A decoder interpreted from its module: the node a pipeline runs.
 pub struct Interpreter {
     program: Arc<Program>,
-    config: Value,
+    config_slots: Vec<u64>,
+    config_heap: Heap,
     props: Props,
     requires: Requires,
     fault: FaultHandle,
@@ -47,76 +48,94 @@ impl Interpreter {
     /// A decoder of `program` configured by `config`, which may leave fields to their defaults;
     /// the configuration is checked as the module's `validate` checks it.
     pub fn new(program: Arc<Program>, config: &Json) -> Result<Self, ConfigError> {
-        let config = json::config_from_json(&program, config).map_err(ConfigError)?;
-        let machine = Machine::detached(Arc::clone(&program));
-        let run = |func: u32| {
+        let (config_slots, config_heap) =
+            json::config_from_json(&program, config).map_err(ConfigError)?;
+        let machine = Machine::detached(Arc::clone(&program), config_heap);
+        let run = |func: u32, ret_slots: u32| -> Result<Vec<u64>, ConfigError> {
+            let mut out = vec![0u64; ret_slots as usize];
             machine
-                .execute_sync(func, vec![config.clone()])
-                .map_err(|fault| ConfigError(format!("{fault:?}")))
+                .execute_sync(func, &config_slots, &mut out)
+                .map_err(|fault| ConfigError(format!("{fault:?}")))?;
+            Ok(out)
         };
         if let Some(validate) = program.validate {
-            match run(validate)? {
-                Value::None => {}
-                Value::Text(message) => return Err(ConfigError(message.to_string())),
-                other => {
-                    return Err(ConfigError(format!(
-                        "the check returned {}",
-                        other.describe()
-                    )));
-                }
+            let out = run(validate, 2)?;
+            if out[0] != 0 {
+                let message = machine.borrow_heap().text(out[1]).to_owned();
+                return Err(ConfigError(message));
             }
         }
         let mut props = Props::new();
         for prop in &program.props {
-            let value = run(prop.value)?;
-            let value = json::prop_value(&program.types, &prop.ty, &value).map_err(ConfigError)?;
+            let out = run(prop.value, prop.slots)?;
+            let value = json::prop_value(
+                &program.types,
+                &program.layouts,
+                prop.layout,
+                &out,
+                &machine.borrow_heap(),
+            )
+            .map_err(ConfigError)?;
             props = props.with(intern(&prop.key), value);
         }
         let mut requires = Requires::new();
         for require in &program.requires {
             let key = intern(&require.key);
-            let mut values = Vec::new();
-            for (func, ty) in &require.values {
-                values.push((run(*func)?, ty));
+            let mut values = Vec::with_capacity(require.values.len());
+            for &(func, layout, slots) in &require.values {
+                values.push((run(func, slots)?, layout));
             }
             let first = values
                 .first()
                 .ok_or_else(|| ConfigError("a requirement without a value".into()))?;
+            let heap = machine.borrow_heap();
             requires = match require.kind {
-                RequireKind::AtLeast => {
-                    requires.at_least(key, json::bound(&first.0).map_err(ConfigError)?)
-                }
-                RequireKind::AtMost => {
-                    requires.at_most(key, json::bound(&first.0).map_err(ConfigError)?)
-                }
+                RequireKind::AtLeast => requires.at_least(
+                    key,
+                    json::bound(&program.layouts, first.1, &first.0).map_err(ConfigError)?,
+                ),
+                RequireKind::AtMost => requires.at_most(
+                    key,
+                    json::bound(&program.layouts, first.1, &first.0).map_err(ConfigError)?,
+                ),
                 RequireKind::Within => {
                     let second = values
                         .get(1)
                         .ok_or_else(|| ConfigError("a requirement without its bounds".into()))?;
                     requires.within(
                         key,
-                        json::bound(&first.0).map_err(ConfigError)?,
-                        json::bound(&second.0).map_err(ConfigError)?,
+                        json::bound(&program.layouts, first.1, &first.0).map_err(ConfigError)?,
+                        json::bound(&program.layouts, second.1, &second.0).map_err(ConfigError)?,
                     )
                 }
                 RequireKind::Equals => requires.equals(
                     key,
-                    json::prop_value(&program.types, first.1, &first.0).map_err(ConfigError)?,
+                    json::prop_value(&program.types, &program.layouts, first.1, &first.0, &heap)
+                        .map_err(ConfigError)?,
                 ),
                 RequireKind::OneOf => {
-                    let mut options = Vec::new();
-                    for (value, ty) in &values {
+                    let mut options = Vec::with_capacity(values.len());
+                    for (slots, layout) in &values {
                         options.push(
-                            json::prop_value(&program.types, ty, value).map_err(ConfigError)?,
+                            json::prop_value(
+                                &program.types,
+                                &program.layouts,
+                                *layout,
+                                slots,
+                                &heap,
+                            )
+                            .map_err(ConfigError)?,
                         );
                     }
                     requires.one_of(key, options)
                 }
             };
         }
+        let config_heap = machine.into_heap();
         Ok(Self {
             program,
-            config,
+            config_slots,
+            config_heap,
             props,
             requires,
             fault: FaultHandle::default(),
@@ -132,8 +151,10 @@ impl Interpreter {
     pub fn config(&self) -> Json {
         json::to_json(
             &self.program.types,
-            &crate::types::Ty::Named(self.program.config_ty.clone()),
-            &self.config,
+            &self.program.layouts,
+            self.program.config_layout,
+            &self.config_slots,
+            &self.config_heap,
         )
     }
 
@@ -190,19 +211,24 @@ impl Node for Interpreter {
     fn start(self: Box<Self>, mut io: Io) -> NodeFuture {
         let rate = io.time_base().map_or(0, |base| base.rate_hz);
         let program = self.program;
-        let mut fields = vec![self.config, Value::Int(rate)];
-        fields.resize(2 + program.state.len(), Value::Unit);
+        let mut state = vec![0u64; program.total_state_slots as usize];
+        let cfg_len = program.config_slots as usize;
+        state[..cfg_len].copy_from_slice(&self.config_slots);
+        state[program.rate_offset as usize] = rate;
+
         let framer = DynFramer::new(Arc::clone(&program));
         let machine = Rc::new(Machine::new(
             Arc::clone(&program),
-            fields,
+            state,
+            self.config_heap,
             framer,
             self.fault,
         ));
-        // The fields are initialized in order, each with the earlier ones in reach.
-        for (index, field) in program.state.iter().enumerate() {
-            match machine.execute_sync(field.init, Vec::new()) {
-                Ok(value) => machine.set_field(index + 2, value),
+        // The fields are initialized in order, each with earlier fields in reach.
+        for field in &program.state {
+            let mut init_buf = vec![0u64; field.slots as usize];
+            match machine.execute_sync(field.init, &[], &mut init_buf) {
+                Ok(()) => machine.write_state_slice(field.offset, &init_buf),
                 Err(fault) => {
                     machine.record(fault);
                     break;
@@ -216,10 +242,6 @@ impl Node for Interpreter {
         }
     }
 }
-
-// The drivers: the hooks of a kind, as its main loop calls them. The hooks a wait can reach
-// from inside the body (progress, through the operation wrappers) are boxed: their futures
-// would otherwise contain the body's, which contains theirs.
 
 /// A logic decoder's hooks.
 pub(crate) struct LogicDriver(pub(crate) Rc<Machine>);
@@ -235,28 +257,28 @@ impl LogicDecoder for LogicDriver {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.run;
         let mut cx = Cx::Logic { decoder: self, io };
-        machine.hook(&mut cx, hook, Vec::new()).await
+        machine.hook(&mut cx, hook, &[]).await
     }
 
     async fn on_gap(&mut self, io: &mut LogicIo<DynEvent>, range: TickRange) {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.on_gap;
         let mut cx = Cx::Logic { decoder: self, io };
-        let _ = Box::pin(machine.hook(&mut cx, hook, vec![Value::Range(range)])).await;
+        let _ = Box::pin(machine.hook(&mut cx, hook, &[range.start.0, range.end.0])).await;
     }
 
     async fn on_end(&mut self, io: &mut LogicIo<DynEvent>, tick: u64) {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.on_end;
         let mut cx = Cx::Logic { decoder: self, io };
-        let _ = Box::pin(machine.hook(&mut cx, hook, vec![Value::Int(tick)])).await;
+        let _ = Box::pin(machine.hook(&mut cx, hook, &[tick])).await;
     }
 
     async fn on_progress(&mut self, io: &mut LogicIo<DynEvent>, tick: u64) {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.on_progress;
         let mut cx = Cx::Logic { decoder: self, io };
-        let _ = Box::pin(machine.hook(&mut cx, hook, vec![Value::Int(tick)])).await;
+        let _ = Box::pin(machine.hook(&mut cx, hook, &[tick])).await;
     }
 }
 
@@ -275,28 +297,28 @@ impl StreamDecoder for StreamDriver {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.run;
         let mut cx = Cx::Stream { decoder: self, io };
-        machine.hook(&mut cx, hook, Vec::new()).await
+        machine.hook(&mut cx, hook, &[]).await
     }
 
     async fn on_gap(&mut self, io: &mut StreamIo<DynEvent, DynEvent>, range: TickRange) {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.on_gap;
         let mut cx = Cx::Stream { decoder: self, io };
-        let _ = Box::pin(machine.hook(&mut cx, hook, vec![Value::Range(range)])).await;
+        let _ = Box::pin(machine.hook(&mut cx, hook, &[range.start.0, range.end.0])).await;
     }
 
     async fn on_end(&mut self, io: &mut StreamIo<DynEvent, DynEvent>, tick: u64) {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.on_end;
         let mut cx = Cx::Stream { decoder: self, io };
-        let _ = Box::pin(machine.hook(&mut cx, hook, vec![Value::Int(tick)])).await;
+        let _ = Box::pin(machine.hook(&mut cx, hook, &[tick])).await;
     }
 
     async fn on_progress(&mut self, io: &mut StreamIo<DynEvent, DynEvent>, tick: u64) {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.on_progress;
         let mut cx = Cx::Stream { decoder: self, io };
-        let _ = Box::pin(machine.hook(&mut cx, hook, vec![Value::Int(tick)])).await;
+        let _ = Box::pin(machine.hook(&mut cx, hook, &[tick])).await;
     }
 }
 
@@ -308,8 +330,6 @@ impl BusDecoder for BusDriver {
     type Framer = DynFramer;
     type Event = DynEvent;
 
-    // Whether a partial frame is drained or read is the module's to say, so the body decides
-    // here, before running, rather than the main loop by this constant.
     const PARTIAL: Partial = Partial::Read;
 
     fn framer(&self) -> DynFramer {
@@ -334,8 +354,8 @@ impl BusDecoder for BusDriver {
         }
         let hook = machine.program.hooks.transaction;
         let mut cx = Cx::Bus { io, tx: Some(tx) };
-        // The cursor is in reach through the handles; its parameter is a placeholder.
-        machine.hook(&mut cx, hook, vec![Value::Unit]).await
+        // `cursor` occupies 0 flat slots.
+        machine.hook(&mut cx, hook, &[]).await
     }
 
     async fn recover(&mut self, io: &mut BusIo<DynEvent>, cut: CutKind, at: Provenance) {
@@ -352,33 +372,35 @@ impl BusDecoder for BusDriver {
         };
         let hook = machine.program.hooks.recover;
         let mut cx = Cx::Bus { io, tx: None };
-        let _ = machine
-            .hook(
-                &mut cx,
-                hook,
-                vec![Value::Enum(reason), Value::Provenance(at)],
-            )
-            .await;
+        let args = [
+            u64::from(reason),
+            at.span.start.0,
+            at.span.end.0,
+            at.settled.0,
+        ];
+        let _ = machine.hook(&mut cx, hook, &args).await;
     }
 
     async fn on_gap(&mut self, io: &mut BusIo<DynEvent>, range: TickRange) {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.on_gap;
         let mut cx = Cx::Bus { io, tx: None };
-        let _ = machine.hook(&mut cx, hook, vec![Value::Range(range)]).await;
+        let _ = machine
+            .hook(&mut cx, hook, &[range.start.0, range.end.0])
+            .await;
     }
 
     async fn on_end(&mut self, io: &mut BusIo<DynEvent>, tick: u64) {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.on_end;
         let mut cx = Cx::Bus { io, tx: None };
-        let _ = machine.hook(&mut cx, hook, vec![Value::Int(tick)]).await;
+        let _ = machine.hook(&mut cx, hook, &[tick]).await;
     }
 
     async fn on_progress(&mut self, io: &mut BusIo<DynEvent>, tick: u64) {
         let machine = Rc::clone(&self.0);
         let hook = machine.program.hooks.on_progress;
         let mut cx = Cx::Bus { io, tx: None };
-        let _ = machine.hook(&mut cx, hook, vec![Value::Int(tick)]).await;
+        let _ = machine.hook(&mut cx, hook, &[tick]).await;
     }
 }
