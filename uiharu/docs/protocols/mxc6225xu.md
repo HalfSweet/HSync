@@ -2,9 +2,9 @@
 
 The default address is `0x15`. The limited reference profile names X/Y
 signed eight-bit observations, orientation/shake status and detection settings.
-Axis values are signed magnitudes in raw codes, without calibration or physical
-acceleration conversion. Since `mxc6225xu.events` version 2 the detection settings
-are their own kinds: `shake-threshold` (`value` in 10⁻³ g) and `count`
+Since `mxc6225xu.events` version 2 an axis reading is an `axis` event, whose `value`
+is the signed count the device sends, without calibration or physical acceleration
+conversion, and the detection settings are their own kinds: `shake-threshold` (`value` in 10⁻³ g) and `count`
 (`shake-count`, `orientation-count`). Unknown registers remain raw. Register pointers are
 observed from acknowledged writes; no initial pointer is assumed.
 

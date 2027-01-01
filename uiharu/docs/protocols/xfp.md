@@ -29,18 +29,18 @@ basic month/day ranges, without claiming full calendar validation.
 Since `xfp.events` version 2 each quantity has a kind of its own beside `field`,
 which keeps codes, flags and text bytes. All values are exact:
 
-| Kind                                      | `value`                              | `field`                             |
-| ----------------------------------------- | ------------------------------------ | ----------------------------------- |
-| `temperature`                             | 10⁻⁸ °C, a magnitude with `negative` | `module`, `maximum-case`            |
-| `current`                                 | 10⁻⁶ A                               | `tx-bias` and the supply limits     |
-| `power`                                   | 10⁻⁷ W                               | `tx`, `rx`, `maximum`, `power-down` |
-| `voltage`                                 | 10⁻³ V                               | The VPS settings                    |
-| `bit-rate`                                | 10⁶ bit/s                            | `signal`, `minimum`, `maximum`      |
-| `wavelength`                              | 10⁻¹² m                              | `nominal`, `tolerance`              |
-| `manufacture-date`                        | A number                             | `year`, `month`, `day`              |
-| `temperature-threshold`, `bias-threshold` | As above                             | None; `level` names the threshold   |
-| `power-threshold`                         | 10⁻⁷ W                               | `tx`, `rx`                          |
-| `auxiliary-threshold`                     | The raw code                         | None; `channel` is 1 or 2           |
+| Kind                                      | `value`         | `field`                             |
+| ----------------------------------------- | --------------- | ----------------------------------- |
+| `temperature`                             | 10⁻⁸ °C, signed | `module`, `maximum-case`            |
+| `current`                                 | 10⁻⁶ A          | `tx-bias` and the supply limits     |
+| `power`                                   | 10⁻⁷ W          | `tx`, `rx`, `maximum`, `power-down` |
+| `voltage`                                 | 10⁻³ V          | The VPS settings                    |
+| `bit-rate`                                | 10⁶ bit/s       | `signal`, `minimum`, `maximum`      |
+| `wavelength`                              | 10⁻¹² m         | `nominal`, `tolerance`              |
+| `manufacture-date`                        | A number        | `year`, `month`, `day`              |
+| `temperature-threshold`, `bias-threshold` | As above        | None; `level` names the threshold   |
+| `power-threshold`                         | 10⁻⁷ W          | `tx`, `rx`                          |
+| `auxiliary-threshold`                     | The raw code    | None; `channel` is 1 or 2           |
 
 A link's length is in its `link` event alone; version 1 repeated it as a `field`.
 
