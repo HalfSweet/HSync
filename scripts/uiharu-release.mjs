@@ -181,7 +181,7 @@ function smoke(release, toolchain) {
     mkdirSync(path.join(consumer, 'src'), { recursive: true })
     const facade = path.join(temporary, `uiharu-${release.version}`)
     const manifest = (features = '') =>
-      `[package]\nname = "uiharu-consumer"\nversion = "0.0.0"\nedition = "2024"\nrust-version = "1.90"\n\n[dependencies]\nuiharu = { path = ${JSON.stringify(facade)}${features} }\nserde_json = "1"\n`
+      `[package]\nname = "uiharu-consumer"\nversion = "0.0.0"\nedition = "2024"\nrust-version = "1.95"\n\n[dependencies]\nuiharu = { path = ${JSON.stringify(facade)}${features} }\nserde_json = "1"\n`
     writeFileSync(path.join(consumer, 'Cargo.toml'), manifest(', default-features = false'))
     writeFileSync(
       path.join(consumer, 'src/main.rs'),

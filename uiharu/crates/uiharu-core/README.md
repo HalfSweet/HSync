@@ -3,7 +3,7 @@
 Sample blocks, signal cursors, bounded event streams, typed decode graphs and the executor. Use this crate to implement custom decoder nodes or embed the runtime without built-in protocols.
 
 Part of [uiharu](https://crates.io/crates/uiharu), a streaming protocol decode engine
-licensed under Apache-2.0. Requires Rust 1.90 or newer. The crates share a release
+licensed under Apache-2.0. Requires Rust 1.95 or newer. The crates share a release
 version independent of HSync.
 
 - [API documentation](https://docs.rs/uiharu-core)

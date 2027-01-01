@@ -189,7 +189,7 @@ The Nix build workflow (`nix-build.yml`) builds the package on pull requests and
 
 The decode engine has its own crates.io releases, versioned independently of the
 desktop app. Use `pnpm uiharu:release <version>` to request its release pull
-request. Merging validates the archives and Rust 1.90 MSRV, then publishes through
+request. Merging validates the archives and Rust 1.95 MSRV, then publishes through
 OIDC using `uiharu-release.yml` and the `uiharu-release` GitHub environment.
 The engine's tags start with `uiharu-v`; its GitHub releases never become the
 repository's latest app release. See [the uiharu release guide](../uiharu/docs/releasing.md)
