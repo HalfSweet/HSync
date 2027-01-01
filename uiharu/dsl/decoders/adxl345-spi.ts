@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
+/* eslint-disable @typescript-eslint/no-empty-object-type -- DSL integer widths and empty configuration records carry IR meaning. */
 /** ADXL345 four-wire SPI address, read/write and multibyte register transfers; raw axis bytes retain their device addresses, signed X/Y/Z raw samples and named control fields; no scale/orientation assumed.
  * Public manufacturer specification: https://www.analog.com/media/en/technical-documentation/data-sheets/ADXL345.pdf .
  * Each transfer is bounded state and streaming data. Partial CS frames are skipped;
  * missing required data closes incomplete/aborted rather than inventing bytes. */
-import type { Measure, bool, Provenance, Tick, Transaction, u8, u16, u32, u64 } from 'uiharu'
-import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
+import type {
+  Measure,
+  bool,
+  Provenance,
+  Tick,
+  Transaction,
+  u8,
+  u16,
+  u32,
+  u64,
+  i32,
+  i64,
+} from 'uiharu'
+import { BusDecoder, defineBusDecoder, eventSchema, join, i16, i8 } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type Field =
   | 'tap-suppress'
@@ -30,9 +42,6 @@ export type Field =
   | 'wakeup-code'
   | 'interrupt-invert'
   | 'fifo-triggered'
-  | 'x-raw'
-  | 'y-raw'
-  | 'z-raw'
   | 'device-id'
   | 'rate'
   | 'low-power'
@@ -63,6 +72,7 @@ export type Acceleration =
   | 'x'
   | 'y'
   | 'z'
+export type Axis = 'x' | 'y' | 'z'
 export type Duration =
   'tap-duration' | 'tap-latency' | 'tap-window' | 'inactivity-time' | 'freefall-time'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'unsupported'
@@ -90,15 +100,20 @@ export type Event =
       address: u16
       field: Field
       value: u32
-      negative: bool
+    }
+  | {
+      kind: 'axis'
+      tx: Measure<u64, 'id'>
+      address: u16
+      axis: Axis
+      value: Measure<i16, 'count'>
     }
   | {
       kind: 'acceleration'
       tx: Measure<u64, 'id'>
       address: u16
       field: Acceleration
-      value: Measure<u32, { symbol: 'g' }, -6>
-      negative: bool
+      value: Measure<i32, { symbol: 'g' }, -6>
     }
   | {
       kind: 'duration'
@@ -114,6 +129,7 @@ export const events = eventSchema<Event>('adxl345-spi.events', 2).roles({
   command: 'command',
   data: 'data',
   field: 'data',
+  axis: 'data',
   acceleration: 'data',
   duration: 'data',
   'data-rate': 'data',
@@ -128,6 +144,17 @@ interface Layout {
   dummy: u8
   valid: bool
 }
+function along(axis: Axis): Acceleration {
+  switch (axis) {
+    case 'x':
+      return 'x'
+    case 'y':
+      return 'y'
+    case 'z':
+      return 'z'
+  }
+}
+
 class Device extends BusDecoder<Config, SpiWord, Event, End> {
   open: u64 | undefined = undefined
   half: u8 | undefined = undefined
@@ -142,25 +169,17 @@ class Device extends BusDecoder<Config, SpiWord, Event, End> {
     this.half = undefined
     this.halfAt = undefined
   }
-  async field(
-    tx: u64,
-    address: u16,
-    field: Field,
-    value: u32,
-    negative: bool,
-    where: Provenance,
-  ): Promise<void> {
-    await this.out.emit({ kind: 'field', tx, address, field, value, negative }, where)
+  async field(tx: u64, address: u16, field: Field, value: u32, where: Provenance): Promise<void> {
+    await this.out.emit({ kind: 'field', tx, address, field, value }, where)
   }
   async acceleration(
     tx: u64,
     address: u16,
     field: Acceleration,
-    value: u32,
-    negative: bool,
+    value: i32,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'acceleration', tx, address, field, value, negative }, where)
+    await this.out.emit({ kind: 'acceleration', tx, address, field, value }, where)
   }
   async duration(
     tx: u64,
@@ -202,147 +221,113 @@ class Device extends BusDecoder<Config, SpiWord, Event, End> {
         this.halfAt !== undefined &&
         this.halfAddress + 1 === address
       ) {
-        const raw: u16 = (value << 8) | this.half
-        const negative = (raw & 0x8000) !== 0
-        const magnitude: u32 = negative ? 65536 - raw : raw
+        const sample = i16((value << 8) | this.half)
         const span = join(this.halfAt, where)
         this.half = undefined
         this.halfAt = undefined
-        let field: Field = 'x-raw'
-        if (address === 0x35) field = 'y-raw'
-        else if (address === 0x37) field = 'z-raw'
-        await this.field(tx, address - 1, field, magnitude, negative, span)
+        let axis: Axis = 'x'
+        if (address === 0x35) axis = 'y'
+        if (address === 0x37) axis = 'z'
+        await this.out.emit({ kind: 'axis', tx, address: address - 1, axis, value: sample }, span)
         const format = this.format
         if (format !== undefined) {
           const range: u8 = format & 3
           const full = (format & 8) !== 0
           let bits: u8 = 10
           if (full) bits += range
-          let units = magnitude
+          let units = sample
           if ((format & 4) !== 0) units = units >> (16 - bits)
           let sensitivity: u32 = 256
           if (!full) sensitivity = sensitivity >> range
-          const microg: u32 = (((units as u64) * 1000000) / (sensitivity as u64)) as u32
-          let axis: Acceleration = 'x'
-          if (address === 0x35) axis = 'y'
-          if (address === 0x37) axis = 'z'
-          await this.acceleration(tx, address - 1, axis, microg, negative, span)
+          const microg = (((units as i64) * 1000000) / sensitivity) as i32
+          await this.acceleration(tx, address - 1, along(axis), microg, span)
         }
       }
       return
     }
     if (address === 29)
-      await this.acceleration(tx, address, 'tap-threshold', (value as u32) * 62500, false, where)
+      await this.acceleration(tx, address, 'tap-threshold', (value as i32) * 62500, where)
     if (address === 33)
       await this.duration(tx, address, 'tap-duration', (value as u32) * 625, where)
     if (address === 34)
       await this.duration(tx, address, 'tap-latency', (value as u32) * 1250, where)
     if (address === 35) await this.duration(tx, address, 'tap-window', (value as u32) * 1250, where)
     if (address === 36)
-      await this.acceleration(
-        tx,
-        address,
-        'activity-threshold',
-        (value as u32) * 62500,
-        false,
-        where,
-      )
+      await this.acceleration(tx, address, 'activity-threshold', (value as i32) * 62500, where)
     if (address === 37)
-      await this.acceleration(
-        tx,
-        address,
-        'inactivity-threshold',
-        (value as u32) * 62500,
-        false,
-        where,
-      )
+      await this.acceleration(tx, address, 'inactivity-threshold', (value as i32) * 62500, where)
     if (address === 38)
       await this.duration(tx, address, 'inactivity-time', (value as u32) * 1000000, where)
     if (address === 40)
-      await this.acceleration(
-        tx,
-        address,
-        'freefall-threshold',
-        (value as u32) * 62500,
-        false,
-        where,
-      )
+      await this.acceleration(tx, address, 'freefall-threshold', (value as i32) * 62500, where)
     if (address === 41)
       await this.duration(tx, address, 'freefall-time', (value as u32) * 5000, where)
     if (address === 30) {
-      const negative = value >= 128
-      const magnitude: u32 = negative ? 256 - value : value
-      await this.acceleration(tx, address, 'offset-x', magnitude * 15600, negative, where)
+      await this.acceleration(tx, address, 'offset-x', i8(value) * 15600, where)
     }
     if (address === 31) {
-      const negative = value >= 128
-      const magnitude: u32 = negative ? 256 - value : value
-      await this.acceleration(tx, address, 'offset-y', magnitude * 15600, negative, where)
+      await this.acceleration(tx, address, 'offset-y', i8(value) * 15600, where)
     }
     if (address === 32) {
-      const negative = value >= 128
-      const magnitude: u32 = negative ? 256 - value : value
-      await this.acceleration(tx, address, 'offset-z', magnitude * 15600, negative, where)
+      await this.acceleration(tx, address, 'offset-z', i8(value) * 15600, where)
     }
     if (address === 39) {
-      await this.field(tx, address, 'activity-ac', (value >> 7) & 1, false, where)
-      await this.field(tx, address, 'activity-x', (value >> 6) & 1, false, where)
-      await this.field(tx, address, 'activity-y', (value >> 5) & 1, false, where)
-      await this.field(tx, address, 'activity-z', (value >> 4) & 1, false, where)
-      await this.field(tx, address, 'inactivity-ac', (value >> 3) & 1, false, where)
-      await this.field(tx, address, 'inactivity-x', (value >> 2) & 1, false, where)
-      await this.field(tx, address, 'inactivity-y', (value >> 1) & 1, false, where)
-      await this.field(tx, address, 'inactivity-z', (value >> 0) & 1, false, where)
+      await this.field(tx, address, 'activity-ac', (value >> 7) & 1, where)
+      await this.field(tx, address, 'activity-x', (value >> 6) & 1, where)
+      await this.field(tx, address, 'activity-y', (value >> 5) & 1, where)
+      await this.field(tx, address, 'activity-z', (value >> 4) & 1, where)
+      await this.field(tx, address, 'inactivity-ac', (value >> 3) & 1, where)
+      await this.field(tx, address, 'inactivity-x', (value >> 2) & 1, where)
+      await this.field(tx, address, 'inactivity-y', (value >> 1) & 1, where)
+      await this.field(tx, address, 'inactivity-z', (value >> 0) & 1, where)
     }
     if (address === 42) {
-      await this.field(tx, address, 'tap-suppress', (value >> 3) & 1, false, where)
-      await this.field(tx, address, 'tap-x', (value >> 2) & 1, false, where)
-      await this.field(tx, address, 'tap-y', (value >> 1) & 1, false, where)
-      await this.field(tx, address, 'tap-z', (value >> 0) & 1, false, where)
+      await this.field(tx, address, 'tap-suppress', (value >> 3) & 1, where)
+      await this.field(tx, address, 'tap-x', (value >> 2) & 1, where)
+      await this.field(tx, address, 'tap-y', (value >> 1) & 1, where)
+      await this.field(tx, address, 'tap-z', (value >> 0) & 1, where)
     }
     if (address === 43) {
-      await this.field(tx, address, 'activity-status-x', (value >> 6) & 1, false, where)
-      await this.field(tx, address, 'activity-status-y', (value >> 5) & 1, false, where)
-      await this.field(tx, address, 'activity-status-z', (value >> 4) & 1, false, where)
-      await this.field(tx, address, 'asleep', (value >> 3) & 1, false, where)
-      await this.field(tx, address, 'tap-status-x', (value >> 2) & 1, false, where)
-      await this.field(tx, address, 'tap-status-y', (value >> 1) & 1, false, where)
-      await this.field(tx, address, 'tap-status-z', (value >> 0) & 1, false, where)
+      await this.field(tx, address, 'activity-status-x', (value >> 6) & 1, where)
+      await this.field(tx, address, 'activity-status-y', (value >> 5) & 1, where)
+      await this.field(tx, address, 'activity-status-z', (value >> 4) & 1, where)
+      await this.field(tx, address, 'asleep', (value >> 3) & 1, where)
+      await this.field(tx, address, 'tap-status-x', (value >> 2) & 1, where)
+      await this.field(tx, address, 'tap-status-y', (value >> 1) & 1, where)
+      await this.field(tx, address, 'tap-status-z', (value >> 0) & 1, where)
     }
-    if (address === 0) await this.field(tx, address, 'device-id', value, false, where)
+    if (address === 0) await this.field(tx, address, 'device-id', value, where)
     else if (address === 0x2c) {
-      await this.field(tx, address, 'rate', value & 15, false, where)
+      await this.field(tx, address, 'rate', value & 15, where)
       await this.out.emit(
         { kind: 'data-rate', tx, address, value: this.dataRate(value & 15) },
         where,
       )
-      await this.field(tx, address, 'low-power', (value >> 4) & 1, false, where)
+      await this.field(tx, address, 'low-power', (value >> 4) & 1, where)
     } else if (address === 0x2d) {
-      await this.field(tx, address, 'wakeup-code', value & 3, false, where)
-      await this.field(tx, address, 'measure', (value >> 3) & 1, false, where)
-      await this.field(tx, address, 'sleep', (value >> 2) & 1, false, where)
-      await this.field(tx, address, 'auto-sleep', (value >> 4) & 1, false, where)
-      await this.field(tx, address, 'link', (value >> 5) & 1, false, where)
-    } else if (address === 0x2e)
-      await this.field(tx, address, 'interrupt-enable', value, false, where)
-    else if (address === 0x2f) await this.field(tx, address, 'interrupt-map', value, false, where)
-    else if (address === 0x30)
-      await this.field(tx, address, 'interrupt-source', value, false, where)
+      await this.field(tx, address, 'wakeup-code', value & 3, where)
+      await this.field(tx, address, 'measure', (value >> 3) & 1, where)
+      await this.field(tx, address, 'sleep', (value >> 2) & 1, where)
+      await this.field(tx, address, 'auto-sleep', (value >> 4) & 1, where)
+      await this.field(tx, address, 'link', (value >> 5) & 1, where)
+    } else if (address === 0x2e) await this.field(tx, address, 'interrupt-enable', value, where)
+    else if (address === 0x2f) await this.field(tx, address, 'interrupt-map', value, where)
+    else if (address === 0x30) await this.field(tx, address, 'interrupt-source', value, where)
     else if (address === 0x31) {
       this.format = value
-      await this.field(tx, address, 'interrupt-invert', (value >> 5) & 1, false, where)
-      await this.field(tx, address, 'range', value & 3, false, where)
-      await this.field(tx, address, 'full-resolution', (value >> 3) & 1, false, where)
-      await this.field(tx, address, 'justify', (value >> 2) & 1, false, where)
-      await this.field(tx, address, 'three-wire', (value >> 6) & 1, false, where)
-      await this.field(tx, address, 'self-test', (value >> 7) & 1, false, where)
+      await this.field(tx, address, 'interrupt-invert', (value >> 5) & 1, where)
+      await this.field(tx, address, 'range', value & 3, where)
+      await this.field(tx, address, 'full-resolution', (value >> 3) & 1, where)
+      await this.field(tx, address, 'justify', (value >> 2) & 1, where)
+      await this.field(tx, address, 'three-wire', (value >> 6) & 1, where)
+      await this.field(tx, address, 'self-test', (value >> 7) & 1, where)
     } else if (address === 0x38) {
-      await this.field(tx, address, 'fifo-mode', value >> 6, false, where)
-      await this.field(tx, address, 'fifo-trigger', (value >> 5) & 1, false, where)
-      await this.field(tx, address, 'fifo-samples', value & 31, false, where)
+      await this.field(tx, address, 'fifo-mode', value >> 6, where)
+      await this.field(tx, address, 'fifo-trigger', (value >> 5) & 1, where)
+      await this.field(tx, address, 'fifo-samples', value & 31, where)
     } else if (address === 0x39) {
-      await this.field(tx, address, 'fifo-triggered', (value >> 7) & 1, false, where)
-      await this.field(tx, address, 'fifo-entries', value & 63, false, where)
+      await this.field(tx, address, 'fifo-triggered', (value >> 7) & 1, where)
+      await this.field(tx, address, 'fifo-entries', value & 63, where)
     }
   }
   override async recover(reason: End, where: Provenance): Promise<void> {
@@ -448,6 +433,7 @@ export const device = defineBusDecoder({
         command: 'Command',
         data: 'Data',
         field: 'Field',
+        axis: 'Axis reading',
         acceleration: 'Acceleration',
         duration: 'Duration',
         'data-rate': 'Output data rate',
@@ -462,7 +448,7 @@ export const device = defineBusDecoder({
         offset: 'Offset',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
+        axis: 'Axis',
         reason: 'Reason',
       },
       values: {},
@@ -476,6 +462,7 @@ export const device = defineBusDecoder({
         command: '命令',
         data: '数据通道',
         field: '字段',
+        axis: '轴读数',
         acceleration: '加速度',
         duration: '时长',
         'data-rate': '输出数据速率',
@@ -490,7 +477,7 @@ export const device = defineBusDecoder({
         offset: '偏移',
         value: '数值',
         field: '字段',
-        negative: '负数',
+        axis: '轴',
         reason: '结束原因',
       },
       values: {},

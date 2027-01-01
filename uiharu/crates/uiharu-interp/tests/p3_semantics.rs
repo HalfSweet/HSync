@@ -147,7 +147,7 @@ fn midi_semantics_uses_standard_units_tables_and_extended_id_namespaces() {
     w.bytes([
         0x90, 60, 100, 60, 0, 0x99, 38, 0x7f, 0xb0, 7, 100, 39, 1, 0xe0, 0, 0x40, 0, 0, 0xf2, 0x10,
         2, 0xf1, 0x73, 0xf0, 0x43, 1, 0xf8, 2, 0xf7, 0xf0, 0, 0x20, 0x29, 0xf7, 0xf0, 0, 0, 1,
-        0xf7,
+        0xf7, 0x90, 0, 1,
     ]);
     w.idle(100);
     let b = w.finish();
@@ -156,6 +156,10 @@ fn midi_semantics_uses_standard_units_tables_and_extended_id_namespaces() {
         && e["pitchClass"] == "c"
         && e["octave"] == 4
         && e["action"] == "on"));
+    assert!(e.iter().any(|e| e["kind"] == "note"
+        && e["pitchClass"] == "c"
+        && e["note"] == 0
+        && e["octave"] == -1));
     assert!(
         e.iter()
             .any(|e| e["kind"] == "note" && e["note"] == 60 && e["action"] == "off")
@@ -164,14 +168,14 @@ fn midi_semantics_uses_standard_units_tables_and_extended_id_namespaces() {
     assert!(e.iter().any(|e| e["kind"] == "controller"
         && e["controller"] == "channel-volume"
         && e["lsb"] == true));
-    assert!(e.iter().any(|e| e["kind"] == "pitch-bend"
-        && e["value"] == 8192
-        && e["magnitude"] == 0
-        && e["negative"] == false));
-    assert!(e.iter().any(|e| e["kind"] == "pitch-bend"
-        && e["value"] == 0
-        && e["magnitude"] == 8192
-        && e["negative"] == true));
+    assert!(
+        e.iter()
+            .any(|e| e["kind"] == "pitch-bend" && e["value"] == 8192 && e["bend"] == 0)
+    );
+    assert!(
+        e.iter()
+            .any(|e| e["kind"] == "pitch-bend" && e["value"] == 0 && e["bend"] == -8192)
+    );
     assert!(
         e.iter().any(|e| e["kind"] == "song-position"
             && e["midiBeats"] == 272

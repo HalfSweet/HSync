@@ -51,7 +51,6 @@
         "register",
         "field",
         "value",
-        "negative",
         "valid"
       ],
       "errorWhen": [{ "valid": false }]
@@ -64,7 +63,6 @@
         "register",
         "field",
         { "name": "value", "quantity": { "unit": "°C", "exponent": -2 } },
-        "negative",
         "valid"
       ],
       "errorWhen": [{ "valid": false }]
@@ -98,7 +96,6 @@
         "register": "Register",
         "value": "Value",
         "field": "Field",
-        "negative": "Negative",
         "valid": "Valid",
         "reason": "Reason"
       }
@@ -125,7 +122,6 @@
         "register": "寄存器",
         "value": "值",
         "field": "字段",
-        "negative": "负数",
         "valid": "有效",
         "reason": "原因"
       }

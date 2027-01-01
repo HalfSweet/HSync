@@ -15,6 +15,7 @@ import type {
   u32,
   u64,
   u8,
+  i32,
 } from 'uiharu'
 import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
@@ -40,7 +41,6 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
     }
   | {
@@ -48,8 +48,7 @@ export type DeviceEvent =
       op: Measure<u64, 'id'>
       register: u8
       field: Temperature
-      value: Measure<u32, '°C', -2>
-      negative: bool
+      value: Measure<i32, '°C', -2>
       valid: bool
     }
   | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
@@ -116,11 +115,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, read: bool, where: Provenance): Promise<void> {
     if (!this.commandArmed) return
@@ -138,11 +136,9 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       this.halfAt = undefined
       this.crc = crc8(this.crc, byte)
       this.stage = 2
-      await this.field(op, register, 'word', raw, false, true, at)
+      await this.field(op, register, 'word', raw, true, at)
       if (read && register >= 6 && register <= 8) {
-        const centiKelvin: u32 = (raw & 0x7fff) * 2
-        const negative = centiKelvin < 27315
-        const magnitude = negative ? 27315 - centiKelvin : centiKelvin - 27315
+        const centiKelvin: i32 = (raw & 0x7fff) * 2
         let field: Temperature = 'ambient'
         if (register === 7) field = 'object-1'
         if (register === 8) field = 'object-2'
@@ -152,8 +148,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
             op,
             register,
             field,
-            value: magnitude,
-            negative,
+            value: centiKelvin - 27315,
             valid: (raw & 0x8000) === 0,
           },
           at,
@@ -162,8 +157,8 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       return
     }
     if (this.stage === 2) {
-      await this.field(op, register, 'expected-pec', this.crc, false, true, where)
-      await this.field(op, register, 'pec', byte, false, byte === this.crc, where)
+      await this.field(op, register, 'expected-pec', this.crc, true, where)
+      await this.field(op, register, 'pec', byte, byte === this.crc, where)
       this.stage = 3
       this.commandArmed = false
     }
@@ -274,7 +269,6 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -299,7 +293,6 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
         valid: '有效',
         reason: '原因',
       },

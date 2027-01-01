@@ -31,7 +31,6 @@
         { "name": "note", "quantity": { "unit": "count" } },
         "pitchClass",
         { "name": "octave", "quantity": { "unit": "count" } },
-        "belowZero",
         "action",
         "value",
         "drum"
@@ -56,8 +55,7 @@
         { "name": "message", "quantity": { "unit": "id" } },
         { "name": "channel", "quantity": { "unit": "count" } },
         "value",
-        { "name": "magnitude", "quantity": { "unit": "count" } },
-        "negative"
+        { "name": "bend", "quantity": { "unit": "count" } }
       ]
     },
     {
@@ -109,22 +107,20 @@
         "channel": "Channel",
         "note": "Note number",
         "pitchClass": "Pitch class",
-        "octave": "Octave magnitude",
-        "belowZero": "Negative octave",
+        "octave": "Octave",
         "action": "Action",
         "value": "Value",
         "drum": "GM percussion",
         "number": "Controller number",
         "controller": "Controller name",
         "lsb": "LSB controller",
-        "magnitude": "Magnitude",
-        "negative": "Negative",
         "midiBeats": "MIDI beats",
         "midiClocks": "MIDI clocks",
         "piece": "Quarter-frame piece",
         "identifier": "Identifier",
         "extended": "Extended identifier",
-        "manufacturer": "Manufacturer"
+        "manufacturer": "Manufacturer",
+        "bend": "Bend from centre"
       }
     },
     "zh-CN": {
@@ -146,22 +142,20 @@
         "channel": "通道",
         "note": "音符编号",
         "pitchClass": "音级",
-        "octave": "八度绝对值",
-        "belowZero": "负八度",
+        "octave": "八度",
         "action": "动作",
         "value": "值",
         "drum": "GM打击乐",
         "number": "控制器编号",
         "controller": "控制器名称",
         "lsb": "低位控制器",
-        "magnitude": "绝对值",
-        "negative": "负方向",
         "midiBeats": "MIDI拍",
         "midiClocks": "MIDI时钟",
         "piece": "四分之一帧片段",
         "identifier": "标识",
         "extended": "扩展标识",
-        "manufacturer": "制造商"
+        "manufacturer": "制造商",
+        "bend": "相对中点"
       }
     }
   }

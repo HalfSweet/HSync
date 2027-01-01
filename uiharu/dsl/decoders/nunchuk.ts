@@ -48,11 +48,10 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
     }
   | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('nunchuk.events', 1).roles({
+export const deviceEvents = eventSchema<DeviceEvent>('nunchuk.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
@@ -113,15 +112,14 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, read: bool, where: Provenance): Promise<void> {
     if (!read) {
-      await this.field(op, register, 'configuration', byte, false, true, where)
+      await this.field(op, register, 'configuration', byte, true, where)
       if (register === 0xf0 && byte === 0x55) this.plainArmed = true
       if (register === 0xfb && byte === 0 && this.plainArmed) this.plain = true
       if (register === 0x40 && byte === 0) this.plain = this.config.encoding === 'plain'
@@ -132,10 +130,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     switch (register) {
       case 0:
         this.axesSeen = 0
-        await this.field(op, register, 'stick-x', value, false, true, where)
+        await this.field(op, register, 'stick-x', value, true, where)
         break
       case 1:
-        await this.field(op, register, 'stick-y', value, false, true, where)
+        await this.field(op, register, 'stick-y', value, true, where)
         break
       case 2:
         this.ax = value
@@ -157,57 +155,17 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       case 5:
         if (this.axesSeen === 3) {
           const at = join(this.halfAt!, where)
-          await this.field(
-            op,
-            register,
-            'accel-x',
-            (this.ax << 2) | ((value >> 2) & 3),
-            false,
-            true,
-            at,
-          )
-          await this.field(
-            op,
-            register,
-            'accel-y',
-            (this.ay << 2) | ((value >> 4) & 3),
-            false,
-            true,
-            at,
-          )
-          await this.field(
-            op,
-            register,
-            'accel-z',
-            (this.az << 2) | ((value >> 6) & 3),
-            false,
-            true,
-            at,
-          )
+          await this.field(op, register, 'accel-x', (this.ax << 2) | ((value >> 2) & 3), true, at)
+          await this.field(op, register, 'accel-y', (this.ay << 2) | ((value >> 4) & 3), true, at)
+          await this.field(op, register, 'accel-z', (this.az << 2) | ((value >> 6) & 3), true, at)
         }
         this.halfAt = undefined
         this.axesSeen = 0
-        await this.field(
-          op,
-          register,
-          'z-button-pressed',
-          (value & 1) === 0 ? 1 : 0,
-          false,
-          true,
-          where,
-        )
-        await this.field(
-          op,
-          register,
-          'c-button-pressed',
-          (value & 2) === 0 ? 1 : 0,
-          false,
-          true,
-          where,
-        )
+        await this.field(op, register, 'z-button-pressed', (value & 1) === 0 ? 1 : 0, true, where)
+        await this.field(op, register, 'c-button-pressed', (value & 2) === 0 ? 1 : 0, true, where)
         break
       default:
-        await this.field(op, register, 'register', value, false, true, where)
+        await this.field(op, register, 'register', value, true, where)
         break
     }
   }
@@ -304,7 +262,6 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -329,7 +286,6 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
         valid: '有效',
         reason: '原因',
       },

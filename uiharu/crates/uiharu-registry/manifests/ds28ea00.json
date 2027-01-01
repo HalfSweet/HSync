@@ -37,7 +37,6 @@
       "fields": [
         "raw",
         { "name": "microCelsius", "quantity": { "unit": "°C", "exponent": -6 } },
-        "negative",
         { "name": "resolution", "quantity": { "unit": "count" } },
         "crcOk"
       ],
@@ -76,7 +75,6 @@
     "en-US": {
       "name": "DS28EA00",
       "summary": "Thermometer scratchpad, PIO and chain commands",
-      "fields": {},
       "events": {
         "rom": "Rom",
         "command": "Command",
@@ -95,9 +93,8 @@
         "command": "Command",
         "index": "Index",
         "value": "Value",
-        "negative": "Negative temperature",
         "raw": "Raw",
-        "microCelsius": "Temperature magnitude",
+        "microCelsius": "Temperature",
         "resolution": "Resolution",
         "a": "A",
         "b": "B",
@@ -115,7 +112,6 @@
     "zh-CN": {
       "name": "DS28EA00",
       "summary": "温度暂存器、PIO和链控制命令",
-      "fields": {},
       "events": {
         "rom": "ROM编码",
         "command": "功能命令",
@@ -147,8 +143,7 @@
         "count": "位数",
         "check": "完整性校验",
         "ok": "校验有效",
-        "reason": "错误原因",
-        "negative": "负温度"
+        "reason": "错误原因"
       }
     }
   }

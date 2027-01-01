@@ -45,12 +45,16 @@
     {
       "kind": "field",
       "role": "data",
+      "fields": [{ "name": "tx", "quantity": { "unit": "id" } }, "address", "field", "value"]
+    },
+    {
+      "kind": "axis",
+      "role": "data",
       "fields": [
         { "name": "tx", "quantity": { "unit": "id" } },
         "address",
-        "field",
-        "value",
-        "negative"
+        "axis",
+        { "name": "value", "quantity": { "unit": "count" } }
       ]
     },
     {
@@ -60,8 +64,7 @@
         { "name": "tx", "quantity": { "unit": "id" } },
         "address",
         "field",
-        { "name": "value", "quantity": { "unit": { "symbol": "g" }, "exponent": -6 } },
-        "negative"
+        { "name": "value", "quantity": { "unit": { "symbol": "g" }, "exponent": -6 } }
       ]
     },
     {
@@ -93,12 +96,12 @@
     "en-US": {
       "name": "ADXL345-SPI",
       "summary": "ADXL345 signed raw XYZ samples, power/range and FIFO controls",
-      "fields": {},
       "events": {
         "begin": "Begin",
         "command": "Command",
         "data": "Data",
         "field": "Field",
+        "axis": "Axis reading",
         "acceleration": "Acceleration",
         "duration": "Duration",
         "data-rate": "Output data rate",
@@ -113,20 +116,19 @@
         "offset": "Offset",
         "value": "Value",
         "field": "Field",
-        "negative": "Negative",
+        "axis": "Axis",
         "reason": "Reason"
-      },
-      "values": {}
+      }
     },
     "zh-CN": {
       "name": "ADXL345-SPI",
       "summary": "解析ADXL345有符号XYZ原始采样、电源、量程及FIFO控制",
-      "fields": {},
       "events": {
         "begin": "开始",
         "command": "命令",
         "data": "数据通道",
         "field": "字段",
+        "axis": "轴读数",
         "acceleration": "加速度",
         "duration": "时长",
         "data-rate": "输出数据速率",
@@ -141,10 +143,9 @@
         "offset": "偏移",
         "value": "数值",
         "field": "字段",
-        "negative": "负数",
+        "axis": "轴",
         "reason": "结束原因"
-      },
-      "values": {}
+      }
     }
   }
 }

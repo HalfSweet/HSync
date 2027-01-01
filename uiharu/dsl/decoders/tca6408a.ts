@@ -40,11 +40,10 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
     }
   | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('tca6408a.events', 1).roles({
+export const deviceEvents = eventSchema<DeviceEvent>('tca6408a.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
@@ -95,11 +94,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, _read: bool, where: Provenance): Promise<void> {
     let field: Field = 'unknown'
@@ -119,7 +117,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       default:
         break
     }
-    await this.field(op, register, field, byte, false, true, where)
+    await this.field(op, register, field, byte, true, where)
   }
   advance(_register: u8, _ack: bool): void {}
   override async transaction(tx: Transaction<BusItem>): Promise<void> {
@@ -210,7 +208,6 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -234,7 +231,6 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
         valid: '有效',
         reason: '原因',
       },

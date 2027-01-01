@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- DSL integer widths and empty configuration records carry IR meaning. */
 
-/** LTC2420 24-clock output, 20-bit code, EOC/SIG/EXR and LTC2422 channel identification; voltage magnitude uses configured reference.
+/** LTC2420 24-clock output, 20-bit code, EOC/SIG/EXR and LTC2422 channel identification; voltage uses configured reference.
  * Public specification: https://www.analog.com/media/en/technical-documentation/data-sheets/2420f.pdf .
  * Exactly 24 clocks per selected frame are required. Partial frames are drained;
  * short, overlong and truncated frames never emit a completed semantic value. */
-import type { Measure, bool, Provenance, Transaction, u8, u32, u64 } from 'uiharu'
-import { BusDecoder, defineBusDecoder, eventSchema, mulDiv } from 'uiharu'
+import type { Measure, bool, Provenance, Transaction, u8, u32, u64, i64 } from 'uiharu'
+import { BusDecoder, defineBusDecoder, eventSchema, i32 } from 'uiharu'
 import { spiEvents, type SpiWord } from './spi'
 export type End = 'complete' | 'incomplete' | 'aborted' | 'invalid-length'
 export type DeviceEvent =
@@ -20,12 +19,11 @@ export type DeviceEvent =
       positive: bool
       extended: bool
       channel: Measure<u8, 'count'>
-      microvolts: Measure<u32, 'V', -6>
-      negative: bool
+      microvolts: Measure<i32, 'V', -6>
       valid: bool
     }
   | { kind: 'end'; tx: Measure<u64, 'id'>; reason: End }
-export const deviceEvents = eventSchema<DeviceEvent>('ltc242x.events', 1).roles({
+export const deviceEvents = eventSchema<DeviceEvent>('ltc242x.events', 2).roles({
   begin: 'framing',
   sample: 'data',
   end: 'framing',
@@ -57,11 +55,8 @@ class Device extends BusDecoder<Config, SpiWord, DeviceEvent, End> {
     }
     const code: u32 = value & 0xfffff
     const negative = (value & 0x200000) === 0
-    const magnitude: u32 = negative
-      ? (value & 0x1fffff) === 0
-        ? 0
-        : 0x200000 - (value & 0x1fffff)
-      : value & 0x1fffff
+    let counts = i32(value & 0x1fffff)
+    if (negative && counts !== 0) counts -= 0x200000
     await this.out.emit({
       kind: 'sample',
       tx: tx.id,
@@ -71,8 +66,7 @@ class Device extends BusDecoder<Config, SpiWord, DeviceEvent, End> {
       positive: (value & 0x200000) !== 0,
       extended: (value & 0x100000) !== 0,
       channel: this.config.model === 'ltc2422' ? (((value >> 22) & 1) as u8) : 0,
-      microvolts: mulDiv(magnitude, this.config.referenceMicrovolts, 1048576) as u32,
-      negative,
+      microvolts: (((counts as i64) * this.config.referenceMicrovolts) / 1048576) as i32,
       valid:
         (value & 0x800000) === 0 &&
         (this.config.model === 'ltc2422' || (value & 0x400000) === 0) &&
@@ -114,7 +108,6 @@ export const device = defineBusDecoder({
         extended: 'Extended',
         channel: 'Channel',
         microvolts: 'Voltage',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -134,7 +127,6 @@ export const device = defineBusDecoder({
         extended: '扩展范围',
         channel: '通道',
         microvolts: '电压',
-        negative: '负数',
         valid: '有效',
         reason: '结束原因',
       },

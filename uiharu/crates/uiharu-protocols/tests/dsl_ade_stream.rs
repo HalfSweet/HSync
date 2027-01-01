@@ -114,15 +114,13 @@ fn ade7758_seven_bit_addresses_and_variable_widths_are_intrinsically_framed() {
                     register,
                     bits,
                     raw,
-                    negative,
-                    magnitude,
+                    value,
                     ..
                 } => Some((
                     serde_json::to_value(register).expect("name"),
                     bits,
                     raw,
-                    negative,
-                    magnitude,
+                    value,
                 )),
                 _ => None,
             },
@@ -132,11 +130,11 @@ fn ade7758_seven_bit_addresses_and_variable_widths_are_intrinsically_framed() {
     assert_eq!(
         registers,
         [
-            (json!("awatthr"), 16, 32768, true, 32768),
-            (json!("airms"), 24, 0x123456, false, 0x123456),
-            (json!("opmode"), 8, 0x45, false, 0x45),
-            (json!("bphcal"), 7, 127, true, 1),
-            (json!("version"), 8, 9, false, 9)
+            (json!("awatthr"), 16, 32768, -32768),
+            (json!("airms"), 24, 0x123456, 0x123456),
+            (json!("opmode"), 8, 0x45, 0x45),
+            (json!("bphcal"), 7, 127, -1),
+            (json!("version"), 8, 9, 9)
         ]
     );
     assert!(first.iter().any(|item|matches!(item,Item::Event(event)if matches!(event.payload,Event::OperationalMode{high_pass_disabled:true,cf_disabled:true,reset:true,..}))));

@@ -11,20 +11,18 @@ import type {
   Tick,
   Transaction,
   bool,
-  u16,
   u32,
   u64,
   u8,
+  u16,
 } from 'uiharu'
-import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
+import { BusDecoder, defineBusDecoder, eventSchema, i16, join } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
 type BusItem = ItemOf<typeof i2cEvents>
 export type OverlayEnd = 'complete' | 'incomplete' | 'aborted' | 'nack'
+export type Axis = 'x' | 'y' | 'z'
 export type Field =
-  | 'x-raw'
-  | 'y-raw'
-  | 'z-raw'
   | 'device-id'
   | 'bw-rate'
   | 'power-control'
@@ -52,15 +50,22 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
     }
+  | {
+      kind: 'axis'
+      op: Measure<u64, 'id'>
+      register: u8
+      axis: Axis
+      value: Measure<i16, 'count'>
+    }
   | { kind: 'end'; op: Measure<u64, 'id'>; reason: OverlayEnd }
-export const deviceEvents = eventSchema<DeviceEvent>('adxl345.events', 1).roles({
+export const deviceEvents = eventSchema<DeviceEvent>('adxl345.events', 2).roles({
   begin: { role: 'address', errorWhen: { ack: false } },
   pointer: 'address',
   byte: 'data',
   field: { role: 'data', errorWhen: { valid: false } },
+  axis: 'data',
   end: 'framing',
 })
 export interface DeviceConfig {
@@ -107,11 +112,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, read: bool, where: Provenance): Promise<void> {
     if (register >= 0x32 && register <= 0x37 && read) {
@@ -121,16 +125,14 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         return
       }
       if (this.half === undefined) return
-      const raw: u16 = (byte << 8) | this.half
+      const value = i16((byte << 8) | this.half)
       const at = join(this.halfAt!, where)
       this.half = undefined
       this.halfAt = undefined
-      const negative = (raw & 0x8000) !== 0
-      const magnitude: u32 = negative ? 65536 - raw : raw
-      let field: Field = 'x-raw'
-      if (register === 0x35) field = 'y-raw'
-      if (register === 0x37) field = 'z-raw'
-      await this.field(op, register - 1, field, magnitude, negative, true, at)
+      let axis: Axis = 'x'
+      if (register === 0x35) axis = 'y'
+      if (register === 0x37) axis = 'z'
+      await this.out.emit({ kind: 'axis', op, register: register - 1, axis, value }, at)
       return
     }
     let field: Field = 'register'
@@ -165,7 +167,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       default:
         break
     }
-    await this.field(op, register, field, byte, false, true, where)
+    await this.field(op, register, field, byte, true, where)
   }
   advance(register: u8, _ack: bool): void {
     this.pointer = register === 255 ? 0 : register + 1
@@ -248,6 +250,7 @@ export const device = defineBusDecoder({
         pointer: 'Register pointer',
         byte: 'Register byte',
         field: 'Decoded field',
+        axis: 'Axis reading',
         end: 'End',
       },
       eventFields: {
@@ -258,7 +261,7 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
+        axis: 'Axis',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -272,6 +275,7 @@ export const device = defineBusDecoder({
         pointer: '寄存器指针',
         byte: '寄存器字节',
         field: '解码字段',
+        axis: '轴读数',
         end: '结束',
       },
       eventFields: {
@@ -282,7 +286,7 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
+        axis: '轴',
         valid: '有效',
         reason: '原因',
       },

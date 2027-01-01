@@ -51,10 +51,19 @@
         "register",
         "field",
         "value",
-        "negative",
         "valid"
       ],
       "errorWhen": [{ "valid": false }]
+    },
+    {
+      "kind": "axis",
+      "role": "data",
+      "fields": [
+        { "name": "op", "quantity": { "unit": "id" } },
+        "register",
+        "axis",
+        { "name": "value", "quantity": { "unit": "count" } }
+      ]
     },
     {
       "kind": "shake-threshold",
@@ -93,6 +102,7 @@
         "pointer": "Register pointer",
         "byte": "Register byte",
         "field": "Decoded field",
+        "axis": "Axis reading",
         "shake-threshold": "Shake threshold",
         "count": "Detection count",
         "end": "End"
@@ -105,7 +115,7 @@
         "register": "Register",
         "value": "Value",
         "field": "Field",
-        "negative": "Negative",
+        "axis": "Axis",
         "valid": "Valid",
         "reason": "Reason"
       }
@@ -121,6 +131,7 @@
         "pointer": "寄存器指针",
         "byte": "寄存器字节",
         "field": "解码字段",
+        "axis": "轴读数",
         "shake-threshold": "摇动阈值",
         "count": "检测次数",
         "end": "结束"
@@ -133,7 +144,7 @@
         "register": "寄存器",
         "value": "值",
         "field": "字段",
-        "negative": "负数",
+        "axis": "轴",
         "valid": "有效",
         "reason": "原因"
       }

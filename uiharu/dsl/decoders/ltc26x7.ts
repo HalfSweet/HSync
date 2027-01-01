@@ -47,7 +47,6 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
     }
   | {
@@ -124,11 +123,10 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, read: bool, where: Provenance): Promise<void> {
     if (read || this.done) return
@@ -165,13 +163,12 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       default:
         break
     }
-    await this.field(op, register, field, command, false, field !== 'reserved', at)
+    await this.field(op, register, field, command, field !== 'reserved', at)
     await this.field(
       op,
       register,
       'channel',
       channel,
-      false,
       channel === 0 || channel === 1 || channel === 15,
       at,
     )
@@ -180,7 +177,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     const paddingOk =
       this.config.model === 'ltc2607' ||
       (this.config.model === 'ltc2617' ? (raw & 3) === 0 : (raw & 15) === 0)
-    await this.field(op, register, 'dac-code', value, false, paddingOk, at)
+    await this.field(op, register, 'dac-code', value, paddingOk, at)
     if (command === 0 || command === 3)
       await this.out.emit(
         {
@@ -297,7 +294,6 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -322,7 +318,6 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
         valid: '有效',
         reason: '原因',
       },

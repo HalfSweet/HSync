@@ -100,9 +100,8 @@ fn mouse_signed_nine_bit_data_and_command_reply_boundaries() {
     let e = decode("mouse", &w.finish());
     let packets: Vec<_> = e.iter().filter(|v| v["kind"] == "mouse").collect();
     assert_eq!(packets.len(), 3);
-    assert_eq!(packets[0]["x"], 256);
-    assert_eq!(packets[0]["y"], 1);
-    assert_eq!(packets[0]["xNegative"], true);
+    assert_eq!(packets[0]["x"], -256);
+    assert_eq!(packets[0]["y"], -1);
     assert_eq!(packets[1]["y"], 250);
     assert_eq!(packets[1]["yOverflow"], true);
     assert_eq!(packets[2]["x"], 1);
@@ -194,9 +193,9 @@ fn scan_sets_one_and_three_and_explicit_extended_mouse_profiles() {
         e.iter()
             .any(|e| e["kind"] == "key" && e["code"] == 0x1c && e["released"] == true)
     );
-    for (mode, fourth, buttons, magnitude) in [
-        ("mouse-wheel", 0x81, 3, 127),
-        ("mouse-explorer", 0x3f, 27, 1),
+    for (mode, fourth, buttons, value) in [
+        ("mouse-wheel", 0x81, 3, -127),
+        ("mouse-explorer", 0x3f, 27, -1),
     ] {
         let mut w = wave();
         bytes(&mut w, &[0x3b, 0, 0xff, fourth]);
@@ -204,13 +203,11 @@ fn scan_sets_one_and_three_and_explicit_extended_mouse_profiles() {
         let e = decode(mode, &b);
         assert!(
             e.iter()
-                .any(|e| e["kind"] == "mouse" && e["x"] == 256 && e["y"] == 1)
+                .any(|e| e["kind"] == "mouse" && e["x"] == -256 && e["y"] == -1)
         );
         assert!(
-            e.iter().any(|e| e["kind"] == "wheel"
-                && e["buttons"] == buttons
-                && e["magnitude"] == magnitude
-                && e["negative"] == true),
+            e.iter()
+                .any(|e| e["kind"] == "wheel" && e["buttons"] == buttons && e["value"] == value),
             "{e:?}"
         );
         for interpreted in [false, true] {

@@ -7,7 +7,7 @@
  * https://midi.org/SysExIDtable
  */
 import type { Measure, Range, bool, u8, u16, u32, u64 } from 'uiharu'
-import { StreamDecoder, defineStreamDecoder, eventSchema } from 'uiharu'
+import { StreamDecoder, defineStreamDecoder, eventSchema, i16, i8 } from 'uiharu'
 import { midiEvents, type MidiEvent } from '../contracts/midi'
 export interface Config {
   percussionChannel: u8
@@ -152,8 +152,7 @@ export type Event =
       channel: Measure<u8, 'count'>
       note: Measure<u8, 'count'>
       pitchClass: PitchClass
-      octave: Measure<u8, 'count'>
-      belowZero: bool
+      octave: Measure<i8, 'count'>
       action: Action
       value: u8 | undefined
       drum: Drum | undefined
@@ -172,8 +171,7 @@ export type Event =
       message: Measure<u64, 'id'>
       channel: Measure<u8, 'count'>
       value: u16
-      magnitude: Measure<u16, 'count'>
-      negative: bool
+      bend: Measure<i16, 'count'>
     }
   | {
       kind: 'song-position'
@@ -189,7 +187,7 @@ export type Event =
       extended: bool
       manufacturer: Manufacturer | undefined
     }
-export const events = eventSchema<Event>('midi-semantics.events', 1).roles({
+export const events = eventSchema<Event>('midi-semantics.events', 2).roles({
   note: 'data',
   controller: 'control',
   'pitch-bend': 'data',
@@ -497,7 +495,6 @@ class MidiSemantics extends StreamDecoder<Config, MidiEvent, Event> {
           let action: Action = 'on'
           if (e.status === 'note-off' || (e.status === 'note-on' && e.data2 === 0)) action = 'off'
           if (e.status === 'poly-pressure') action = 'pressure'
-          const oct: u8 = e.data1 / 12
           await this.out.emit(
             {
               kind: 'note',
@@ -505,8 +502,7 @@ class MidiSemantics extends StreamDecoder<Config, MidiEvent, Event> {
               channel: e.channel,
               note: e.data1,
               pitchClass: pitchClass(e.data1),
-              octave: oct === 0 ? 1 : oct - 1,
-              belowZero: oct === 0,
+              octave: i8(e.data1 / 12) - 1,
               action,
               value: e.data2,
               drum: e.channel === this.config.percussionChannel ? drumName(e.data1) : undefined,
@@ -531,15 +527,13 @@ class MidiSemantics extends StreamDecoder<Config, MidiEvent, Event> {
           const high = e.data2
           if (high !== undefined) {
             const value: u16 = (high as u16) * 128 + e.data1
-            const negative = value < 8192
             await this.out.emit(
               {
                 kind: 'pitch-bend',
                 message: e.message,
                 channel: e.channel,
                 value,
-                magnitude: negative ? 8192 - value : value - 8192,
-                negative,
+                bend: i16(value) - 8192,
               },
               at,
             )
@@ -628,16 +622,14 @@ export const midiSemantics = defineStreamDecoder({
         channel: 'Channel',
         note: 'Note number',
         pitchClass: 'Pitch class',
-        octave: 'Octave magnitude',
-        belowZero: 'Negative octave',
+        octave: 'Octave',
         action: 'Action',
         value: 'Value',
         drum: 'GM percussion',
         number: 'Controller number',
         controller: 'Controller name',
         lsb: 'LSB controller',
-        magnitude: 'Magnitude',
-        negative: 'Negative',
+        bend: 'Bend from centre',
         midiBeats: 'MIDI beats',
         midiClocks: 'MIDI clocks',
         piece: 'Quarter-frame piece',
@@ -663,16 +655,14 @@ export const midiSemantics = defineStreamDecoder({
         channel: '通道',
         note: '音符编号',
         pitchClass: '音级',
-        octave: '八度绝对值',
-        belowZero: '负八度',
+        octave: '八度',
         action: '动作',
         value: '值',
         drum: 'GM打击乐',
         number: '控制器编号',
         controller: '控制器名称',
         lsb: '低位控制器',
-        magnitude: '绝对值',
-        negative: '负方向',
+        bend: '相对中点',
         midiBeats: 'MIDI拍',
         midiClocks: 'MIDI时钟',
         piece: '四分之一帧片段',

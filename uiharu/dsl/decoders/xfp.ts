@@ -15,8 +15,10 @@ import type {
   u32,
   u64,
   u8,
+  i32,
+  i64,
 } from 'uiharu'
-import { BusDecoder, defineBusDecoder, eventSchema, join } from 'uiharu'
+import { BusDecoder, defineBusDecoder, eventSchema, join, i16 } from 'uiharu'
 import { i2cEvents } from '../contracts/i2c'
 
 type BusItem = ItemOf<typeof i2cEvents>
@@ -191,7 +193,6 @@ export type DeviceEvent =
       register: u8
       field: Field
       value: u32
-      negative: bool
       valid: bool
     }
   | {
@@ -222,8 +223,7 @@ export type DeviceEvent =
       op: Measure<u64, 'id'>
       register: u8
       field: Temperature
-      value: Measure<u64, '°C', -8>
-      negative: bool
+      value: Measure<i64, '°C', -8>
     }
   | {
       kind: 'current'
@@ -274,8 +274,7 @@ export type DeviceEvent =
       op: Measure<u64, 'id'>
       register: u8
       level: ThresholdLevel
-      value: Measure<u64, '°C', -8>
-      negative: bool
+      value: Measure<i64, '°C', -8>
     }
   | {
       kind: 'bias-threshold'
@@ -495,25 +494,25 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
     await this.close(reason, where)
   }
   /** 1/256 °C in units of 10⁻⁸ °C, which hold it exactly. */
-  celsius(raw: u32): u64 {
-    return (raw as u64) * 390625
+  /** 1/256 °C in hundred-millionths of a degree. */
+  celsius(counts: i32): i64 {
+    return (counts as i64) * 390625
   }
   async field(
     op: u64,
     register: u8,
     field: Field,
     value: u32,
-    negative: bool,
     valid: bool,
     where: Provenance,
   ): Promise<void> {
-    await this.out.emit({ kind: 'field', op, register, field, value, negative, valid }, where)
+    await this.out.emit({ kind: 'field', op, register, field, value, valid }, where)
   }
   async interpret(op: u64, register: u8, byte: u8, read: bool, where: Provenance): Promise<void> {
     if (register === 127) {
       this.table = byte
       this.tableKnown = read || byte === 1
-      await this.field(op, register, 'table-select', byte, false, true, where)
+      await this.field(op, register, 'table-select', byte, true, where)
       return
     }
     if (
@@ -522,7 +521,6 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       this.table === 1
     ) {
       for (let bit = 0; bit < 8; bit += 1) {
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- The DSL loop index must narrow explicitly to this u8 argument.
         const name = capability(register, bit as u8)
         if (name !== undefined)
           await this.out.emit(
@@ -562,10 +560,9 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
                 : 'low-warning'
         const at: u8 = register - 1
         if (register < 10) {
-          const negative = (raw & 0x8000) !== 0
-          const value = this.celsius(negative ? 65536 - raw : raw)
+          const value = this.celsius(i16(raw))
           await this.out.emit(
-            { kind: 'temperature-threshold', op, register: at, level, value, negative },
+            { kind: 'temperature-threshold', op, register: at, level, value },
             placed,
           )
         } else if (register < 27)
@@ -642,10 +639,9 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
       this.halfAt = undefined
       const source: u8 = register - 1
       if (register === 97) {
-        const negative = (raw & 0x8000) !== 0
-        const value = this.celsius(negative ? 65536 - raw : raw)
+        const value = this.celsius(i16(raw))
         await this.out.emit(
-          { kind: 'temperature', op, register: source, field: 'module', value, negative },
+          { kind: 'temperature', op, register: source, field: 'module', value },
           at,
         )
       } else if (register === 101)
@@ -664,7 +660,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
           },
           at,
         )
-      else await this.field(op, source, 'auxiliary-raw', raw, false, true, at)
+      else await this.field(op, source, 'auxiliary-raw', raw, true, at)
       return
     }
     if (register === 1) {
@@ -679,9 +675,9 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         },
         where,
       )
-      await this.field(op, register, 'lineside-loopback', (byte >> 2) & 1, false, true, where)
-      await this.field(op, register, 'xfi-loopback', (byte >> 1) & 1, false, true, where)
-      await this.field(op, register, 'synchronous-refclk', byte & 1, false, true, where)
+      await this.field(op, register, 'lineside-loopback', (byte >> 2) & 1, true, where)
+      await this.field(op, register, 'xfi-loopback', (byte >> 1) & 1, true, where)
+      await this.field(op, register, 'synchronous-refclk', byte & 1, true, where)
       return
     }
     if (register === 58) {
@@ -700,23 +696,15 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         { kind: 'voltage', op, register, field: 'vps-bypassed', value: 1800 - (byte >> 4) * 100 },
         where,
       )
-      await this.field(op, register, 'vps-bypass-enabled', byte & 1, false, true, where)
+      await this.field(op, register, 'vps-bypass-enabled', byte & 1, true, where)
       return
     }
     if (register >= 128 && this.tableKnown && this.table === 1) {
       if (register === 129) {
-        await this.field(op, register, 'power-class', (byte >> 6) + 1, false, true, where)
-        await this.field(op, register, 'cdr-present', (byte & 32) === 0 ? 1 : 0, false, true, where)
-        await this.field(
-          op,
-          register,
-          'refclk-required',
-          (byte & 16) === 0 ? 1 : 0,
-          false,
-          true,
-          where,
-        )
-        await this.field(op, register, 'clei-present', (byte >> 3) & 1, false, true, where)
+        await this.field(op, register, 'power-class', (byte >> 6) + 1, true, where)
+        await this.field(op, register, 'cdr-present', (byte & 32) === 0 ? 1 : 0, true, where)
+        await this.field(op, register, 'refclk-required', (byte & 16) === 0 ? 1 : 0, true, where)
+        await this.field(op, register, 'clei-present', (byte >> 3) & 1, true, where)
         return
       }
       if (register === 130)
@@ -782,20 +770,19 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
           register,
           'transmitter-technology-code',
           byte >> 4,
-          false,
           byte >> 4 <= 8,
           where,
         )
-        await this.field(op, register, 'wavelength-controlled', (byte >> 3) & 1, false, true, where)
-        await this.field(op, register, 'cooled-transmitter', (byte >> 2) & 1, false, true, where)
-        await this.field(op, register, 'apd-detector', (byte >> 1) & 1, false, true, where)
-        await this.field(op, register, 'tunable-transmitter', byte & 1, false, true, where)
+        await this.field(op, register, 'wavelength-controlled', (byte >> 3) & 1, true, where)
+        await this.field(op, register, 'cooled-transmitter', (byte >> 2) & 1, true, where)
+        await this.field(op, register, 'apd-detector', (byte >> 1) & 1, true, where)
+        await this.field(op, register, 'tunable-transmitter', byte & 1, true, where)
         return
       }
       if (register === 190) {
-        const value = this.celsius((byte as u32) * 256)
+        const value = this.celsius(byte * 256)
         await this.out.emit(
-          { kind: 'temperature', op, register, field: 'maximum-case', value, negative: false },
+          { kind: 'temperature', op, register, field: 'maximum-case', value },
           where,
         )
         return
@@ -842,16 +829,8 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         return
       }
       if (register === 220) {
-        await this.field(
-          op,
-          register,
-          'diagnostics-ber-supported',
-          (byte >> 4) & 1,
-          false,
-          true,
-          where,
-        )
-        await this.field(op, register, 'rx-power-average', (byte >> 3) & 1, false, true, where)
+        await this.field(op, register, 'diagnostics-ber-supported', (byte >> 4) & 1, true, where)
+        await this.field(op, register, 'rx-power-average', (byte >> 3) & 1, true, where)
         return
       }
       if (register === 222) {
@@ -875,8 +854,8 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
           },
           where,
         )
-        await this.field(op, register, 'auxiliary-1-type', byte >> 4, false, true, where)
-        await this.field(op, register, 'auxiliary-2-type', byte & 15, false, true, where)
+        await this.field(op, register, 'auxiliary-1-type', byte >> 4, true, where)
+        await this.field(op, register, 'auxiliary-2-type', byte & 15, true, where)
         return
       }
     }
@@ -907,7 +886,7 @@ class Device extends BusDecoder<DeviceConfig, BusItem, DeviceEvent, OverlayEnd> 
         if (register >= 212 && register <= 219) field = 'date-code-byte'
       }
     }
-    await this.field(op, register, field, byte, false, true, where)
+    await this.field(op, register, field, byte, true, where)
   }
   advance(register: u8, _ack: bool): void {
     this.pointer = register === 255 ? 0 : register + 1
@@ -1026,7 +1005,6 @@ export const device = defineBusDecoder({
         register: 'Register',
         value: 'Value',
         field: 'Field',
-        negative: 'Negative',
         valid: 'Valid',
         reason: 'Reason',
       },
@@ -1065,7 +1043,6 @@ export const device = defineBusDecoder({
         register: '寄存器',
         value: '值',
         field: '字段',
-        negative: '负数',
         valid: '有效',
         reason: '原因',
       },

@@ -713,9 +713,6 @@
             }
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -749,7 +746,6 @@
         },
         "eventFields": {
           "humidityMilliPercent": "Humidity",
-          "negative": "Negative temperature",
           "reason": "Error reason",
           "temperatureMilliCelsius": "Temperature",
           "valid": "In range"
@@ -773,7 +769,6 @@
         },
         "eventFields": {
           "humidityMilliPercent": "湿度",
-          "negative": "负温度",
           "reason": "错误原因",
           "temperatureMilliCelsius": "温度",
           "valid": "范围有效"
@@ -1298,9 +1293,6 @@
             }
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "resolution",
             "quantity": {
               "unit": "count",
@@ -1412,8 +1404,7 @@
           "inverseOk": "Inverseok",
           "latchA": "Latcha",
           "latchB": "Latchb",
-          "microCelsius": "Temperature magnitude",
-          "negative": "Negative temperature",
+          "microCelsius": "Temperature",
           "ok": "Ok",
           "raw": "Raw",
           "reason": "Reason",
@@ -1453,7 +1444,6 @@
           "latchA": "PIOA锁存",
           "latchB": "PIOB锁存",
           "microCelsius": "温度绝对值",
-          "negative": "负温度",
           "ok": "校验有效",
           "raw": "原始温度",
           "reason": "错误原因",
@@ -1528,9 +1518,6 @@
             }
           },
           {
-            "name": "belowZero"
-          },
-          {
             "name": "action"
           },
           {
@@ -1597,14 +1584,11 @@
             "name": "value"
           },
           {
-            "name": "magnitude",
+            "name": "bend",
             "quantity": {
               "unit": "count",
               "exponent": 0
             }
-          },
-          {
-            "name": "negative"
           }
         ]
       },
@@ -1697,22 +1681,20 @@
         },
         "eventFields": {
           "action": "Action",
-          "belowZero": "Negative octave",
+          "bend": "Bend from centre",
           "channel": "Channel",
           "controller": "Controller name",
           "drum": "GM percussion",
           "extended": "Extended identifier",
           "identifier": "Identifier",
           "lsb": "LSB controller",
-          "magnitude": "Magnitude",
           "manufacturer": "Manufacturer",
           "message": "Message",
           "midiBeats": "MIDI beats",
           "midiClocks": "MIDI clocks",
-          "negative": "Negative",
           "note": "Note number",
           "number": "Controller number",
-          "octave": "Octave magnitude",
+          "octave": "Octave",
           "piece": "Quarter-frame piece",
           "pitchClass": "Pitch class",
           "value": "Value"
@@ -1735,22 +1717,20 @@
         },
         "eventFields": {
           "action": "动作",
-          "belowZero": "负八度",
+          "bend": "相对中点",
           "channel": "通道",
           "controller": "控制器名称",
           "drum": "GM打击乐",
           "extended": "扩展标识",
           "identifier": "标识",
           "lsb": "低位控制器",
-          "magnitude": "绝对值",
           "manufacturer": "制造商",
           "message": "消息",
           "midiBeats": "MIDI拍",
           "midiClocks": "MIDI时钟",
-          "negative": "负方向",
           "note": "音符编号",
           "number": "控制器编号",
-          "octave": "八度绝对值",
+          "octave": "八度",
           "piece": "四分之一帧片段",
           "pitchClass": "音级",
           "value": "值"
@@ -3415,17 +3395,11 @@
             }
           },
           {
-            "name": "xNegative"
-          },
-          {
             "name": "y",
             "quantity": {
               "unit": "count",
               "exponent": 0
             }
-          },
-          {
-            "name": "yNegative"
           },
           {
             "name": "xOverflow"
@@ -3442,14 +3416,11 @@
             "name": "buttons"
           },
           {
-            "name": "magnitude",
+            "name": "value",
             "quantity": {
               "unit": "count",
               "exponent": 0
             }
-          },
-          {
-            "name": "negative"
           }
         ]
       },
@@ -3534,17 +3505,13 @@
           "command": "Related host command",
           "extended": "Extended",
           "index": "Reply index",
-          "magnitude": "Wheel magnitude",
-          "negative": "Negative wheel",
           "parameter": "Command parameter",
           "reason": "Error reason",
           "released": "Released",
           "value": "Value",
-          "x": "X magnitude",
-          "xNegative": "Negative X",
+          "x": "X movement",
           "xOverflow": "X overflow",
-          "y": "Y magnitude",
-          "yNegative": "Negative Y",
+          "y": "Y movement",
           "yOverflow": "Y overflow"
         }
       },
@@ -3581,17 +3548,13 @@
           "command": "关联主机命令",
           "extended": "扩展码",
           "index": "应答索引",
-          "magnitude": "滚轮绝对值",
-          "negative": "滚轮负方向",
           "parameter": "命令参数",
           "reason": "错误原因",
           "released": "释放",
           "value": "数值",
-          "x": "X绝对值",
-          "xNegative": "X负方向",
+          "x": "X位移",
           "xOverflow": "X溢出",
-          "y": "Y绝对值",
-          "yNegative": "Y负方向",
+          "y": "Y位移",
           "yOverflow": "Y溢出"
         }
       }
@@ -7660,9 +7623,6 @@
             }
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -7711,7 +7671,6 @@
           "eoc": "End of conversion",
           "extended": "Extended",
           "microvolts": "Voltage",
-          "negative": "Negative",
           "positive": "Positive",
           "reason": "Reason",
           "tx": "Transaction",
@@ -7744,7 +7703,6 @@
           "eoc": "转换结束",
           "extended": "扩展范围",
           "microvolts": "电压",
-          "negative": "负数",
           "positive": "正号",
           "reason": "结束原因",
           "tx": "事务号",
@@ -9577,10 +9535,7 @@
             "name": "raw"
           },
           {
-            "name": "negative"
-          },
-          {
-            "name": "magnitude",
+            "name": "value",
             "quantity": {
               "unit": "count",
               "exponent": 0
@@ -9744,8 +9699,6 @@
           "inputRange": "Input Range",
           "lineCycle": "Line Cycle",
           "lowPassDisabled": "Low Pass Disabled",
-          "magnitude": "Magnitude",
-          "negative": "Negative",
           "offset": "Offset",
           "opcode": "Opcode",
           "positiveOnly": "Positive Only",
@@ -9801,8 +9754,6 @@
           "inputRange": "输入量程",
           "lineCycle": "线路周期",
           "lowPassDisabled": "低通滤波禁用",
-          "magnitude": "绝对值",
-          "negative": "负数",
           "offset": "偏移",
           "opcode": "操作码",
           "positiveOnly": "仅累积正值",
@@ -11055,9 +11006,31 @@
           },
           {
             "name": "value"
+          }
+        ]
+      },
+      {
+        "kind": "axis",
+        "fields": [
+          {
+            "name": "tx",
+            "quantity": {
+              "unit": "id",
+              "exponent": 0
+            }
           },
           {
-            "name": "negative"
+            "name": "address"
+          },
+          {
+            "name": "axis"
+          },
+          {
+            "name": "value",
+            "quantity": {
+              "unit": "count",
+              "exponent": 0
+            }
           }
         ]
       },
@@ -11085,9 +11058,6 @@
               },
               "exponent": -6
             }
-          },
-          {
-            "name": "negative"
           }
         ]
       },
@@ -11163,6 +11133,7 @@
         "values": {},
         "events": {
           "acceleration": "Acceleration",
+          "axis": "Axis reading",
           "begin": "Begin",
           "command": "Command",
           "data": "Data",
@@ -11173,8 +11144,8 @@
         },
         "eventFields": {
           "address": "Address",
+          "axis": "Axis",
           "field": "Field",
-          "negative": "Negative",
           "offset": "Offset",
           "opcode": "Opcode",
           "read": "Read",
@@ -11191,6 +11162,7 @@
         "values": {},
         "events": {
           "acceleration": "加速度",
+          "axis": "轴读数",
           "begin": "开始",
           "command": "命令",
           "data": "数据通道",
@@ -11201,8 +11173,8 @@
         },
         "eventFields": {
           "address": "地址",
+          "axis": "轴",
           "field": "字段",
-          "negative": "负数",
           "offset": "偏移",
           "opcode": "操作码",
           "read": "读取",
@@ -13902,10 +13874,32 @@
             "name": "value"
           },
           {
-            "name": "negative"
+            "name": "valid"
+          }
+        ]
+      },
+      {
+        "kind": "axis",
+        "fields": [
+          {
+            "name": "op",
+            "quantity": {
+              "unit": "id",
+              "exponent": 0
+            }
           },
           {
-            "name": "valid"
+            "name": "register"
+          },
+          {
+            "name": "axis"
+          },
+          {
+            "name": "value",
+            "quantity": {
+              "unit": "count",
+              "exponent": 0
+            }
           }
         ]
       },
@@ -13935,6 +13929,7 @@
         },
         "values": {},
         "events": {
+          "axis": "Axis reading",
           "begin": "Address",
           "byte": "Register byte",
           "end": "End",
@@ -13943,8 +13938,8 @@
         },
         "eventFields": {
           "ack": "Acknowledged",
+          "axis": "Axis",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -13962,6 +13957,7 @@
         },
         "values": {},
         "events": {
+          "axis": "轴读数",
           "begin": "地址",
           "byte": "寄存器字节",
           "end": "结束",
@@ -13970,8 +13966,8 @@
         },
         "eventFields": {
           "ack": "应答",
+          "axis": "轴",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -14098,9 +14094,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -14140,7 +14133,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -14167,7 +14159,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -14304,9 +14295,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -14333,9 +14321,6 @@
               "unit": "°C",
               "exponent": -6
             }
-          },
-          {
-            "name": "negative"
           }
         ]
       },
@@ -14376,7 +14361,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -14405,7 +14389,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -14560,9 +14543,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -14605,7 +14585,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -14635,7 +14614,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -14762,9 +14740,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -14791,9 +14766,6 @@
               "unit": "°C",
               "exponent": -2
             }
-          },
-          {
-            "name": "negative"
           },
           {
             "name": "valid"
@@ -14836,7 +14808,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -14864,7 +14835,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -14991,9 +14961,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -15033,7 +15000,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -15060,7 +15026,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -15187,9 +15152,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -15229,7 +15191,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -15256,7 +15217,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -15383,9 +15343,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -15425,7 +15382,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -15452,7 +15408,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -15603,9 +15558,6 @@
           },
           {
             "name": "value"
-          },
-          {
-            "name": "negative"
           },
           {
             "name": "valid"
@@ -15954,7 +15906,6 @@
           "interlaced": "Interlaced",
           "length": "Payload length",
           "native": "Native mode",
-          "negative": "Negative",
           "op": "Operation",
           "rates": "Sample rate mask",
           "read": "Read",
@@ -15997,7 +15948,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -16151,9 +16101,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -16221,7 +16168,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -16251,7 +16197,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -16378,10 +16323,32 @@
             "name": "value"
           },
           {
-            "name": "negative"
+            "name": "valid"
+          }
+        ]
+      },
+      {
+        "kind": "axis",
+        "fields": [
+          {
+            "name": "op",
+            "quantity": {
+              "unit": "id",
+              "exponent": 0
+            }
           },
           {
-            "name": "valid"
+            "name": "register"
+          },
+          {
+            "name": "axis"
+          },
+          {
+            "name": "value",
+            "quantity": {
+              "unit": "count",
+              "exponent": 0
+            }
           }
         ]
       },
@@ -16460,6 +16427,7 @@
         },
         "values": {},
         "events": {
+          "axis": "Axis reading",
           "begin": "Address",
           "byte": "Register byte",
           "count": "Detection count",
@@ -16470,8 +16438,8 @@
         },
         "eventFields": {
           "ack": "Acknowledged",
+          "axis": "Axis",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -16489,6 +16457,7 @@
         },
         "values": {},
         "events": {
+          "axis": "轴读数",
           "begin": "地址",
           "byte": "寄存器字节",
           "count": "检测次数",
@@ -16499,8 +16468,8 @@
         },
         "eventFields": {
           "ack": "应答",
+          "axis": "轴",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -16639,9 +16608,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -16687,7 +16653,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -16720,7 +16685,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -16847,9 +16811,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -16889,7 +16850,6 @@
         "eventFields": {
           "ack": "Acknowledged",
           "field": "Field",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -16916,7 +16876,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
@@ -17053,9 +17012,6 @@
             "name": "value"
           },
           {
-            "name": "negative"
-          },
-          {
             "name": "valid"
           }
         ]
@@ -17161,9 +17117,6 @@
               "unit": "°C",
               "exponent": -8
             }
-          },
-          {
-            "name": "negative"
           }
         ]
       },
@@ -17349,9 +17302,6 @@
               "unit": "°C",
               "exponent": -8
             }
-          },
-          {
-            "name": "negative"
           }
         ]
       },
@@ -17517,7 +17467,6 @@
           "medium": "Medium",
           "meters": "Length",
           "name": "Capability",
-          "negative": "Negative",
           "op": "Operation",
           "read": "Read",
           "reason": "Reason",
@@ -17562,7 +17511,6 @@
         "eventFields": {
           "ack": "应答",
           "field": "字段",
-          "negative": "负数",
           "op": "操作号",
           "read": "读取",
           "reason": "原因",
