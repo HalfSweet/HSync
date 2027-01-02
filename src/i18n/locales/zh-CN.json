@@ -1692,6 +1692,12 @@
       }
     }
   },
+  "removeDecoders": {
+    "item": "移除全部解码器…",
+    "title": "移除全部解码器？",
+    "note": "此采集上的所有解码器及其设置都会被移除，且无法撤销。采集到的信号会保留。",
+    "confirm": "全部移除"
+  },
   "decoderDialog": {
     "addTitle": "添加协议解码",
     "editTitle": "{name} 的解码设置",

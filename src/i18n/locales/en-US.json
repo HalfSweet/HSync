@@ -1692,6 +1692,12 @@
       }
     }
   },
+  "removeDecoders": {
+    "item": "Remove all decoders…",
+    "title": "Remove all decoders?",
+    "note": "Every decoder on this capture goes, with its settings. This cannot be undone. The captured signals stay.",
+    "confirm": "Remove all"
+  },
   "decoderDialog": {
     "addTitle": "Add decoder",
     "editTitle": "Decoder settings for {name}",
