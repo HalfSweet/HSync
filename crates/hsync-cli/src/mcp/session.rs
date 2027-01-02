@@ -41,7 +41,7 @@ use crate::open::{channel_name_map, open_capture_file};
 use crate::pipeline::parse_decoder_spec;
 use crate::resources::Resources;
 use crate::stop_on::{ProtocolStopHit, ProtocolStopMatcher, ProtocolStopSpec, ProtocolWatch};
-use crate::transcript::build_transcript;
+use crate::transcript::{Measured, build_transcript};
 use crate::units::{
     Timestamp, format_bytes, parse_bytes, parse_channel_list, parse_duration, parse_position,
     parse_span_samples, parse_span_samples_floor, parse_trigger_spec, resolve_channel,
@@ -1294,6 +1294,7 @@ impl McpSession {
         let summary = stored.workspace.summary().ok_or_else(|| {
             CliError::runtime("error.session.noCapture", "capture missing", false, None)
         })?;
+        let catalog = stored.workspace.catalog();
         let decoding = stored.workspace.decoding(stored.capture_id)?;
         decoding.wait();
         let decoders = collect_summaries(&decoding, &summary, 5);
@@ -1418,8 +1419,9 @@ impl McpSession {
                         };
                         let fetched_all =
                             (page.offset as usize + page.rows.len()) >= page.total as usize;
+                        let measured = Measured::of(&catalog, &st.schema);
                         let (lines, lines_trunc) =
-                            build_transcript(&st.schema, &page.rows, rate, trig, limit);
+                            build_transcript(&st.schema, &measured, &page.rows, rate, trig, limit);
                         streams.push(json!({
                             "decoder": dec.index,
                             "stream": st.index,

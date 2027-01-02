@@ -1249,3 +1249,83 @@ fn assert_rules_take_camel_case_fields_and_reject_others() {
     assert_eq!(out.status.code(), Some(2));
     let _ = std::fs::remove_file(rules);
 }
+
+/// An I²C bus as a VCD file: SCL and SDA, 5 µs to a step.
+struct I2cVcd {
+    text: String,
+    tick: u32,
+}
+
+impl I2cVcd {
+    fn new() -> Self {
+        let text = "$timescale 1us $end\n$scope module bus $end\n\
+                    $var wire 1 c scl $end\n$var wire 1 d sda $end\n\
+                    $upscope $end\n$enddefinitions $end\n#0\n1c\n1d\n";
+        Self {
+            text: text.into(),
+            tick: 0,
+        }
+    }
+
+    fn set(&mut self, line: char, high: bool) {
+        self.tick += 5;
+        self.text
+            .push_str(&format!("#{}\n{}{line}\n", self.tick, u8::from(high)));
+    }
+
+    fn start(&mut self) {
+        self.set('d', true);
+        self.set('c', true);
+        self.set('d', false);
+        self.set('c', false);
+    }
+
+    fn byte(&mut self, value: u8, ack: bool) {
+        for bit in (0..8).rev().map(|n| value >> n & 1 == 1).chain([!ack]) {
+            self.set('d', bit);
+            self.set('c', true);
+            self.set('c', false);
+        }
+    }
+
+    fn stop(&mut self) {
+        self.set('d', false);
+        self.set('c', true);
+        self.set('d', true);
+        self.tick += 50;
+        self.text.push_str(&format!("#{}\n", self.tick));
+    }
+}
+
+#[test]
+fn transcripts_show_measured_values_in_decimal_and_words_in_hex() {
+    let mut bus = I2cVcd::new();
+    // An LM75 at 48h: its temperature register, then the two bytes of 23.5 °C.
+    bus.start();
+    bus.byte(0x90, true);
+    bus.byte(0x00, true);
+    bus.start();
+    bus.byte(0x91, true);
+    bus.byte(0x17, true);
+    bus.byte(0x80, false);
+    bus.stop();
+    let path = temp_path("measured.vcd");
+    std::fs::write(&path, &bus.text).expect("write the capture");
+
+    let output = run_cli(&[
+        "decode",
+        path.to_str().expect("utf-8 path"),
+        "--decoder",
+        "i2c(scl=0,sda=1) | lm75",
+    ]);
+    let _ = std::fs::remove_file(&path);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    let line = |kind: &str| {
+        text.lines()
+            .find(|line| line.contains(&format!("] {kind} ")))
+            .unwrap_or_else(|| panic!("no {kind} in {text}"))
+    };
+    assert!(line("temperature").contains("value=23500000"), "{text}");
+    assert!(line("byte").contains("value=0x17"), "{text}");
+}
