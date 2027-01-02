@@ -4,18 +4,22 @@ import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import AppIcon from '@/components/common/AppIcon.vue'
+import RemoveDecodersDialog from '@/components/decode/RemoveDecodersDialog.vue'
 import { useFileActions } from '@/composables/useFileActions'
 import { useShortcutLabel } from '@/composables/useShortcuts'
 import type { DeviceSummary } from '@/ipc/bindings/DeviceSummary'
 import { holdInPlace } from '@/motion/list'
 import { useCaptureStore } from '@/stores/capture'
+import { useDecodeStore } from '@/stores/decode'
 import { DEMO_DRIVER, useDeviceStore } from '@/stores/device'
 
 /** The device picker of the top bar (DESIGN.md §4). */
 const { t } = useI18n()
 const device = useDeviceStore()
 const capture = useCaptureStore()
+const decode = useDecodeStore()
 const open = ref(false)
+const removing = ref(false)
 const root = useTemplateRef<HTMLElement>('root')
 const files = useFileActions()
 const shortcut = useShortcutLabel()
@@ -70,6 +74,12 @@ function openFile(): void {
 function loadSession(): void {
   open.value = false
   void files.loadSession()
+}
+
+/** Asks first: the dialog does the removing. */
+function removeDecoders(): void {
+  open.value = false
+  removing.value = true
 }
 </script>
 
@@ -146,7 +156,19 @@ function loadSession(): void {
         >
           <span class="flex-1 text-left">{{ t('file.loadSession') }}</span>
         </button>
+        <div class="my-1 border-t border-line-2" />
+        <button
+          role="menuitem"
+          class="flex h-[30px] w-full items-center gap-2 rounded-4 px-2 hover:bg-hover disabled:opacity-55 disabled:hover:bg-transparent"
+          :disabled="decode.entries.length === 0"
+          @click="removeDecoders"
+        >
+          <span class="flex-1 text-left">{{ t('removeDecoders.item') }}</span>
+        </button>
       </div>
+    </Transition>
+    <Transition name="dialog">
+      <RemoveDecodersDialog v-if="removing" @close="removing = false" />
     </Transition>
   </div>
 </template>
