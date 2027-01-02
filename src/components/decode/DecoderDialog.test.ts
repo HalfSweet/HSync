@@ -145,3 +145,14 @@ it('keeps repeated layer instances separate and uses the selected declared ports
   ])
   wrapper.unmount()
 })
+
+it('gives every option one control', () => {
+  const wrapper = dialog(buildEntry(typeOf('uart')!, {}))
+  const options = wrapper.findAll('fieldset label')
+  expect(options.length).toBeGreaterThan(5)
+  for (const option of options)
+    expect(option.findAll('select, input'), option.text()).toHaveLength(1)
+  // The unit of a quantity follows its control.
+  expect(options.at(-1)!.text()).toContain('%')
+  wrapper.unmount()
+})

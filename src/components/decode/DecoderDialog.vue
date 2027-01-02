@@ -652,18 +652,18 @@ async function remove(): Promise<void> {
               :placeholder="field.optional ? t('decoderDialog.unset') : undefined"
               class="h-8 min-w-0 flex-1 rounded-6 bg-control px-2 text-ink tabular-nums"
             />
-            <span
-              v-if="field.quantity && stepUnit(field.quantity)"
-              class="w-10 flex-none text-ink-3"
-            >
-              {{ stepUnit(field.quantity) }}
-            </span>
             <input
               v-else
               v-model="layer.form[field.name]"
               type="text"
               class="h-8 min-w-0 flex-1 rounded-6 bg-control px-2 text-ink"
             />
+            <span
+              v-if="field.quantity && stepUnit(field.quantity)"
+              class="w-10 flex-none text-ink-3"
+            >
+              {{ stepUnit(field.quantity) }}
+            </span>
           </label>
         </fieldset>
 
