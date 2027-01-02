@@ -3,8 +3,10 @@
 //! Reduces token consumption by 5-10x compared to raw event-by-event JSON while preserving
 //! exact sample/time coordinates, row index ranges and error markers.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use hsync_core::SampleIndex;
-use hsync_session::{EventRole, EventRow};
+use hsync_session::{CatalogEntry, EventRole, EventRow};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -21,22 +23,55 @@ pub struct TranscriptLine {
     pub text: String,
 }
 
+/// The fields of a stream's events, by kind, whose numbers measure or count something rather
+/// than being a word the bus carried.
+#[derive(Debug, Clone, Default)]
+pub struct Measured(BTreeMap<String, BTreeSet<String>>);
+
+impl Measured {
+    /// Those of the events of `schema`, as `catalog` describes them.
+    pub fn of(catalog: &[CatalogEntry], schema: &str) -> Self {
+        let mut fields: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let events = catalog
+            .iter()
+            .filter(|entry| entry.outputs.iter().any(|port| port.schema == schema))
+            .flat_map(|entry| &entry.events);
+        for event in events {
+            fields.entry(event.kind.clone()).or_default().extend(
+                event
+                    .fields
+                    .iter()
+                    .filter(|field| field.quantity.is_some())
+                    .map(|field| field.name.clone()),
+            );
+        }
+        Self(fields)
+    }
+
+    fn has(&self, kind: &str, field: &str) -> bool {
+        self.0
+            .get(kind)
+            .is_some_and(|fields| fields.contains(field))
+    }
+}
+
 /// Formats `rows` from a stream with `schema` (e.g. `i2c.events`, `spi.events`, `uart.events`,
 /// `can.events`) into compact transcript lines, returning at most `limit` lines and whether
-/// more lines would follow.
+/// more lines would follow. Fields that are `measured` show in decimal, whatever their name.
 pub fn build_transcript(
     schema: &str,
+    measured: &Measured,
     rows: &[EventRow],
     samplerate: u64,
     trigger_sample: Option<SampleIndex>,
     limit: usize,
 ) -> (Vec<TranscriptLine>, bool) {
     let lines = match schema {
-        "i2c.events" => fold_i2c(rows, samplerate, trigger_sample),
-        "spi.events" => fold_spi(rows, samplerate, trigger_sample),
-        "uart.events" => fold_uart(rows, samplerate, trigger_sample),
-        "can.events" => fold_can(rows, samplerate, trigger_sample),
-        _ => fold_generic(rows, samplerate, trigger_sample),
+        "i2c.events" => fold_i2c(rows, measured, samplerate, trigger_sample),
+        "spi.events" => fold_spi(rows, measured, samplerate, trigger_sample),
+        "uart.events" => fold_uart(rows, measured, samplerate, trigger_sample),
+        "can.events" => fold_can(rows, measured, samplerate, trigger_sample),
+        _ => fold_generic(rows, measured, samplerate, trigger_sample),
     };
     if lines.len() > limit {
         (lines.into_iter().take(limit).collect(), true)
@@ -76,6 +111,7 @@ fn make_line(
 
 fn fold_i2c(
     rows: &[EventRow],
+    measured: &Measured,
     samplerate: u64,
     trigger: Option<SampleIndex>,
 ) -> Vec<TranscriptLine> {
@@ -244,7 +280,7 @@ fn fold_i2c(
                     tx.ended = Some(reason.to_owned());
                     out.push(tx.flush(samplerate, trigger));
                 } else {
-                    out.push(format_generic_row(row, samplerate, trigger));
+                    out.push(format_generic_row(row, measured, samplerate, trigger));
                 }
             }
             _ => {
@@ -252,9 +288,9 @@ fn fold_i2c(
                     tx.end = tx.end.max(row.end);
                     tx.last_row = row.index;
                     tx.error |= is_err;
-                    tx.notes.push(compact_event_text(row));
+                    tx.notes.push(compact_event_text(row, measured));
                 } else {
-                    out.push(format_generic_row(row, samplerate, trigger));
+                    out.push(format_generic_row(row, measured, samplerate, trigger));
                 }
             }
         }
@@ -267,6 +303,7 @@ fn fold_i2c(
 
 fn fold_spi(
     rows: &[EventRow],
+    measured: &Measured,
     samplerate: u64,
     trigger: Option<SampleIndex>,
 ) -> Vec<TranscriptLine> {
@@ -377,7 +414,7 @@ fn fold_spi(
                     }
                     out.push(tx.flush(samplerate, trigger));
                 } else {
-                    out.push(format_generic_row(row, samplerate, trigger));
+                    out.push(format_generic_row(row, measured, samplerate, trigger));
                 }
             }
             _ => {
@@ -385,9 +422,9 @@ fn fold_spi(
                     tx.end = tx.end.max(row.end);
                     tx.last_row = row.index;
                     tx.error |= is_err;
-                    tx.notes.push(compact_event_text(row));
+                    tx.notes.push(compact_event_text(row, measured));
                 } else {
-                    out.push(format_generic_row(row, samplerate, trigger));
+                    out.push(format_generic_row(row, measured, samplerate, trigger));
                 }
             }
         }
@@ -400,6 +437,7 @@ fn fold_spi(
 
 fn fold_uart(
     rows: &[EventRow],
+    measured: &Measured,
     samplerate: u64,
     trigger: Option<SampleIndex>,
 ) -> Vec<TranscriptLine> {
@@ -495,7 +533,7 @@ fn fold_uart(
             if let Some(prev) = cur.take() {
                 out.push(prev.flush(samplerate, trigger));
             }
-            out.push(format_generic_row(row, samplerate, trigger));
+            out.push(format_generic_row(row, measured, samplerate, trigger));
         }
     }
     if let Some(prev) = cur {
@@ -506,6 +544,7 @@ fn fold_uart(
 
 fn fold_can(
     rows: &[EventRow],
+    measured: &Measured,
     samplerate: u64,
     trigger: Option<SampleIndex>,
 ) -> Vec<TranscriptLine> {
@@ -666,7 +705,7 @@ fn fold_can(
                     }
                     out.push(f.flush(samplerate, trigger));
                 } else {
-                    out.push(format_generic_row(row, samplerate, trigger));
+                    out.push(format_generic_row(row, measured, samplerate, trigger));
                 }
             }
             _ => {
@@ -674,9 +713,9 @@ fn fold_can(
                     f.end = f.end.max(row.end);
                     f.last_row = row.index;
                     f.error |= is_err;
-                    f.notes.push(compact_event_text(row));
+                    f.notes.push(compact_event_text(row, measured));
                 } else {
-                    out.push(format_generic_row(row, samplerate, trigger));
+                    out.push(format_generic_row(row, measured, samplerate, trigger));
                 }
             }
         }
@@ -689,16 +728,18 @@ fn fold_can(
 
 fn fold_generic(
     rows: &[EventRow],
+    measured: &Measured,
     samplerate: u64,
     trigger: Option<SampleIndex>,
 ) -> Vec<TranscriptLine> {
     rows.iter()
-        .map(|row| format_generic_row(row, samplerate, trigger))
+        .map(|row| format_generic_row(row, measured, samplerate, trigger))
         .collect()
 }
 
 fn format_generic_row(
     row: &EventRow,
+    measured: &Measured,
     samplerate: u64,
     trigger: Option<SampleIndex>,
 ) -> TranscriptLine {
@@ -706,26 +747,31 @@ fn format_generic_row(
         (row.start, row.end),
         (row.index, row.index),
         row.role == EventRole::Error,
-        compact_event_text(row),
+        compact_event_text(row, measured),
         samplerate,
         trigger,
     )
 }
 
 /// Formats one [`EventRow`] as a concise single-line key=value representation.
-pub fn compact_event_text(row: &EventRow) -> String {
+pub fn compact_event_text(row: &EventRow, measured: &Measured) -> String {
     let mut parts = vec![row.kind.clone()];
     if let Some(map) = row.payload.as_object() {
         for (k, v) in map {
             if k == "kind" || v.is_null() {
                 continue;
             }
-            parts.push(format!("{k}={}", format_compact_value(k, v)));
+            let value = match v {
+                Value::Number(n) if measured.has(&row.kind, k) => n.to_string(),
+                _ => format_compact_value(k, v),
+            };
+            parts.push(format!("{k}={value}"));
         }
     }
     parts.join(" ")
 }
 
+/// A value by its field's name: the words of a bus in hex.
 fn format_compact_value(key: &str, value: &Value) -> String {
     match value {
         Value::Array(items)

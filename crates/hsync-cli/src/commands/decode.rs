@@ -16,7 +16,7 @@ use crate::args::Args;
 use crate::error::CliError;
 use crate::open::{channel_name_map, open_capture_file};
 use crate::pipeline::{load_graph_file, parse_decoder_spec};
-use crate::transcript::{TranscriptLine, build_transcript, render_transcript_line};
+use crate::transcript::{Measured, TranscriptLine, build_transcript, render_transcript_line};
 use crate::units::{Timestamp, format_samples_time, parse_position, parse_scalar_value};
 
 const DEFAULT_LIMIT: usize = 50;
@@ -298,6 +298,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                         });
                     }
                     ViewMode::Transcript => {
+                        let measured = Measured::of(&catalog, &st.schema);
                         let mut accum = Vec::new();
                         let mut cursor = offset;
                         let mut total_matched = 0u32;
@@ -324,7 +325,7 @@ pub fn run(args: &Args, json: bool) -> Result<(), CliError> {
                             cursor = cursor.saturating_add(got as u32);
                             fetched_all = cursor >= page.total || got == 0;
                             let (built, trunc) =
-                                build_transcript(&st.schema, &accum, rate, trig, limit);
+                                build_transcript(&st.schema, &measured, &accum, rate, trig, limit);
                             lines = built;
                             lines_truncated = trunc;
                             if lines_truncated || fetched_all || accum.len() >= TRANSCRIPT_MAX_ROWS

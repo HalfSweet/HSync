@@ -16,7 +16,7 @@ use crate::commands::inspect::{self, ChannelInspectView};
 use crate::error::CliError;
 use crate::open::{channel_name_map, open_capture_file};
 use crate::pipeline::{load_graph_file, parse_decoder_spec};
-use crate::transcript::{TranscriptLine, build_transcript};
+use crate::transcript::{Measured, TranscriptLine, build_transcript};
 use crate::units::{format_freq_hz, parse_channel_list};
 
 const DIFF_MAX_RAW_EVENTS: usize = 100_000;
@@ -315,8 +315,9 @@ pub fn compute_diff(
     dec_a.wait();
     dec_b.wait();
 
-    let streams_a = extract_stream_transcripts(&dec_a, &sum_a, stream_filters);
-    let streams_b = extract_stream_transcripts(&dec_b, &sum_b, stream_filters);
+    let streams_a =
+        extract_stream_transcripts(&dec_a, &ws_before.catalog(), &sum_a, stream_filters);
+    let streams_b = extract_stream_transcripts(&dec_b, &ws_after.catalog(), &sum_b, stream_filters);
 
     let mut stream_names: Vec<String> = streams_a.keys().chain(streams_b.keys()).cloned().collect();
     stream_names.sort();
@@ -395,6 +396,7 @@ struct ExtractedStream {
 
 fn extract_stream_transcripts(
     decoding: &hsync_session::DecodeSet,
+    catalog: &[hsync_session::CatalogEntry],
     summary: &hsync_session::CaptureSummary,
     stream_filters: &[String],
 ) -> BTreeMap<String, ExtractedStream> {
@@ -427,8 +429,9 @@ fn extract_stream_transcripts(
                 rows.push(row);
                 true
             });
+            let measured = Measured::of(catalog, &st.schema);
             let (lines, lines_truncated) =
-                build_transcript(&st.schema, &rows, rate, trig, DIFF_LINE_LIMIT);
+                build_transcript(&st.schema, &measured, &rows, rate, trig, DIFF_LINE_LIMIT);
             out.insert(
                 key,
                 ExtractedStream {
